@@ -1,0 +1,796 @@
+Arial 0001 alone: 00000000 1 1.00 -
+  Arial 0001 after a: 00000000 1 1.00 Segoe UI
+  Arial 0001 before a: 00000000 1 1.00 -
+Arial 0007 alone: 00000000 1 1.00 -
+  Arial 0007 after a: 00000000 1 1.00 Segoe UI
+  Arial 0007 before a: 00000000 1 1.00 -
+Arial 0008 alone: 00000000 1 1.00 -
+  Arial 0008 after a: 00000000 1 1.00 Segoe UI
+  Arial 0008 before a: 00000000 1 1.00 -
+Arial 0009 alone: 00000000 1 1.00 -
+  Arial 0009 after a: 00000000 1 1.00 Segoe UI
+  Arial 0009 before a: 00000000 1 1.00 -
+Arial 000a alone: 00000000 1 1.00 -
+  Arial 000a after a: 00000000 1 1.00 Segoe UI
+  Arial 000a before a: 00000000 1 1.00 -
+Arial 000b alone: 00000000 1 1.00 -
+  Arial 000b after a: 00000000 1 1.00 Segoe UI
+  Arial 000b before a: 00000000 1 1.00 -
+Arial 000c alone: 00000000 1 1.00 Segoe UI Symbol
+  Arial 000c after a: 00000000 1 1.00 Segoe UI
+  Arial 000c before a: 00000000 1 1.00 Segoe UI Symbol
+Arial 000d alone: 00000000 1 1.00 Segoe UI
+  Arial 000d after a: 00000000 2 1.00 Segoe UI
+  Arial 000d before a: 00000000 2 1.00 Segoe UI
+Arial 000e alone: 00000000 1 1.00 -
+  Arial 000e after a: 00000000 1 1.00 Segoe UI
+  Arial 000e before a: 00000000 1 1.00 -
+Arial 001b alone: 00000000 1 1.00 -
+  Arial 001b after a: 00000000 1 1.00 Segoe UI
+  Arial 001b before a: 00000000 1 1.00 -
+Arial 001c alone: 00000000 1 1.00 -
+  Arial 001c after a: 00000000 1 1.00 Segoe UI
+  Arial 001c before a: 00000000 1 1.00 -
+Arial 001d alone: 00000000 1 1.00 Sans Serif Collection
+  Arial 001d after a: 00000000 1 1.00 Segoe UI
+  Arial 001d before a: 00000000 1 1.00 Sans Serif Collection
+Arial 001e alone: 00000000 1 1.00 -
+  Arial 001e after a: 00000000 1 1.00 Segoe UI
+  Arial 001e before a: 00000000 1 1.00 -
+Arial 001f alone: 00000000 1 1.00 -
+  Arial 001f after a: 00000000 1 1.00 Segoe UI
+  Arial 001f before a: 00000000 1 1.00 -
+Arial 0020 alone: 00000000 1 1.00 Segoe UI
+  Arial 0020 after a: 00000000 2 1.00 Segoe UI
+  Arial 0020 before a: 00000000 2 1.00 Segoe UI
+Arial 007f alone: 00000000 1 1.00 -
+  Arial 007f after a: 00000000 1 1.00 Segoe UI
+  Arial 007f before a: 00000000 1 1.00 -
+Arial 0080 alone: 00000000 1 1.00 -
+  Arial 0080 after a: 00000000 1 1.00 Segoe UI
+  Arial 0080 before a: 00000000 1 1.00 -
+Arial 0085 alone: 00000000 1 1.00 -
+  Arial 0085 after a: 00000000 1 1.00 Segoe UI
+  Arial 0085 before a: 00000000 1 1.00 -
+Arial 009f alone: 00000000 1 1.00 -
+  Arial 009f after a: 00000000 1 1.00 Segoe UI
+  Arial 009f before a: 00000000 1 1.00 -
+Arial 00a0 alone: 00000000 1 1.00 Segoe UI
+  Arial 00a0 after a: 00000000 2 1.00 Segoe UI
+  Arial 00a0 before a: 00000000 2 1.00 Segoe UI
+Arial 00ad alone: 00000000 1 1.00 Segoe UI
+  Arial 00ad after a: 00000000 2 1.00 Segoe UI
+  Arial 00ad before a: 00000000 2 1.00 Segoe UI
+Arial 034f alone: 00000000 1 1.00 Segoe UI
+  Arial 034f after a: 00000000 2 1.00 Segoe UI
+  Arial 034f before a: 00000000 2 1.00 Segoe UI
+Arial 061c alone: 00000000 1 1.00 Segoe UI
+  Arial 061c after a: 00000000 1 1.00 Segoe UI
+  Arial 061c before a: 00000000 1 1.00 Segoe UI
+Arial 180e alone: 00000000 1 1.00 Mongolian Baiti
+  Arial 180e after a: 00000000 1 1.00 Segoe UI
+  Arial 180e before a: 00000000 1 1.00 Mongolian Baiti
+Arial 2000 alone: 00000000 1 1.00 Segoe UI
+  Arial 2000 after a: 00000000 1 1.00 Segoe UI
+  Arial 2000 before a: 00000000 1 1.00 Segoe UI
+Arial 2003 alone: 00000000 1 1.00 Segoe UI
+  Arial 2003 after a: 00000000 1 1.00 Segoe UI
+  Arial 2003 before a: 00000000 1 1.00 Segoe UI
+Arial 2007 alone: 00000000 1 1.00 Segoe UI
+  Arial 2007 after a: 00000000 1 1.00 Segoe UI
+  Arial 2007 before a: 00000000 1 1.00 Segoe UI
+Arial 200a alone: 00000000 1 1.00 Segoe UI
+  Arial 200a after a: 00000000 1 1.00 Segoe UI
+  Arial 200a before a: 00000000 1 1.00 Segoe UI
+Arial 200b alone: 00000000 1 1.00 Segoe UI
+  Arial 200b after a: 00000000 1 1.00 Segoe UI
+  Arial 200b before a: 00000000 1 1.00 Segoe UI
+Arial 200c alone: 00000000 1 1.00 Segoe UI
+  Arial 200c after a: 00000000 2 1.00 Segoe UI
+  Arial 200c before a: 00000000 1 1.00 Segoe UI
+Arial 200d alone: 00000000 1 1.00 Segoe UI
+  Arial 200d after a: 00000000 2 1.00 Segoe UI
+  Arial 200d before a: 00000000 2 1.00 Segoe UI
+Arial 200e alone: 00000000 1 1.00 Segoe UI
+  Arial 200e after a: 00000000 1 1.00 Segoe UI
+  Arial 200e before a: 00000000 1 1.00 Segoe UI
+Arial 200f alone: 00000000 1 1.00 Segoe UI
+  Arial 200f after a: 00000000 1 1.00 Segoe UI
+  Arial 200f before a: 00000000 1 1.00 Segoe UI
+Arial 2028 alone: 00000000 1 1.00 Segoe UI
+  Arial 2028 after a: 00000000 1 1.00 Segoe UI
+  Arial 2028 before a: 00000000 1 1.00 Segoe UI
+Arial 2029 alone: 00000000 1 1.00 Segoe UI
+  Arial 2029 after a: 00000000 1 1.00 Segoe UI
+  Arial 2029 before a: 00000000 1 1.00 Segoe UI
+Arial 202a alone: 00000000 1 1.00 Segoe UI
+  Arial 202a after a: 00000000 1 1.00 Segoe UI
+  Arial 202a before a: 00000000 1 1.00 Segoe UI
+Arial 202c alone: 00000000 1 1.00 Segoe UI
+  Arial 202c after a: 00000000 1 1.00 Segoe UI
+  Arial 202c before a: 00000000 1 1.00 Segoe UI
+Arial 202e alone: 00000000 1 1.00 Segoe UI
+  Arial 202e after a: 00000000 1 1.00 Segoe UI
+  Arial 202e before a: 00000000 1 1.00 Segoe UI
+Arial 202f alone: 00000000 1 1.00 Mongolian Baiti
+  Arial 202f after a: 00000000 1 1.00 Segoe UI
+  Arial 202f before a: 00000000 1 1.00 Mongolian Baiti
+Arial 205f alone: 00000000 1 1.00 Segoe UI
+  Arial 205f after a: 00000000 1 1.00 Segoe UI
+  Arial 205f before a: 00000000 1 1.00 Segoe UI
+Arial 2060 alone: 00000000 1 1.00 Segoe UI Symbol
+  Arial 2060 after a: 00000000 1 1.00 Segoe UI
+  Arial 2060 before a: 00000000 1 1.00 Segoe UI Symbol
+Arial 2063 alone: 00000000 1 1.00 Segoe UI Symbol
+  Arial 2063 after a: 00000000 1 1.00 Segoe UI
+  Arial 2063 before a: 00000000 1 1.00 Segoe UI Symbol
+Arial 2066 alone: 00000000 1 1.00 Segoe UI Symbol
+  Arial 2066 after a: 00000000 1 1.00 Segoe UI
+  Arial 2066 before a: 00000000 1 1.00 Segoe UI Symbol
+Arial 2069 alone: 00000000 1 1.00 Segoe UI Symbol
+  Arial 2069 after a: 00000000 1 1.00 Segoe UI
+  Arial 2069 before a: 00000000 1 1.00 Segoe UI Symbol
+Arial 206a alone: 00000000 1 1.00 Segoe UI Symbol
+  Arial 206a after a: 00000000 1 1.00 Segoe UI
+  Arial 206a before a: 00000000 1 1.00 Segoe UI Symbol
+Arial 206f alone: 00000000 1 1.00 Segoe UI Symbol
+  Arial 206f after a: 00000000 1 1.00 Segoe UI
+  Arial 206f before a: 00000000 1 1.00 Segoe UI Symbol
+Arial 3000 alone: 00000000 1 1.00 Yu Gothic UI
+  Arial 3000 after a: 00000000 1 1.00 Segoe UI
+  Arial 3000 before a: 00000000 1 1.00 Yu Gothic UI
+Arial fe0f alone: 00000000 1 1.00 -
+  Arial fe0f after a: 00000000 2 1.00 Segoe UI
+  Arial fe0f before a: 00000000 1 1.00 -
+Arial feff alone: 00000000 1 1.00 Segoe UI
+  Arial feff after a: 00000000 1 1.00 Segoe UI
+  Arial feff before a: 00000000 1 1.00 Segoe UI
+Arial fff9 alone: 00000000 1 1.00 -
+  Arial fff9 after a: 00000000 1 1.00 Segoe UI
+  Arial fff9 before a: 00000000 1 1.00 -
+Arial fffb alone: 00000000 1 1.00 -
+  Arial fffb after a: 00000000 1 1.00 Segoe UI
+  Arial fffb before a: 00000000 1 1.00 -
+Arial fffc alone: 00000000 1 1.00 Segoe UI
+  Arial fffc after a: 00000000 1 1.00 Segoe UI
+  Arial fffc before a: 00000000 1 1.00 Segoe UI
+Arial fffd alone: 00000000 1 1.00 Segoe UI
+  Arial fffd after a: 00000000 1 1.00 Segoe UI
+  Arial fffd before a: 00000000 1 1.00 Segoe UI
+Segoe UI 0001 alone: 00000000 1 1.00 -
+  Segoe UI 0001 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 0001 before a: 00000000 1 1.00 -
+Segoe UI 0007 alone: 00000000 1 1.00 -
+  Segoe UI 0007 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 0007 before a: 00000000 1 1.00 -
+Segoe UI 0008 alone: 00000000 1 1.00 -
+  Segoe UI 0008 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 0008 before a: 00000000 1 1.00 -
+Segoe UI 0009 alone: 00000000 1 1.00 -
+  Segoe UI 0009 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 0009 before a: 00000000 1 1.00 -
+Segoe UI 000a alone: 00000000 1 1.00 -
+  Segoe UI 000a after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 000a before a: 00000000 1 1.00 -
+Segoe UI 000b alone: 00000000 1 1.00 -
+  Segoe UI 000b after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 000b before a: 00000000 1 1.00 -
+Segoe UI 000c alone: 00000000 1 1.00 Segoe UI Symbol
+  Segoe UI 000c after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 000c before a: 00000000 1 1.00 Segoe UI Symbol
+Segoe UI 000d alone: 00000000 1 1.00 Segoe UI
+  Segoe UI 000d after a: 00000000 2 1.00 Segoe UI
+  Segoe UI 000d before a: 00000000 2 1.00 Segoe UI
+Segoe UI 000e alone: 00000000 1 1.00 -
+  Segoe UI 000e after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 000e before a: 00000000 1 1.00 -
+Segoe UI 001b alone: 00000000 1 1.00 -
+  Segoe UI 001b after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 001b before a: 00000000 1 1.00 -
+Segoe UI 001c alone: 00000000 1 1.00 -
+  Segoe UI 001c after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 001c before a: 00000000 1 1.00 -
+Segoe UI 001d alone: 00000000 1 1.00 Sans Serif Collection
+  Segoe UI 001d after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 001d before a: 00000000 1 1.00 Sans Serif Collection
+Segoe UI 001e alone: 00000000 1 1.00 -
+  Segoe UI 001e after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 001e before a: 00000000 1 1.00 -
+Segoe UI 001f alone: 00000000 1 1.00 -
+  Segoe UI 001f after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 001f before a: 00000000 1 1.00 -
+Segoe UI 0020 alone: 00000000 1 1.00 Segoe UI
+  Segoe UI 0020 after a: 00000000 2 1.00 Segoe UI
+  Segoe UI 0020 before a: 00000000 2 1.00 Segoe UI
+Segoe UI 007f alone: 00000000 1 1.00 -
+  Segoe UI 007f after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 007f before a: 00000000 1 1.00 -
+Segoe UI 0080 alone: 00000000 1 1.00 -
+  Segoe UI 0080 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 0080 before a: 00000000 1 1.00 -
+Segoe UI 0085 alone: 00000000 1 1.00 -
+  Segoe UI 0085 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 0085 before a: 00000000 1 1.00 -
+Segoe UI 009f alone: 00000000 1 1.00 -
+  Segoe UI 009f after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 009f before a: 00000000 1 1.00 -
+Segoe UI 00a0 alone: 00000000 1 1.00 Segoe UI
+  Segoe UI 00a0 after a: 00000000 2 1.00 Segoe UI
+  Segoe UI 00a0 before a: 00000000 2 1.00 Segoe UI
+Segoe UI 00ad alone: 00000000 1 1.00 Segoe UI
+  Segoe UI 00ad after a: 00000000 2 1.00 Segoe UI
+  Segoe UI 00ad before a: 00000000 2 1.00 Segoe UI
+Segoe UI 034f alone: 00000000 1 1.00 Segoe UI
+  Segoe UI 034f after a: 00000000 2 1.00 Segoe UI
+  Segoe UI 034f before a: 00000000 2 1.00 Segoe UI
+Segoe UI 061c alone: 00000000 1 1.00 Segoe UI
+  Segoe UI 061c after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 061c before a: 00000000 1 1.00 Segoe UI
+Segoe UI 180e alone: 00000000 1 1.00 Mongolian Baiti
+  Segoe UI 180e after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 180e before a: 00000000 1 1.00 Mongolian Baiti
+Segoe UI 2000 alone: 00000000 1 1.00 Segoe UI
+  Segoe UI 2000 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 2000 before a: 00000000 1 1.00 Segoe UI
+Segoe UI 2003 alone: 00000000 1 1.00 Segoe UI
+  Segoe UI 2003 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 2003 before a: 00000000 1 1.00 Segoe UI
+Segoe UI 2007 alone: 00000000 1 1.00 Segoe UI
+  Segoe UI 2007 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 2007 before a: 00000000 1 1.00 Segoe UI
+Segoe UI 200a alone: 00000000 1 1.00 Segoe UI
+  Segoe UI 200a after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 200a before a: 00000000 1 1.00 Segoe UI
+Segoe UI 200b alone: 00000000 1 1.00 Segoe UI
+  Segoe UI 200b after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 200b before a: 00000000 1 1.00 Segoe UI
+Segoe UI 200c alone: 00000000 1 1.00 Segoe UI
+  Segoe UI 200c after a: 00000000 2 1.00 Segoe UI
+  Segoe UI 200c before a: 00000000 1 1.00 Segoe UI
+Segoe UI 200d alone: 00000000 1 1.00 Segoe UI
+  Segoe UI 200d after a: 00000000 2 1.00 Segoe UI
+  Segoe UI 200d before a: 00000000 2 1.00 Segoe UI
+Segoe UI 200e alone: 00000000 1 1.00 Segoe UI
+  Segoe UI 200e after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 200e before a: 00000000 1 1.00 Segoe UI
+Segoe UI 200f alone: 00000000 1 1.00 Segoe UI
+  Segoe UI 200f after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 200f before a: 00000000 1 1.00 Segoe UI
+Segoe UI 2028 alone: 00000000 1 1.00 Segoe UI
+  Segoe UI 2028 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 2028 before a: 00000000 1 1.00 Segoe UI
+Segoe UI 2029 alone: 00000000 1 1.00 Segoe UI
+  Segoe UI 2029 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 2029 before a: 00000000 1 1.00 Segoe UI
+Segoe UI 202a alone: 00000000 1 1.00 Segoe UI
+  Segoe UI 202a after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 202a before a: 00000000 1 1.00 Segoe UI
+Segoe UI 202c alone: 00000000 1 1.00 Segoe UI
+  Segoe UI 202c after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 202c before a: 00000000 1 1.00 Segoe UI
+Segoe UI 202e alone: 00000000 1 1.00 Segoe UI
+  Segoe UI 202e after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 202e before a: 00000000 1 1.00 Segoe UI
+Segoe UI 202f alone: 00000000 1 1.00 Mongolian Baiti
+  Segoe UI 202f after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 202f before a: 00000000 1 1.00 Mongolian Baiti
+Segoe UI 205f alone: 00000000 1 1.00 Segoe UI
+  Segoe UI 205f after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 205f before a: 00000000 1 1.00 Segoe UI
+Segoe UI 2060 alone: 00000000 1 1.00 Segoe UI Symbol
+  Segoe UI 2060 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 2060 before a: 00000000 1 1.00 Segoe UI Symbol
+Segoe UI 2063 alone: 00000000 1 1.00 Segoe UI Symbol
+  Segoe UI 2063 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 2063 before a: 00000000 1 1.00 Segoe UI Symbol
+Segoe UI 2066 alone: 00000000 1 1.00 Segoe UI Symbol
+  Segoe UI 2066 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 2066 before a: 00000000 1 1.00 Segoe UI Symbol
+Segoe UI 2069 alone: 00000000 1 1.00 Segoe UI Symbol
+  Segoe UI 2069 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 2069 before a: 00000000 1 1.00 Segoe UI Symbol
+Segoe UI 206a alone: 00000000 1 1.00 Segoe UI Symbol
+  Segoe UI 206a after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 206a before a: 00000000 1 1.00 Segoe UI Symbol
+Segoe UI 206f alone: 00000000 1 1.00 Segoe UI Symbol
+  Segoe UI 206f after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 206f before a: 00000000 1 1.00 Segoe UI Symbol
+Segoe UI 3000 alone: 00000000 1 1.00 Yu Gothic UI
+  Segoe UI 3000 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI 3000 before a: 00000000 1 1.00 Yu Gothic UI
+Segoe UI fe0f alone: 00000000 1 1.00 -
+  Segoe UI fe0f after a: 00000000 2 1.00 Segoe UI
+  Segoe UI fe0f before a: 00000000 1 1.00 -
+Segoe UI feff alone: 00000000 1 1.00 Segoe UI
+  Segoe UI feff after a: 00000000 1 1.00 Segoe UI
+  Segoe UI feff before a: 00000000 1 1.00 Segoe UI
+Segoe UI fff9 alone: 00000000 1 1.00 -
+  Segoe UI fff9 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI fff9 before a: 00000000 1 1.00 -
+Segoe UI fffb alone: 00000000 1 1.00 -
+  Segoe UI fffb after a: 00000000 1 1.00 Segoe UI
+  Segoe UI fffb before a: 00000000 1 1.00 -
+Segoe UI fffc alone: 00000000 1 1.00 Segoe UI
+  Segoe UI fffc after a: 00000000 1 1.00 Segoe UI
+  Segoe UI fffc before a: 00000000 1 1.00 Segoe UI
+Segoe UI fffd alone: 00000000 1 1.00 Segoe UI
+  Segoe UI fffd after a: 00000000 1 1.00 Segoe UI
+  Segoe UI fffd before a: 00000000 1 1.00 Segoe UI
+Consolas 0001 alone: 00000000 1 1.00 -
+  Consolas 0001 after a: 00000000 1 1.00 Segoe UI
+  Consolas 0001 before a: 00000000 1 1.00 -
+Consolas 0007 alone: 00000000 1 1.00 -
+  Consolas 0007 after a: 00000000 1 1.00 Segoe UI
+  Consolas 0007 before a: 00000000 1 1.00 -
+Consolas 0008 alone: 00000000 1 1.00 -
+  Consolas 0008 after a: 00000000 1 1.00 Segoe UI
+  Consolas 0008 before a: 00000000 1 1.00 -
+Consolas 0009 alone: 00000000 1 1.00 -
+  Consolas 0009 after a: 00000000 1 1.00 Segoe UI
+  Consolas 0009 before a: 00000000 1 1.00 -
+Consolas 000a alone: 00000000 1 1.00 -
+  Consolas 000a after a: 00000000 1 1.00 Segoe UI
+  Consolas 000a before a: 00000000 1 1.00 -
+Consolas 000b alone: 00000000 1 1.00 -
+  Consolas 000b after a: 00000000 1 1.00 Segoe UI
+  Consolas 000b before a: 00000000 1 1.00 -
+Consolas 000c alone: 00000000 1 1.00 Segoe UI Symbol
+  Consolas 000c after a: 00000000 1 1.00 Segoe UI
+  Consolas 000c before a: 00000000 1 1.00 Segoe UI Symbol
+Consolas 000d alone: 00000000 1 1.00 Segoe UI
+  Consolas 000d after a: 00000000 2 1.00 Segoe UI
+  Consolas 000d before a: 00000000 2 1.00 Segoe UI
+Consolas 000e alone: 00000000 1 1.00 -
+  Consolas 000e after a: 00000000 1 1.00 Segoe UI
+  Consolas 000e before a: 00000000 1 1.00 -
+Consolas 001b alone: 00000000 1 1.00 -
+  Consolas 001b after a: 00000000 1 1.00 Segoe UI
+  Consolas 001b before a: 00000000 1 1.00 -
+Consolas 001c alone: 00000000 1 1.00 -
+  Consolas 001c after a: 00000000 1 1.00 Segoe UI
+  Consolas 001c before a: 00000000 1 1.00 -
+Consolas 001d alone: 00000000 1 1.00 Sans Serif Collection
+  Consolas 001d after a: 00000000 1 1.00 Segoe UI
+  Consolas 001d before a: 00000000 1 1.00 Sans Serif Collection
+Consolas 001e alone: 00000000 1 1.00 -
+  Consolas 001e after a: 00000000 1 1.00 Segoe UI
+  Consolas 001e before a: 00000000 1 1.00 -
+Consolas 001f alone: 00000000 1 1.00 -
+  Consolas 001f after a: 00000000 1 1.00 Segoe UI
+  Consolas 001f before a: 00000000 1 1.00 -
+Consolas 0020 alone: 00000000 1 1.00 Segoe UI
+  Consolas 0020 after a: 00000000 2 1.00 Segoe UI
+  Consolas 0020 before a: 00000000 2 1.00 Segoe UI
+Consolas 007f alone: 00000000 1 1.00 -
+  Consolas 007f after a: 00000000 1 1.00 Segoe UI
+  Consolas 007f before a: 00000000 1 1.00 -
+Consolas 0080 alone: 00000000 1 1.00 -
+  Consolas 0080 after a: 00000000 1 1.00 Segoe UI
+  Consolas 0080 before a: 00000000 1 1.00 -
+Consolas 0085 alone: 00000000 1 1.00 -
+  Consolas 0085 after a: 00000000 1 1.00 Segoe UI
+  Consolas 0085 before a: 00000000 1 1.00 -
+Consolas 009f alone: 00000000 1 1.00 -
+  Consolas 009f after a: 00000000 1 1.00 Segoe UI
+  Consolas 009f before a: 00000000 1 1.00 -
+Consolas 00a0 alone: 00000000 1 1.00 Segoe UI
+  Consolas 00a0 after a: 00000000 2 1.00 Segoe UI
+  Consolas 00a0 before a: 00000000 2 1.00 Segoe UI
+Consolas 00ad alone: 00000000 1 1.00 Segoe UI
+  Consolas 00ad after a: 00000000 2 1.00 Segoe UI
+  Consolas 00ad before a: 00000000 2 1.00 Segoe UI
+Consolas 034f alone: 00000000 1 1.00 Segoe UI
+  Consolas 034f after a: 00000000 2 1.00 Segoe UI
+  Consolas 034f before a: 00000000 2 1.00 Segoe UI
+Consolas 061c alone: 00000000 1 1.00 Segoe UI
+  Consolas 061c after a: 00000000 1 1.00 Segoe UI
+  Consolas 061c before a: 00000000 1 1.00 Segoe UI
+Consolas 180e alone: 00000000 1 1.00 Mongolian Baiti
+  Consolas 180e after a: 00000000 1 1.00 Segoe UI
+  Consolas 180e before a: 00000000 1 1.00 Mongolian Baiti
+Consolas 2000 alone: 00000000 1 1.00 Segoe UI
+  Consolas 2000 after a: 00000000 1 1.00 Segoe UI
+  Consolas 2000 before a: 00000000 1 1.00 Segoe UI
+Consolas 2003 alone: 00000000 1 1.00 Segoe UI
+  Consolas 2003 after a: 00000000 1 1.00 Segoe UI
+  Consolas 2003 before a: 00000000 1 1.00 Segoe UI
+Consolas 2007 alone: 00000000 1 1.00 Segoe UI
+  Consolas 2007 after a: 00000000 1 1.00 Segoe UI
+  Consolas 2007 before a: 00000000 1 1.00 Segoe UI
+Consolas 200a alone: 00000000 1 1.00 Segoe UI
+  Consolas 200a after a: 00000000 1 1.00 Segoe UI
+  Consolas 200a before a: 00000000 1 1.00 Segoe UI
+Consolas 200b alone: 00000000 1 1.00 Segoe UI
+  Consolas 200b after a: 00000000 1 1.00 Segoe UI
+  Consolas 200b before a: 00000000 1 1.00 Segoe UI
+Consolas 200c alone: 00000000 1 1.00 Segoe UI
+  Consolas 200c after a: 00000000 2 1.00 Segoe UI
+  Consolas 200c before a: 00000000 1 1.00 Segoe UI
+Consolas 200d alone: 00000000 1 1.00 Segoe UI
+  Consolas 200d after a: 00000000 2 1.00 Segoe UI
+  Consolas 200d before a: 00000000 2 1.00 Segoe UI
+Consolas 200e alone: 00000000 1 1.00 Segoe UI
+  Consolas 200e after a: 00000000 1 1.00 Segoe UI
+  Consolas 200e before a: 00000000 1 1.00 Segoe UI
+Consolas 200f alone: 00000000 1 1.00 Segoe UI
+  Consolas 200f after a: 00000000 1 1.00 Segoe UI
+  Consolas 200f before a: 00000000 1 1.00 Segoe UI
+Consolas 2028 alone: 00000000 1 1.00 Segoe UI
+  Consolas 2028 after a: 00000000 1 1.00 Segoe UI
+  Consolas 2028 before a: 00000000 1 1.00 Segoe UI
+Consolas 2029 alone: 00000000 1 1.00 Segoe UI
+  Consolas 2029 after a: 00000000 1 1.00 Segoe UI
+  Consolas 2029 before a: 00000000 1 1.00 Segoe UI
+Consolas 202a alone: 00000000 1 1.00 Segoe UI
+  Consolas 202a after a: 00000000 1 1.00 Segoe UI
+  Consolas 202a before a: 00000000 1 1.00 Segoe UI
+Consolas 202c alone: 00000000 1 1.00 Segoe UI
+  Consolas 202c after a: 00000000 1 1.00 Segoe UI
+  Consolas 202c before a: 00000000 1 1.00 Segoe UI
+Consolas 202e alone: 00000000 1 1.00 Segoe UI
+  Consolas 202e after a: 00000000 1 1.00 Segoe UI
+  Consolas 202e before a: 00000000 1 1.00 Segoe UI
+Consolas 202f alone: 00000000 1 1.00 Mongolian Baiti
+  Consolas 202f after a: 00000000 1 1.00 Segoe UI
+  Consolas 202f before a: 00000000 1 1.00 Mongolian Baiti
+Consolas 205f alone: 00000000 1 1.00 Segoe UI
+  Consolas 205f after a: 00000000 1 1.00 Segoe UI
+  Consolas 205f before a: 00000000 1 1.00 Segoe UI
+Consolas 2060 alone: 00000000 1 1.00 Segoe UI Symbol
+  Consolas 2060 after a: 00000000 1 1.00 Segoe UI
+  Consolas 2060 before a: 00000000 1 1.00 Segoe UI Symbol
+Consolas 2063 alone: 00000000 1 1.00 Segoe UI Symbol
+  Consolas 2063 after a: 00000000 1 1.00 Segoe UI
+  Consolas 2063 before a: 00000000 1 1.00 Segoe UI Symbol
+Consolas 2066 alone: 00000000 1 1.00 Segoe UI Symbol
+  Consolas 2066 after a: 00000000 1 1.00 Segoe UI
+  Consolas 2066 before a: 00000000 1 1.00 Segoe UI Symbol
+Consolas 2069 alone: 00000000 1 1.00 Segoe UI Symbol
+  Consolas 2069 after a: 00000000 1 1.00 Segoe UI
+  Consolas 2069 before a: 00000000 1 1.00 Segoe UI Symbol
+Consolas 206a alone: 00000000 1 1.00 Segoe UI Symbol
+  Consolas 206a after a: 00000000 1 1.00 Segoe UI
+  Consolas 206a before a: 00000000 1 1.00 Segoe UI Symbol
+Consolas 206f alone: 00000000 1 1.00 Segoe UI Symbol
+  Consolas 206f after a: 00000000 1 1.00 Segoe UI
+  Consolas 206f before a: 00000000 1 1.00 Segoe UI Symbol
+Consolas 3000 alone: 00000000 1 1.00 Yu Gothic UI
+  Consolas 3000 after a: 00000000 1 1.00 Segoe UI
+  Consolas 3000 before a: 00000000 1 1.00 Yu Gothic UI
+Consolas fe0f alone: 00000000 1 1.00 -
+  Consolas fe0f after a: 00000000 2 1.00 Segoe UI
+  Consolas fe0f before a: 00000000 1 1.00 -
+Consolas feff alone: 00000000 1 1.00 Segoe UI
+  Consolas feff after a: 00000000 1 1.00 Segoe UI
+  Consolas feff before a: 00000000 1 1.00 Segoe UI
+Consolas fff9 alone: 00000000 1 1.00 -
+  Consolas fff9 after a: 00000000 1 1.00 Segoe UI
+  Consolas fff9 before a: 00000000 1 1.00 -
+Consolas fffb alone: 00000000 1 1.00 -
+  Consolas fffb after a: 00000000 1 1.00 Segoe UI
+  Consolas fffb before a: 00000000 1 1.00 -
+Consolas fffc alone: 00000000 1 1.00 Segoe UI
+  Consolas fffc after a: 00000000 1 1.00 Segoe UI
+  Consolas fffc before a: 00000000 1 1.00 Segoe UI
+Consolas fffd alone: 00000000 1 1.00 Segoe UI
+  Consolas fffd after a: 00000000 1 1.00 Segoe UI
+  Consolas fffd before a: 00000000 1 1.00 Segoe UI
+Segoe UI Emoji 0001 alone: 00000000 1 1.00 -
+  Segoe UI Emoji 0001 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 0001 before a: 00000000 1 1.00 -
+Segoe UI Emoji 0007 alone: 00000000 1 1.00 -
+  Segoe UI Emoji 0007 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 0007 before a: 00000000 1 1.00 -
+Segoe UI Emoji 0008 alone: 00000000 1 1.00 -
+  Segoe UI Emoji 0008 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 0008 before a: 00000000 1 1.00 -
+Segoe UI Emoji 0009 alone: 00000000 1 1.00 -
+  Segoe UI Emoji 0009 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 0009 before a: 00000000 1 1.00 -
+Segoe UI Emoji 000a alone: 00000000 1 1.00 -
+  Segoe UI Emoji 000a after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 000a before a: 00000000 1 1.00 -
+Segoe UI Emoji 000b alone: 00000000 1 1.00 -
+  Segoe UI Emoji 000b after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 000b before a: 00000000 1 1.00 -
+Segoe UI Emoji 000c alone: 00000000 1 1.00 Segoe UI Symbol
+  Segoe UI Emoji 000c after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 000c before a: 00000000 1 1.00 Segoe UI Symbol
+Segoe UI Emoji 000d alone: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 000d after a: 00000000 2 1.00 Segoe UI
+  Segoe UI Emoji 000d before a: 00000000 2 1.00 Segoe UI
+Segoe UI Emoji 000e alone: 00000000 1 1.00 -
+  Segoe UI Emoji 000e after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 000e before a: 00000000 1 1.00 -
+Segoe UI Emoji 001b alone: 00000000 1 1.00 -
+  Segoe UI Emoji 001b after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 001b before a: 00000000 1 1.00 -
+Segoe UI Emoji 001c alone: 00000000 1 1.00 -
+  Segoe UI Emoji 001c after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 001c before a: 00000000 1 1.00 -
+Segoe UI Emoji 001d alone: 00000000 1 1.00 Sans Serif Collection
+  Segoe UI Emoji 001d after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 001d before a: 00000000 1 1.00 Sans Serif Collection
+Segoe UI Emoji 001e alone: 00000000 1 1.00 -
+  Segoe UI Emoji 001e after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 001e before a: 00000000 1 1.00 -
+Segoe UI Emoji 001f alone: 00000000 1 1.00 -
+  Segoe UI Emoji 001f after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 001f before a: 00000000 1 1.00 -
+Segoe UI Emoji 0020 alone: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 0020 after a: 00000000 2 1.00 Segoe UI
+  Segoe UI Emoji 0020 before a: 00000000 2 1.00 Segoe UI
+Segoe UI Emoji 007f alone: 00000000 1 1.00 -
+  Segoe UI Emoji 007f after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 007f before a: 00000000 1 1.00 -
+Segoe UI Emoji 0080 alone: 00000000 1 1.00 -
+  Segoe UI Emoji 0080 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 0080 before a: 00000000 1 1.00 -
+Segoe UI Emoji 0085 alone: 00000000 1 1.00 -
+  Segoe UI Emoji 0085 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 0085 before a: 00000000 1 1.00 -
+Segoe UI Emoji 009f alone: 00000000 1 1.00 -
+  Segoe UI Emoji 009f after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 009f before a: 00000000 1 1.00 -
+Segoe UI Emoji 00a0 alone: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 00a0 after a: 00000000 2 1.00 Segoe UI
+  Segoe UI Emoji 00a0 before a: 00000000 2 1.00 Segoe UI
+Segoe UI Emoji 00ad alone: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 00ad after a: 00000000 2 1.00 Segoe UI
+  Segoe UI Emoji 00ad before a: 00000000 2 1.00 Segoe UI
+Segoe UI Emoji 034f alone: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 034f after a: 00000000 2 1.00 Segoe UI
+  Segoe UI Emoji 034f before a: 00000000 2 1.00 Segoe UI
+Segoe UI Emoji 061c alone: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 061c after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 061c before a: 00000000 1 1.00 Segoe UI
+Segoe UI Emoji 180e alone: 00000000 1 1.00 Mongolian Baiti
+  Segoe UI Emoji 180e after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 180e before a: 00000000 1 1.00 Mongolian Baiti
+Segoe UI Emoji 2000 alone: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 2000 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 2000 before a: 00000000 1 1.00 Segoe UI
+Segoe UI Emoji 2003 alone: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 2003 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 2003 before a: 00000000 1 1.00 Segoe UI
+Segoe UI Emoji 2007 alone: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 2007 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 2007 before a: 00000000 1 1.00 Segoe UI
+Segoe UI Emoji 200a alone: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 200a after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 200a before a: 00000000 1 1.00 Segoe UI
+Segoe UI Emoji 200b alone: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 200b after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 200b before a: 00000000 1 1.00 Segoe UI
+Segoe UI Emoji 200c alone: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 200c after a: 00000000 2 1.00 Segoe UI
+  Segoe UI Emoji 200c before a: 00000000 1 1.00 Segoe UI
+Segoe UI Emoji 200d alone: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 200d after a: 00000000 2 1.00 Segoe UI
+  Segoe UI Emoji 200d before a: 00000000 2 1.00 Segoe UI
+Segoe UI Emoji 200e alone: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 200e after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 200e before a: 00000000 1 1.00 Segoe UI
+Segoe UI Emoji 200f alone: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 200f after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 200f before a: 00000000 1 1.00 Segoe UI
+Segoe UI Emoji 2028 alone: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 2028 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 2028 before a: 00000000 1 1.00 Segoe UI
+Segoe UI Emoji 2029 alone: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 2029 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 2029 before a: 00000000 1 1.00 Segoe UI
+Segoe UI Emoji 202a alone: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 202a after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 202a before a: 00000000 1 1.00 Segoe UI
+Segoe UI Emoji 202c alone: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 202c after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 202c before a: 00000000 1 1.00 Segoe UI
+Segoe UI Emoji 202e alone: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 202e after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 202e before a: 00000000 1 1.00 Segoe UI
+Segoe UI Emoji 202f alone: 00000000 1 1.00 Mongolian Baiti
+  Segoe UI Emoji 202f after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 202f before a: 00000000 1 1.00 Mongolian Baiti
+Segoe UI Emoji 205f alone: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 205f after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 205f before a: 00000000 1 1.00 Segoe UI
+Segoe UI Emoji 2060 alone: 00000000 1 1.00 Segoe UI Symbol
+  Segoe UI Emoji 2060 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 2060 before a: 00000000 1 1.00 Segoe UI Symbol
+Segoe UI Emoji 2063 alone: 00000000 1 1.00 Segoe UI Symbol
+  Segoe UI Emoji 2063 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 2063 before a: 00000000 1 1.00 Segoe UI Symbol
+Segoe UI Emoji 2066 alone: 00000000 1 1.00 Segoe UI Symbol
+  Segoe UI Emoji 2066 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 2066 before a: 00000000 1 1.00 Segoe UI Symbol
+Segoe UI Emoji 2069 alone: 00000000 1 1.00 Segoe UI Symbol
+  Segoe UI Emoji 2069 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 2069 before a: 00000000 1 1.00 Segoe UI Symbol
+Segoe UI Emoji 206a alone: 00000000 1 1.00 Segoe UI Symbol
+  Segoe UI Emoji 206a after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 206a before a: 00000000 1 1.00 Segoe UI Symbol
+Segoe UI Emoji 206f alone: 00000000 1 1.00 Segoe UI Symbol
+  Segoe UI Emoji 206f after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 206f before a: 00000000 1 1.00 Segoe UI Symbol
+Segoe UI Emoji 3000 alone: 00000000 1 1.00 Yu Gothic UI
+  Segoe UI Emoji 3000 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji 3000 before a: 00000000 1 1.00 Yu Gothic UI
+Segoe UI Emoji fe0f alone: 00000000 1 1.00 -
+  Segoe UI Emoji fe0f after a: 00000000 2 1.00 Segoe UI
+  Segoe UI Emoji fe0f before a: 00000000 1 1.00 -
+Segoe UI Emoji feff alone: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji feff after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji feff before a: 00000000 1 1.00 Segoe UI
+Segoe UI Emoji fff9 alone: 00000000 1 1.00 -
+  Segoe UI Emoji fff9 after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji fff9 before a: 00000000 1 1.00 -
+Segoe UI Emoji fffb alone: 00000000 1 1.00 -
+  Segoe UI Emoji fffb after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji fffb before a: 00000000 1 1.00 -
+Segoe UI Emoji fffc alone: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji fffc after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji fffc before a: 00000000 1 1.00 Segoe UI
+Segoe UI Emoji fffd alone: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji fffd after a: 00000000 1 1.00 Segoe UI
+  Segoe UI Emoji fffd before a: 00000000 1 1.00 Segoe UI
+No Such Font 0001 alone: 00000000 1 1.00 -
+  No Such Font 0001 after a: 00000000 1 1.00 Segoe UI
+  No Such Font 0001 before a: 00000000 1 1.00 -
+No Such Font 0007 alone: 00000000 1 1.00 -
+  No Such Font 0007 after a: 00000000 1 1.00 Segoe UI
+  No Such Font 0007 before a: 00000000 1 1.00 -
+No Such Font 0008 alone: 00000000 1 1.00 -
+  No Such Font 0008 after a: 00000000 1 1.00 Segoe UI
+  No Such Font 0008 before a: 00000000 1 1.00 -
+No Such Font 0009 alone: 00000000 1 1.00 -
+  No Such Font 0009 after a: 00000000 1 1.00 Segoe UI
+  No Such Font 0009 before a: 00000000 1 1.00 -
+No Such Font 000a alone: 00000000 1 1.00 -
+  No Such Font 000a after a: 00000000 1 1.00 Segoe UI
+  No Such Font 000a before a: 00000000 1 1.00 -
+No Such Font 000b alone: 00000000 1 1.00 -
+  No Such Font 000b after a: 00000000 1 1.00 Segoe UI
+  No Such Font 000b before a: 00000000 1 1.00 -
+No Such Font 000c alone: 00000000 1 1.00 Segoe UI Symbol
+  No Such Font 000c after a: 00000000 1 1.00 Segoe UI
+  No Such Font 000c before a: 00000000 1 1.00 Segoe UI Symbol
+No Such Font 000d alone: 00000000 1 1.00 Segoe UI
+  No Such Font 000d after a: 00000000 2 1.00 Segoe UI
+  No Such Font 000d before a: 00000000 2 1.00 Segoe UI
+No Such Font 000e alone: 00000000 1 1.00 -
+  No Such Font 000e after a: 00000000 1 1.00 Segoe UI
+  No Such Font 000e before a: 00000000 1 1.00 -
+No Such Font 001b alone: 00000000 1 1.00 -
+  No Such Font 001b after a: 00000000 1 1.00 Segoe UI
+  No Such Font 001b before a: 00000000 1 1.00 -
+No Such Font 001c alone: 00000000 1 1.00 -
+  No Such Font 001c after a: 00000000 1 1.00 Segoe UI
+  No Such Font 001c before a: 00000000 1 1.00 -
+No Such Font 001d alone: 00000000 1 1.00 Sans Serif Collection
+  No Such Font 001d after a: 00000000 1 1.00 Segoe UI
+  No Such Font 001d before a: 00000000 1 1.00 Sans Serif Collection
+No Such Font 001e alone: 00000000 1 1.00 -
+  No Such Font 001e after a: 00000000 1 1.00 Segoe UI
+  No Such Font 001e before a: 00000000 1 1.00 -
+No Such Font 001f alone: 00000000 1 1.00 -
+  No Such Font 001f after a: 00000000 1 1.00 Segoe UI
+  No Such Font 001f before a: 00000000 1 1.00 -
+No Such Font 0020 alone: 00000000 1 1.00 Segoe UI
+  No Such Font 0020 after a: 00000000 2 1.00 Segoe UI
+  No Such Font 0020 before a: 00000000 2 1.00 Segoe UI
+No Such Font 007f alone: 00000000 1 1.00 -
+  No Such Font 007f after a: 00000000 1 1.00 Segoe UI
+  No Such Font 007f before a: 00000000 1 1.00 -
+No Such Font 0080 alone: 00000000 1 1.00 -
+  No Such Font 0080 after a: 00000000 1 1.00 Segoe UI
+  No Such Font 0080 before a: 00000000 1 1.00 -
+No Such Font 0085 alone: 00000000 1 1.00 -
+  No Such Font 0085 after a: 00000000 1 1.00 Segoe UI
+  No Such Font 0085 before a: 00000000 1 1.00 -
+No Such Font 009f alone: 00000000 1 1.00 -
+  No Such Font 009f after a: 00000000 1 1.00 Segoe UI
+  No Such Font 009f before a: 00000000 1 1.00 -
+No Such Font 00a0 alone: 00000000 1 1.00 Segoe UI
+  No Such Font 00a0 after a: 00000000 2 1.00 Segoe UI
+  No Such Font 00a0 before a: 00000000 2 1.00 Segoe UI
+No Such Font 00ad alone: 00000000 1 1.00 Segoe UI
+  No Such Font 00ad after a: 00000000 2 1.00 Segoe UI
+  No Such Font 00ad before a: 00000000 2 1.00 Segoe UI
+No Such Font 034f alone: 00000000 1 1.00 Segoe UI
+  No Such Font 034f after a: 00000000 2 1.00 Segoe UI
+  No Such Font 034f before a: 00000000 2 1.00 Segoe UI
+No Such Font 061c alone: 00000000 1 1.00 Segoe UI
+  No Such Font 061c after a: 00000000 1 1.00 Segoe UI
+  No Such Font 061c before a: 00000000 1 1.00 Segoe UI
+No Such Font 180e alone: 00000000 1 1.00 Mongolian Baiti
+  No Such Font 180e after a: 00000000 1 1.00 Segoe UI
+  No Such Font 180e before a: 00000000 1 1.00 Mongolian Baiti
+No Such Font 2000 alone: 00000000 1 1.00 Segoe UI
+  No Such Font 2000 after a: 00000000 1 1.00 Segoe UI
+  No Such Font 2000 before a: 00000000 1 1.00 Segoe UI
+No Such Font 2003 alone: 00000000 1 1.00 Segoe UI
+  No Such Font 2003 after a: 00000000 1 1.00 Segoe UI
+  No Such Font 2003 before a: 00000000 1 1.00 Segoe UI
+No Such Font 2007 alone: 00000000 1 1.00 Segoe UI
+  No Such Font 2007 after a: 00000000 1 1.00 Segoe UI
+  No Such Font 2007 before a: 00000000 1 1.00 Segoe UI
+No Such Font 200a alone: 00000000 1 1.00 Segoe UI
+  No Such Font 200a after a: 00000000 1 1.00 Segoe UI
+  No Such Font 200a before a: 00000000 1 1.00 Segoe UI
+No Such Font 200b alone: 00000000 1 1.00 Segoe UI
+  No Such Font 200b after a: 00000000 1 1.00 Segoe UI
+  No Such Font 200b before a: 00000000 1 1.00 Segoe UI
+No Such Font 200c alone: 00000000 1 1.00 Segoe UI
+  No Such Font 200c after a: 00000000 2 1.00 Segoe UI
+  No Such Font 200c before a: 00000000 1 1.00 Segoe UI
+No Such Font 200d alone: 00000000 1 1.00 Segoe UI
+  No Such Font 200d after a: 00000000 2 1.00 Segoe UI
+  No Such Font 200d before a: 00000000 2 1.00 Segoe UI
+No Such Font 200e alone: 00000000 1 1.00 Segoe UI
+  No Such Font 200e after a: 00000000 1 1.00 Segoe UI
+  No Such Font 200e before a: 00000000 1 1.00 Segoe UI
+No Such Font 200f alone: 00000000 1 1.00 Segoe UI
+  No Such Font 200f after a: 00000000 1 1.00 Segoe UI
+  No Such Font 200f before a: 00000000 1 1.00 Segoe UI
+No Such Font 2028 alone: 00000000 1 1.00 Segoe UI
+  No Such Font 2028 after a: 00000000 1 1.00 Segoe UI
+  No Such Font 2028 before a: 00000000 1 1.00 Segoe UI
+No Such Font 2029 alone: 00000000 1 1.00 Segoe UI
+  No Such Font 2029 after a: 00000000 1 1.00 Segoe UI
+  No Such Font 2029 before a: 00000000 1 1.00 Segoe UI
+No Such Font 202a alone: 00000000 1 1.00 Segoe UI
+  No Such Font 202a after a: 00000000 1 1.00 Segoe UI
+  No Such Font 202a before a: 00000000 1 1.00 Segoe UI
+No Such Font 202c alone: 00000000 1 1.00 Segoe UI
+  No Such Font 202c after a: 00000000 1 1.00 Segoe UI
+  No Such Font 202c before a: 00000000 1 1.00 Segoe UI
+No Such Font 202e alone: 00000000 1 1.00 Segoe UI
+  No Such Font 202e after a: 00000000 1 1.00 Segoe UI
+  No Such Font 202e before a: 00000000 1 1.00 Segoe UI
+No Such Font 202f alone: 00000000 1 1.00 Mongolian Baiti
+  No Such Font 202f after a: 00000000 1 1.00 Segoe UI
+  No Such Font 202f before a: 00000000 1 1.00 Mongolian Baiti
+No Such Font 205f alone: 00000000 1 1.00 Segoe UI
+  No Such Font 205f after a: 00000000 1 1.00 Segoe UI
+  No Such Font 205f before a: 00000000 1 1.00 Segoe UI
+No Such Font 2060 alone: 00000000 1 1.00 Segoe UI Symbol
+  No Such Font 2060 after a: 00000000 1 1.00 Segoe UI
+  No Such Font 2060 before a: 00000000 1 1.00 Segoe UI Symbol
+No Such Font 2063 alone: 00000000 1 1.00 Segoe UI Symbol
+  No Such Font 2063 after a: 00000000 1 1.00 Segoe UI
+  No Such Font 2063 before a: 00000000 1 1.00 Segoe UI Symbol
+No Such Font 2066 alone: 00000000 1 1.00 Segoe UI Symbol
+  No Such Font 2066 after a: 00000000 1 1.00 Segoe UI
+  No Such Font 2066 before a: 00000000 1 1.00 Segoe UI Symbol
+No Such Font 2069 alone: 00000000 1 1.00 Segoe UI Symbol
+  No Such Font 2069 after a: 00000000 1 1.00 Segoe UI
+  No Such Font 2069 before a: 00000000 1 1.00 Segoe UI Symbol
+No Such Font 206a alone: 00000000 1 1.00 Segoe UI Symbol
+  No Such Font 206a after a: 00000000 1 1.00 Segoe UI
+  No Such Font 206a before a: 00000000 1 1.00 Segoe UI Symbol
+No Such Font 206f alone: 00000000 1 1.00 Segoe UI Symbol
+  No Such Font 206f after a: 00000000 1 1.00 Segoe UI
+  No Such Font 206f before a: 00000000 1 1.00 Segoe UI Symbol
+No Such Font 3000 alone: 00000000 1 1.00 Yu Gothic UI
+  No Such Font 3000 after a: 00000000 1 1.00 Segoe UI
+  No Such Font 3000 before a: 00000000 1 1.00 Yu Gothic UI
+No Such Font fe0f alone: 00000000 1 1.00 -
+  No Such Font fe0f after a: 00000000 2 1.00 Segoe UI
+  No Such Font fe0f before a: 00000000 1 1.00 -
+No Such Font feff alone: 00000000 1 1.00 Segoe UI
+  No Such Font feff after a: 00000000 1 1.00 Segoe UI
+  No Such Font feff before a: 00000000 1 1.00 Segoe UI
+No Such Font fff9 alone: 00000000 1 1.00 -
+  No Such Font fff9 after a: 00000000 1 1.00 Segoe UI
+  No Such Font fff9 before a: 00000000 1 1.00 -
+No Such Font fffb alone: 00000000 1 1.00 -
+  No Such Font fffb after a: 00000000 1 1.00 Segoe UI
+  No Such Font fffb before a: 00000000 1 1.00 -
+No Such Font fffc alone: 00000000 1 1.00 Segoe UI
+  No Such Font fffc after a: 00000000 1 1.00 Segoe UI
+  No Such Font fffc before a: 00000000 1 1.00 Segoe UI
+No Such Font fffd alone: 00000000 1 1.00 Segoe UI
+  No Such Font fffd after a: 00000000 1 1.00 Segoe UI
+  No Such Font fffd before a: 00000000 1 1.00 Segoe UI
+done

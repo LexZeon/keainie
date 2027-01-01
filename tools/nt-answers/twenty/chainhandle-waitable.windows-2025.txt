@@ -1,0 +1,13 @@
+waitable 00000000
+waitable mine 00000000 same 0
+waitable back 00000000 1 refs 3
+upper 00000000
+waitable first 00000000 given 1 own 0 alive 1 refs +0
+upper 00000000
+waitable second 00000000 same 1
+waitable flags 0
+waitable surface 00000000 1
+upper 00000000
+waitable again 00000000 alive 0
+waitable surface 80070006 0
+waitable left 0 alive 0

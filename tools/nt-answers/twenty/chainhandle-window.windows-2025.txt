@@ -1,0 +1,5 @@
+window 00000000
+window mine 00000000 same 0
+window back 00000000 1 refs 3
+window first 887a0004 given 0 own 0 alive 0 refs +0
+window second 887a0004 same 1

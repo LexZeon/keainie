@@ -1,0 +1,66 @@
+buffers 0: 887a0001
+buffers 1: 887a0001
+buffers 2: 00000000 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 1 flags 0
+buffers 3: 00000000 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 3 scale 0 fx 3 alpha 1 flags 0
+buffers 10: 00000000 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 16 scale 0 fx 3 alpha 1 flags 0
+buffers 11: 887a0001
+effect 0: 887a0001
+effect 1: 887a0001
+effect 3: 00000000 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 1 flags 0
+effect 4: 00000000 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 4 alpha 1 flags 0
+scaling 0: 00000000 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 1 flags 0
+scaling 1: 887a0001
+scaling 2: 887a0001
+scaling 3: 887a0001
+alpha 0: 00000000 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 0 flags 0
+alpha 1: 00000000 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 1 flags 0
+alpha 2: 887a0001
+alpha 3: 00000000 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 0
+alpha 4: 887a0001
+format 0: 887a0001
+format 2: 887a0001
+format a: 00000000 desc 00000000 64x48 fmt 10 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 1 flags 0
+format 18: 00000000 desc 00000000 64x48 fmt 24 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 1 flags 0
+format 1c: 00000000 desc 00000000 64x48 fmt 28 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 1 flags 0
+format 1d: 887a0001
+format 57: 00000000 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 1 flags 0
+format 58: 887a0001
+format 5a: 887a0001
+format 5b: 887a0001
+format 3d: 887a0001
+format 55: 887a0001
+flag 1: 887a0001
+flag 2: 00000000 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 1 flags 2
+flag 4: 00000000 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 1 flags 4
+flag 10: 80070057
+flag 20: 00000000 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 1 flags 20
+flag 40: 00000000 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 1 flags 40
+flag 80: 887a0001
+flag 100: 887a0001
+flag 200: 887a0001
+flag 800: 00000000 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 1 flags 800
+flag 1000: 00000000 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 1 flags 1000
+usage 0: 00000000 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 0 n 2 scale 0 fx 3 alpha 1 flags 0
+usage 10: 00000000 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 10 n 2 scale 0 fx 3 alpha 1 flags 0
+usage 20: 00000000 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 1 flags 0
+usage 30: 00000000 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 30 n 2 scale 0 fx 3 alpha 1 flags 0
+usage 40: 00000000 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 40 n 2 scale 0 fx 3 alpha 1 flags 0
+usage 70: 00000000 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 70 n 2 scale 0 fx 3 alpha 1 flags 0
+usage 100: 887a0001
+usage 200: 887a0001
+usage 400: 00000000 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 400 n 2 scale 0 fx 3 alpha 1 flags 0
+samples 4: 887a0001
+samples 0: 887a0001
+quality 1: 887a0001
+stereo 1: 00000000 desc 00000000 64x48 fmt 87 stereo 1 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 1 flags 0
+no width 0: 887a0001
+no height 0: 887a0001
+no size 0: 887a0001
+wide 1: 00000000 desc 00000000 16384x1 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 1 flags 0
+too wide 1: 00000000 desc 00000000 16385x1 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 1 flags 0
+no desc 887a0001 0
+no device 887a0001 0
+no out 887a0001
+not a device 887a0001 0
+one screen 00000000
+restricted to 00000000 1

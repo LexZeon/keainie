@@ -122,6 +122,14 @@ CrossOver 或者公开的 Windows 实测数字（写明出处）。
 **14 / 20 开得了**：PowerShell、NAPS2、小熊猫 C++、TuxGuitar、ArcCreate（这五款有明显做错的），QuickLook（慢）、Janice、Thonny、Gaphor、Pixelorama、AutoHotkey、Krokiet、WinMerge、Double Commander。
 不行的六款：VNote（共享贴图）、Butterfly（着色器编译器）、PhotoDemon（VB6 运行库）、MusicPlayer2（要另装 VC 运行库，也不说）、DevWinUI Gallery（等待完成包）、NanaZip（系统 XAML）。逐条见 [twenty-apps.md](twenty-apps.md)。
 
+### 第三批：又二十款没碰过的软件（2026-12-31，v5-125 那份底座，无窗口）
+
+头一次十七款开得到主界面，当天修好一款，十八款。没成的两款：TrafficMonitor 缺 `mfc140u.dll`（B271），STranslate 自己要另装 .NET 10 桌面运行时。
+做成一件平常事的十一款：Notepad3、PicView、ImageGlass、Notepad--、Subtitle Edit、PE-bear、Unciv、CherryTree、LibreSprite、DOSBox Staging、MPC-BE（放得出视频）。
+只看到主界面、还没做事的七款：ScreenToGif、Flow Launcher、UniGetUI、Lapce、Tabby、ConEmu、WindTerm。
+
+三批合起来：头一次 9/14、14/20、17/20。
+
 每次一段：版本、来源、摘要核没核、哪条路、到了几档、卡在哪。
 
 ### 2026-12-18：7-Zip 26.06、Notepad++ 8.9.9.1、Everything 1.4.1.1032（ADR 0305）

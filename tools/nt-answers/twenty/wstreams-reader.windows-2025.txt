@@ -1,0 +1,35 @@
+from nothing 80070057
+from buffer 00000000
+reader is: close agile weak marshal inspectable name 00000000 Windows.Storage.Streams.DataReader
+encoding 0 order 1 options 0
+byte 00000000 1 left 52
+bool 00000000 1 left 51
+int16 00000000 772 left 49
+uint16 00000000 1286 left 47
+int32 00000000 117969170 left 43
+uint32 little 00000000 370480147 left 39
+double 00000000 2.01748e-197
+guid 00000000 27283132 3334 3536 46 37
+bad order 00000000 bad encoding 00000000 bad options 00000000
+left 15
+buffer 00000000 [2/2 GH]
+bytes 00000000 68 65
+too many 8000000b
+int32 00000000 1819045664 left 7
+string 8000ffff left 7
+int64 past 8000000b 0 left 7
+byte past 00000000 228 left 6
+empty string 00000000 1
+load 800710dd
+detach buffer 00000000 [6/64 \bd\a0\e5\a5\bd!] detach stream 00000000 0
+over nothing 00000000
+over stream 00000000
+load 4 00000000 state 1 00000000 result 00000000 4 left 4
+byte 00000000 97 left 3
+load 3 00000000 state 1 00000000 result 00000000 3 left 6
+partial 00000000 load 9 00000000 state 1 00000000 result 00000000 3 left 9
+load 5 00000000 state 1 00000000 result 00000000 0 left 9
+detach buffer 00000000 [9/136 bcdefghij] left 0 detach stream 00000000 1 load after 800710dd
+close 00000000 again 00000000 left 80000013 0 byte 80000013
+stream size 00000000 10 pos 00000000 10 read 00000000 1 write 00000000 1
+closed with its reader size 80000013 0 pos 80000013 0 read 00000000 1 write 00000000 1

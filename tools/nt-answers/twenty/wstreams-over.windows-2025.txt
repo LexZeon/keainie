@@ -1,0 +1,38 @@
+over as IStream 00000000 yes
+over as unknown 00000000 yes
+over as sequential 00000000 yes
+over as ras 80004002 null
+over as odd 80004002 null
+over is: agile marshal IStream sequential
+over stat 00000000 type 2 size 10 mode 2 locks 0 bits 0 clsid 0 name no time no at 00000000 0
+read 00000000 4 [0123]
+over stat 00000000 type 2 size 10 mode 2 locks 0 bits 0 clsid 0 name no time no at 00000000 4
+under size 00000000 10 pos 00000000 3 read 00000000 1 write 00000000 1
+seek 1 00000000 1
+back 5 80030001 99
+end -2 00000000 8
+read to end 00000000 2 [89]
+read at end 00000001 0 []
+read none 00000000 0 []
+read to null 00000001
+end +4 00000000 14
+write 00000000 2
+over stat 00000000 type 2 size 16 mode 2 locks 0 bits 0 clsid 0 name no time no at 00000000 16
+under size 00000000 16 pos 00000000 3 read 00000000 1 write 00000000 1
+set size 00000000
+over stat 00000000 type 2 size 6 mode 2 locks 0 bits 0 clsid 0 name no time no at 00000000 16
+odd origin 80030057 99
+seek 0 00000000 0
+read 00000000 6 [012345]
+commit 00000000 revert 80004001 lock 80004001 unlock 80004001
+seek 2 00000000 2
+clone 00000000
+clone stat 00000000 type 2 size 6 mode 2 locks 0 bits 0 clsid 0 name no time no at 00000000 2
+read clone 00000000 2 [23]
+over stat 00000000 type 2 size 6 mode 2 locks 0 bits 0 clsid 0 name no time no at 00000000 2
+seek 1 00000000 1
+copy 00000000 3 3
+over stat 00000000 type 2 size 6 mode 2 locks 0 bits 0 clsid 0 name no time no at 00000000 4
+there 0 00000000 0
+there 00000000 3 [123]
+copy rest 00000000 2 2

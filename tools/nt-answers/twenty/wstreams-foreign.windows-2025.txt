@@ -1,0 +1,64 @@
+one that can
+over 00000000
+stat stat 00000000 type 2 size 10 mode 0 locks 0 bits 0 clsid 0 name no time no at 00000000 0
+ <get size>
+read 00000000 2 [01]
+ <seek 0> <read 2/2 options 2>
+read on 00000000 2 [23]
+ <seek 2> <read 2/2 options 2>
+seek 00000000 6
+
+read there 00000000 2 [67]
+ <seek 6> <read 2/2 options 2>
+end 00000000 9
+ <get size>
+read the end 00000001 1 [9]
+ <seek 9> <read 5/5 options 2>
+read past 00000001 0 []
+ <seek 10> <read 5/5 options 2>
+write 00000000 2 <seek 10> <write 2>
+commit 00000000
+set size 00000000 <put size 11>
+clone 80004001
+released
+under size 00000000 11 pos 00000000 12 read 00000000 1 write 00000000 1
+reference 00000000
+open 00000000 state 1 00000000 result 00000000 cloned
+opened is: ras in out close ctype provider agile weak marshal inspectable name 00000000 Windows.Storage.Streams.IRandomAccessStream
+read 00000000 state 1 00000000 result 00000000 same [3/3 012] <the clone: put size 11> <the clone: read 3/3 options 0>
+
+reader 00000000 load 00000000 state 1 00000000 <read 2/136 options 3> load 00000000 state 1 00000000 <read 3/3 options 3>
+released <close>
+copy 00000000 state 3 80000013 <read 65536/65536 options 2>
+copy 2 00000000 state 3 80000013 <write 0>
+one that cannot be cloned
+over 00000000
+stat stat 00000000 type 2 size 10 mode 0 locks 0 bits 0 clsid 0 name no time no at 00000000 0
+ <get size>
+read 00000000 2 [01]
+ <seek 0> <read 2/2 options 2>
+read on 00000000 2 [23]
+ <seek 2> <read 2/2 options 2>
+seek 00000000 6
+
+read there 00000000 2 [67]
+ <seek 6> <read 2/2 options 2>
+end 00000000 9
+ <get size>
+read the end 00000001 1 [9]
+ <seek 9> <read 5/5 options 2>
+read past 00000001 0 []
+ <seek 10> <read 5/5 options 2>
+write 00000000 2 <seek 10> <write 2>
+commit 00000000
+set size 00000000 <put size 11>
+clone 80004001
+released
+under size 00000000 11 pos 00000000 12 read 00000000 1 write 00000000 1
+reference 00000000
+open 00000000 state 3 80004001 result 80004001 cloned
+
+reader 00000000 load 00000000 state 1 00000000 <read 2/136 options 3> load 00000000 state 1 00000000 <read 3/3 options 3>
+released <close>
+copy 00000000 state 3 80000013 <read 65536/65536 options 2>
+copy 2 00000000 state 3 80000013 <write 0>

@@ -1,0 +1,70 @@
+flags 0 newest 00000000
+ desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 1 flags 0
+old desc 00000000 64x48 rate 0/1 fmt 87 line 0 scale 0 ms 1 use 20 n 2 win 0 in 1 fx 3 flags 0
+null desc 80070057 80070057
+hwnd 887a0001 0 null 887a0001
+core window 887a0001 1
+containing 887a0004 1 null 887a0001
+full state 00000000 0 1 nulls 00000000
+full desc 887a0001 3435973836/3435973836 -858993460 -858993460 -858993460 null 887a0001
+full screen 887a0001 off 887a0001
+target 887a0001 null 887a0001
+count 00000000 0 null 887a0001
+statistics 887a000b 0 null 887a0001
+mono 0
+restricted 00000000 1 null 887a0001
+background 00000000 0.00 0.00 0.00 1.00 null 887a0001
+set background 00000000 then 00000000 0.25 0.50 0.75 1.00 null 887a0001
+rotation 00000000 1 null 887a0001
+rotate 0 887a0001 then 00000000 1
+rotate 1 00000000 then 00000000 1
+rotate 2 00000000 then 00000000 2
+rotate 3 00000000 then 00000000 3
+rotate 4 00000000 then 00000000 4
+rotate 5 887a0001 then 00000000 4
+buffer 0 00000000 64x48 mips 1 arr 1 fmt 87 use 0 bind 20 cpu 0 misc 0
+buffer 1 00000000 64x48 mips 1 arr 1 fmt 87 use 0 bind 20 cpu 0 misc 0
+buffer 2 887a0001
+surface 00000000
+source 00000000 64 48
+source half null 887a0001 7 887a0001 7
+latency 887a0001 7
+latency null 887a0001
+waitable 0 again 0 same 1
+matrix 00000000 1 0 0 1 0 0 null 887a0001
+index 0
+flags 40 newest 00000000
+ desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 1 flags 40
+old desc 00000000 64x48 rate 0/1 fmt 87 line 0 scale 0 ms 1 use 20 n 2 win 0 in 1 fx 3 flags 40
+null desc 80070057 80070057
+hwnd 887a0001 0 null 887a0001
+core window 887a0001 1
+containing 887a0004 1 null 887a0001
+full state 00000000 0 1 nulls 00000000
+full desc 887a0001 3435973836/3435973836 -858993460 -858993460 -858993460 null 887a0001
+full screen 887a0001 off 887a0001
+target 887a0001 null 887a0001
+count 00000000 0 null 887a0001
+statistics 887a000b 0 null 887a0001
+mono 0
+restricted 00000000 1 null 887a0001
+background 00000000 0.00 0.00 0.00 1.00 null 887a0001
+set background 00000000 then 00000000 0.25 0.50 0.75 1.00 null 887a0001
+rotation 00000000 1 null 887a0001
+rotate 0 887a0001 then 00000000 1
+rotate 1 00000000 then 00000000 1
+rotate 2 00000000 then 00000000 2
+rotate 3 00000000 then 00000000 3
+rotate 4 00000000 then 00000000 4
+rotate 5 887a0001 then 00000000 4
+buffer 0 00000000 64x48 mips 1 arr 1 fmt 87 use 0 bind 20 cpu 0 misc 0
+buffer 1 00000000 64x48 mips 1 arr 1 fmt 87 use 0 bind 20 cpu 0 misc 0
+buffer 2 887a0001
+surface 00000000
+source 00000000 64 48
+source half null 887a0001 7 887a0001 7
+latency 00000000 1
+latency null 887a0001
+waitable 1 again 1 same 0
+matrix 00000000 1 0 0 1 0 0 null 887a0001
+index 0

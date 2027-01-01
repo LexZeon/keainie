@@ -1,0 +1,22 @@
+from no stream 80004003 0
+from no file 80004003 0
+from no address 80004003 0
+from stream 00000000
+reference is: agile weak marshal inspectable name 00000000 Windows.Storage.Streams.RandomAccessStreamReference
+open 00000000 name 00000000 Windows.Foundation.IAsyncOperation`1<Windows.Storage.Streams.IRandomAccessStreamWithContentType> state 1 00000000 result 00000000 1
+opened is: ras in out close ctype provider agile weak marshal inspectable name 00000000 Windows.Storage.Streams.IRandomAccessStream
+opened size 00000000 10 pos 00000000 0 read 00000000 1 write 00000000 1
+type 00000000 []
+read 00000000 state 1 00000000 result 00000000 same [4/4 0123]
+write 00000000 state 1 00000000 result 00000000 1
+opened size 00000000 10 pos 00000000 5 read 00000000 1 write 00000000 1
+first size 00000000 10 pos 00000000 4 read 00000000 1 write 00000000 1
+open 00000000 name 00000000 Windows.Foundation.IAsyncOperation`1<Windows.Storage.Streams.IRandomAccessStreamWithContentType> state 1 00000000 result 00000000 1
+opened is: ras in out close ctype provider agile weak marshal inspectable name 00000000 Windows.Storage.Streams.IRandomAccessStream
+opened size 00000000 10 pos 00000000 0 read 00000000 1 write 00000000 1
+type 00000000 []
+read 00000000 state 1 00000000 result 00000000 same [4/4 0123]
+write 00000000 state 1 00000000 result 00000000 1
+opened size 00000000 10 pos 00000000 5 read 00000000 1 write 00000000 1
+first size 00000000 10 pos 00000000 4 read 00000000 1 write 00000000 1
+first size 00000000 10 pos 00000000 4 read 00000000 1 write 00000000 1

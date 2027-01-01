@@ -1,0 +1,101 @@
+Arial 22:
+  hr 00000000, 22 glyphs
+  0 006f j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  1 006e j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  2 0065 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  3 0020 j4: 0.00 10.00 2.78 pri 2 2 residual 10 edges 01
+  4 0074 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  5 0077 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  6 006f j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  7 002c j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  8 0020 j4: 0.00 10.00 2.78 pri 2 2 residual 10 edges 01
+  9 0061 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  10 002d j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  11 0062 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  12 0020 j4: 0.00 10.00 2.78 pri 2 2 residual 10 edges 01
+  13 0028 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  14 0063 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  15 0029 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  16 0020 j4: 0.00 10.00 2.78 pri 2 2 residual 10 edges 01
+  17 0031 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  18 0032 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  19 002e j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  20 0035 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  21 0025 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+Arial 12:
+  hr 00000000, 11 glyphs
+  0 0061 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  1 0020 j4: 0.00 10.00 2.78 pri 2 2 residual 10 edges 01
+  2 0078 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  3 00a0 j4: 0.00 10.00 2.78 pri 2 2 residual 10 edges 01
+  4 0079 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  5 2003 j4: 0.00 0.00 0.00 pri 0 0 residual 00 edges 01
+  6 007a j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  7 2009 j4: 0.00 0.00 0.00 pri 0 0 residual 00 edges 01
+  8 0077 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  9 0009 j4: 0.00 10.00 2.78 pri 2 2 residual 10 edges 01
+  10 0071 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+Arial 7:
+  hr 00000000, 7 glyphs
+  0 05e9 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  1 05dc j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  2 05d5 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  3 05dd j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  4 0020 j2: 0.00 10.00 2.78 pri 2 2 residual 10 edges 01
+  5 05d0 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  6 05d1 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+Arial 8:
+  hr 00000000, 8 glyphs
+  0 0643 j0: 0.00 0.00 0.00 pri 0 0 residual 00 edges 11
+  1 062a j12: 4.14 -1.00 0.00 pri 1 0 residual 00 edges 01
+  2 0627 j9: 0.00 0.00 0.00 pri 0 0 residual 00 edges 00
+  3 0628 j0: 0.00 0.00 0.00 pri 0 0 residual 00 edges 11
+  4 0020 j1: 0.00 10.00 2.78 pri 2 2 residual 10 edges 01
+  5 0628 j0: 0.00 0.00 0.00 pri 0 0 residual 00 edges 11
+  6 0633 j15: 4.14 -1.00 0.00 pri 1 0 residual 00 edges 01
+  7 0645 j7: 0.00 0.00 0.00 pri 0 0 residual 00 edges 00
+Arial 6:
+  hr 00000000, 6 glyphs
+  0 041f j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  1 0440 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  2 0438 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  3 0020 j4: 0.00 10.00 2.78 pri 2 2 residual 10 edges 01
+  4 03b1 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  5 03b2 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+MS Gothic 13:
+  hr 00000000, 13 glyphs
+  0 65e5 j2: 0.00 5.00 0.63 pri 2 2 residual 10 edges 11
+  1 672c j2: 0.00 5.00 0.63 pri 2 2 residual 10 edges 11
+  2 8a9e j2: 0.00 5.00 0.63 pri 2 2 residual 10 edges 11
+  3 3001 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  4 304b j2: 0.00 5.00 0.63 pri 2 2 residual 10 edges 11
+  5 306a j2: 0.00 5.00 0.63 pri 2 2 residual 10 edges 11
+  6 3002 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  7 30ab j2: 0.00 5.00 0.63 pri 2 2 residual 10 edges 11
+  8 3000 j4: 0.00 0.00 5.00 pri 0 2 residual 00 edges 01
+  9 0061 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  10 0062 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  11 0020 j4: 0.00 10.00 5.00 pri 2 2 residual 10 edges 01
+  12 0063 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+Consolas 8:
+  hr 00000000, 8 glyphs
+  0 0069 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  1 0066 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  2 0020 j4: 0.00 10.00 5.00 pri 2 2 residual 10 edges 01
+  3 0028 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  4 0078 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  5 0029 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  6 0020 j4: 0.00 10.00 5.00 pri 2 2 residual 10 edges 01
+  7 0079 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+Arial 9:
+  hr 00000000, 9 glyphs
+  0 006f j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  1 0066 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  2 0066 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  3 0069 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  4 0063 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  5 0065 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  6 0020 j4: 0.00 10.00 2.78 pri 2 2 residual 10 edges 01
+  7 0066 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+  8 0069 j2: 0.00 2.50 0.63 pri 3 2 residual 00 edges 11
+done

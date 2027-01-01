@@ -1,0 +1,2728 @@
+From: Keainie contributors
+Subject: [PATCH] windows.storage：WinRT 的流一整类，文件的、内存里的、读写的、套在老接口上的
+
+FileRandomAccessStream、InMemoryRandomAccessStream、RandomAccessStream 的复制、DataReader、DataWriter、InputStream 和 OutputStream 的引用、
+RandomAccessStreamReference，StorageFile 打开的流和「写在旁边、一步换上」的那种，
+SHCore 里 CreateRandomAccessStreamOverStream、CreateStreamOverRandomAccessStream、CreateRandomAccessStreamOnFile、IStream_Copy、
+IStream_ReadStr、IStream_WriteStr。以前只有内存里的一种，读写都答「没做」。
+照 Windows Server 2022、2025 的答案写：tools/nt-answers/twenty/wstreams.c 十四段。原来放在 wintypes 里的两个类搬过来。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windows.storage/Makefile.in
++++ b/dlls/windows.storage/Makefile.in
+@@ -3,10 +3,11 @@
+ 
+ SOURCES = \
+ 	classes.idl \
++	data.c \
+ 	fileio.c \
+ 	filestream.c \
+ 	item.c \
+ 	main.c \
+ 	object.c \
+-	power.c \
+-	streams.c
++	overstream.c \
++	power.c
+--- a/dlls/windows.storage/classes.idl
++++ b/dlls/windows.storage/classes.idl
+@@ -31,7 +31,10 @@
+ import "windows.system.power.idl";
+ 
+ namespace Windows.Storage.Streams {
++    runtimeclass DataReader;
++    runtimeclass DataWriter;
+     runtimeclass FileRandomAccessStream;
++    runtimeclass InMemoryRandomAccessStream;
+     runtimeclass RandomAccessStream;
+     runtimeclass RandomAccessStreamReference;
+ }
+--- /dev/null
++++ b/dlls/windows.storage/data.c
+@@ -0,0 +1,709 @@
++/*
++ * Copyright 2026 Keainie contributors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* DataReader and DataWriter: numbers and text in and out of a stream or a buffer.
++ * What they answer was asked of Windows Server 2022 and 2025: tools/nt-answers/twenty/wstreams.c. */
++
++#include "object.h"
++#include "guids.h"
++
++static const GUID iid_IDataReader = {0xe2b50029, 0xb4c1, 0x4314, {0xa4, 0xb8, 0xfb, 0x81, 0x3a, 0x2f, 0x27, 0x5e}};
++static const GUID iid_IDataReaderFactory = {0xd7527847, 0x57da, 0x4e15, {0x91, 0x4c, 0x06, 0x80, 0x66, 0x99, 0xa0, 0x98}};
++static const GUID iid_IDataReaderStatics = {0x11fcbfc8, 0xf93a, 0x471b, {0xb1, 0x21, 0xf3, 0x79, 0xe3, 0x49, 0x31, 0x3c}};
++static const GUID iid_IDataWriter = {0x64b89265, 0xd341, 0x4922, {0xb3, 0x8a, 0xdd, 0x4a, 0xf8, 0x80, 0x8c, 0x4e}};
++static const GUID iid_IDataWriterFactory = {0x338c67c2, 0x8b84, 0x4c2b, {0x9c, 0x50, 0x7b, 0x87, 0x67, 0x84, 0x7a, 0x1f}};
++
++enum { AS_UTF8, AS_UTF16LE, AS_UTF16BE };
++#define LITTLE_ENDIAN_BYTES 0
++#define NO_STREAM HRESULT_FROM_WIN32( ERROR_INVALID_OPERATION )
++#define FIRST_ROOM 136
++
++/* Both are a buffer and a stream: the reader takes from "at", the writer adds at "length". */
++struct data
++{
++    struct object object;
++    SRWLOCK lock;
++    void *stream;
++    void *buffer;
++    BYTE *bytes;
++    UINT32 at, length, room;
++    int encoding, order, options;
++    BOOL closed;
++};
++
++static void data_forget( struct data *data )
++{
++    if (data->buffer) IUnknown_Release( (IUnknown *)data->buffer );
++    data->buffer = data->bytes = NULL;
++    data->at = data->length = data->room = 0;
++}
++
++static HRESULT buffer_put_length( void *buffer, UINT32 length )
++{
++    return CALL( HRESULT (WINAPI *)( void *, UINT32 ), buffer, 8 )( buffer, length );
++}
++
++/* Takes over "buffer"; "at" is where what is still to be read begins. */
++static HRESULT data_take( struct data *data, void *buffer, UINT32 length )
++{
++    BYTE *bytes;
++    UINT32 room;
++    HRESULT hr;
++
++    if (FAILED(hr = buffer_bytes( buffer, &bytes )) || FAILED(hr = CALL( get_fn, buffer, 6 )( buffer, &room )))
++    {
++        IUnknown_Release( (IUnknown *)buffer );
++        return hr;
++    }
++    data_forget( data );
++    data->buffer = buffer;
++    data->bytes = bytes;
++    data->length = length;
++    data->room = room;
++    return S_OK;
++}
++
++/* Makes room for so many bytes behind those there are. A number makes the buffer half as big again, a block exactly as big as it takes
++ * the first time; what was read already is left behind. */
++static HRESULT data_extend( struct data *data, UINT32 more, BOOL block )
++{
++    UINT32 left = data->length - data->at, room;
++    void *buffer;
++    BYTE *bytes;
++    HRESULT hr;
++
++    if (data->buffer && more <= data->room - data->length) return S_OK;
++    if (left + more < more) return E_OUTOFMEMORY;
++    room = left + more;
++    if (!block || left) room = max( room, data->room + data->room / 2 );
++    if (FAILED(hr = buffer_create( max( room, FIRST_ROOM ), &buffer ))) return hr;
++    if (SUCCEEDED(hr = buffer_bytes( buffer, &bytes ))) memcpy( bytes, data->bytes + data->at, left );
++    if (FAILED(hr))
++    {
++        IUnknown_Release( (IUnknown *)buffer );
++        return hr;
++    }
++    return data_take( data, buffer, left );
++}
++
++static void data_gone( struct object *object )
++{
++    struct data *data = CONTAINING_RECORD( object, struct data, object );
++
++    data_forget( data );
++    if (data->stream)
++    {
++        close_stream( data->stream );
++        IUnknown_Release( (IUnknown *)data->stream );
++    }
++}
++
++static HRESULT WINAPI data_Close( struct face *face )
++{
++    struct data *data = SELF( data, face );
++    void *stream;
++
++    AcquireSRWLockExclusive( &data->lock );
++    data_forget( data );
++    stream = data->stream;
++    data->stream = NULL;
++    data->closed = TRUE;
++    ReleaseSRWLockExclusive( &data->lock );
++    if (stream)
++    {
++        close_stream( stream );
++        IUnknown_Release( (IUnknown *)stream );
++    }
++    return S_OK;
++}
++
++static const void *const data_close_vtbl[] = { COMMON, data_Close };
++
++static HRESULT WINAPI data_get_length( struct face *face, UINT32 *length )
++{
++    struct data *data = SELF( data, face );
++    HRESULT hr;
++
++    AcquireSRWLockShared( &data->lock );
++    *length = data->length - data->at;
++    hr = data->closed ? RO_E_CLOSED : S_OK;
++    ReleaseSRWLockShared( &data->lock );
++    return hr;
++}
++
++static HRESULT data_get( struct face *face, const int *from, int *value )
++{
++    *value = *from;
++    return SELF( data, face )->closed ? RO_E_CLOSED : S_OK;
++}
++
++static HRESULT data_put( struct face *face, int *to, int value )
++{
++    if (SELF( data, face )->closed) return RO_E_CLOSED;
++    *to = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI data_get_UnicodeEncoding( struct face *face, int *value ) { return data_get( face, &SELF( data, face )->encoding, value ); }
++static HRESULT WINAPI data_put_UnicodeEncoding( struct face *face, int value ) { return data_put( face, &SELF( data, face )->encoding, value ); }
++static HRESULT WINAPI data_get_ByteOrder( struct face *face, int *value ) { return data_get( face, &SELF( data, face )->order, value ); }
++static HRESULT WINAPI data_put_ByteOrder( struct face *face, int value ) { return data_put( face, &SELF( data, face )->order, value ); }
++static HRESULT WINAPI data_get_Options( struct face *face, int *value ) { return data_get( face, &SELF( data, face )->options, value ); }
++static HRESULT WINAPI data_put_Options( struct face *face, int value ) { return data_put( face, &SELF( data, face )->options, value ); }
++
++/* What has not been read, or what has not been stored: the same buffer, with that at its beginning. The next one is empty. */
++static HRESULT WINAPI data_DetachBuffer( struct face *face, void **out )
++{
++    struct data *data = SELF( data, face );
++    UINT32 left;
++    HRESULT hr;
++
++    *out = NULL;
++    AcquireSRWLockExclusive( &data->lock );
++    if (data->closed) hr = RO_E_CLOSED;
++    else if (SUCCEEDED(hr = data->buffer ? S_OK : data_extend( data, 0, TRUE )))
++    {
++        left = data->length - data->at;
++        if (data->at) memmove( data->bytes, data->bytes + data->at, left );
++        if (SUCCEEDED(hr = buffer_put_length( data->buffer, left )))
++        {
++            *out = data->buffer;
++            data->buffer = NULL;
++            data_forget( data );
++        }
++    }
++    ReleaseSRWLockExclusive( &data->lock );
++    return hr;
++}
++
++static HRESULT WINAPI data_DetachStream( struct face *face, void **out )
++{
++    struct data *data = SELF( data, face );
++    HRESULT hr = S_OK;
++
++    *out = NULL;
++    AcquireSRWLockExclusive( &data->lock );
++    if (data->closed) hr = RO_E_CLOSED;
++    else
++    {
++        *out = data->stream;
++        data->stream = NULL;
++    }
++    ReleaseSRWLockExclusive( &data->lock );
++    return hr;
++}
++
++/* Bytes of a number in the order asked for, either way round */
++static void turn( const struct data *data, void *to, const void *from, UINT32 size )
++{
++    UINT32 i;
++
++    for (i = 0; i < size; i++) ((BYTE *)to)[i] = ((const BYTE *)from)[data->order == LITTLE_ENDIAN_BYTES ? i : size - 1 - i];
++}
++
++static void turn_guid( const struct data *data, void *to, const void *from )
++{
++    static const struct { BYTE at, size; } parts[] = { { 0, 4 }, { 4, 2 }, { 6, 2 }, { 8, 8 } };
++    unsigned int i;
++
++    for (i = 0; i < ARRAY_SIZE(parts); i++) turn( data, (BYTE *)to + parts[i].at, (const BYTE *)from + parts[i].at, parts[i].size );
++}
++
++static HRESULT data_make( const struct class *class, void *stream, const GUID *iid, struct data **made, void **out )
++{
++    struct data *data;
++    void *side = NULL;
++    HRESULT hr;
++
++    *out = NULL;
++    if (stream && FAILED(hr = IUnknown_QueryInterface( (IUnknown *)stream, iid, &side ))) return hr;
++    if (!(data = object_create( class, sizeof(*data) )))
++    {
++        if (side) IUnknown_Release( (IUnknown *)side );
++        return E_OUTOFMEMORY;
++    }
++    data->stream = side;
++    data->order = 1;
++    if (made) *made = data;
++    *out = OBJ(data);
++    return S_OK;
++}
++
++/* ---- DataReader ---- */
++
++/* The next so many bytes, with the lock held; lets go of it when there are not as many. */
++static HRESULT reader_next( struct data *data, UINT32 size, const BYTE **bytes )
++{
++    HRESULT hr = S_OK;
++
++    AcquireSRWLockExclusive( &data->lock );
++    if (data->closed) hr = RO_E_CLOSED;
++    else if (size > data->length - data->at) hr = E_BOUNDS;
++    else
++    {
++        *bytes = data->bytes + data->at;
++        data->at += size;
++        return S_OK;
++    }
++    ReleaseSRWLockExclusive( &data->lock );
++    return hr;
++}
++
++static HRESULT WINAPI reader_ReadBytes( struct face *face, UINT32 size, BYTE *value )
++{
++    struct data *data = SELF( data, face );
++    const BYTE *bytes;
++    HRESULT hr;
++
++    if (FAILED(hr = reader_next( data, size, &bytes ))) return hr;
++    if (size) memcpy( value, bytes, size );
++    ReleaseSRWLockExclusive( &data->lock );
++    return S_OK;
++}
++
++static HRESULT reader_number( struct face *face, void *value, UINT32 size )
++{
++    struct data *data = SELF( data, face );
++    const BYTE *bytes;
++    HRESULT hr;
++
++    memset( value, 0, size );
++    if (FAILED(hr = reader_next( data, size, &bytes ))) return hr;
++    turn( data, value, bytes, size );
++    ReleaseSRWLockExclusive( &data->lock );
++    return S_OK;
++}
++
++#define READ( name, type ) static HRESULT WINAPI reader_Read##name( struct face *face, type *value ) { return reader_number( face, value, sizeof(*value) ); }
++READ( Byte, BYTE )
++READ( Number16, UINT16 )
++READ( Number32, UINT32 )
++READ( Number64, UINT64 )
++
++static HRESULT WINAPI reader_ReadBoolean( struct face *face, boolean *value )
++{
++    HRESULT hr = reader_number( face, value, 1 );
++
++    *value = !!*value;
++    return hr;
++}
++
++static HRESULT WINAPI reader_ReadGuid( struct face *face, GUID *value )
++{
++    struct data *data = SELF( data, face );
++    const BYTE *bytes;
++    HRESULT hr;
++
++    memset( value, 0, sizeof(*value) );
++    if (FAILED(hr = reader_next( data, sizeof(*value), &bytes ))) return hr;
++    turn_guid( data, value, bytes );
++    ReleaseSRWLockExclusive( &data->lock );
++    return S_OK;
++}
++
++static HRESULT WINAPI reader_ReadBuffer( struct face *face, UINT32 length, void **out )
++{
++    struct data *data = SELF( data, face );
++    const BYTE *bytes;
++    void *buffer;
++    BYTE *to;
++    HRESULT hr;
++
++    *out = NULL;
++    if (FAILED(hr = reader_next( data, length, &bytes ))) return hr;
++    if (SUCCEEDED(hr = buffer_create( length, &buffer )))
++    {
++        if (SUCCEEDED(hr = buffer_bytes( buffer, &to )))
++        {
++            if (length) memcpy( to, bytes, length );
++            hr = buffer_put_length( buffer, length );
++        }
++        if (SUCCEEDED(hr)) *out = buffer;
++        else IUnknown_Release( (IUnknown *)buffer );
++    }
++    if (FAILED(hr)) data->at -= length;
++    ReleaseSRWLockExclusive( &data->lock );
++    return hr;
++}
++
++/* The count is of bytes in UTF-8 and of pairs of bytes otherwise. Text that is not well formed stays unread. */
++static HRESULT WINAPI reader_ReadString( struct face *face, UINT32 units, HSTRING *value )
++{
++    struct data *data = SELF( data, face );
++    UINT32 size = units, i;
++    const BYTE *bytes;
++    HSTRING_BUFFER made;
++    WCHAR *chars;
++    HRESULT hr;
++    int count;
++
++    *value = NULL;
++    if (data->closed) return RO_E_CLOSED;
++    if (!units) return S_OK;
++    if (data->encoding < AS_UTF8 || data->encoding > AS_UTF16BE) return E_UNEXPECTED;
++    if (data->encoding != AS_UTF8 && (size *= 2) / 2 != units) return E_BOUNDS;
++    if (FAILED(hr = reader_next( data, size, &bytes ))) return hr;
++    if (data->encoding == AS_UTF8)
++    {
++        if (!(count = MultiByteToWideChar( CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)bytes, size, NULL, 0 ))) hr = HRESULT_FROM_WIN32( GetLastError() );
++        else if (SUCCEEDED(hr = WindowsPreallocateStringBuffer( count, &chars, &made )))
++        {
++            MultiByteToWideChar( CP_UTF8, 0, (const char *)bytes, size, chars, count );
++            hr = WindowsPromoteStringBuffer( made, value );
++        }
++    }
++    else if (SUCCEEDED(hr = WindowsPreallocateStringBuffer( units, &chars, &made )))
++    {
++        for (i = 0; i < units; i++) chars[i] = data->encoding == AS_UTF16LE ? bytes[2 * i] | bytes[2 * i + 1] << 8 : bytes[2 * i] << 8 | bytes[2 * i + 1];
++        hr = WindowsPromoteStringBuffer( made, value );
++    }
++    if (FAILED(hr)) data->at -= size;
++    ReleaseSRWLockExclusive( &data->lock );
++    return hr;
++}
++
++/* "a" is the reader, "b" its stream */
++static HRESULT load_work( struct op *op )
++{
++    struct data *data = SELF( data, (struct face *)op->a );
++    void *buffer = NULL, *step, *got = NULL;
++    UINT32 length = 0;
++    BOOL whole;
++    BYTE *bytes;
++    HRESULT hr;
++
++    /* with nothing left to read the stream fills the reader's own buffer */
++    AcquireSRWLockExclusive( &data->lock );
++    whole = data->at == data->length;
++    ReleaseSRWLockExclusive( &data->lock );
++    if (FAILED(hr = buffer_create( whole ? max( op->count, FIRST_ROOM ) : op->count, &buffer ))) return hr;
++    hr = CALL( HRESULT (WINAPI *)( void *, void *, UINT32, UINT, void ** ), op->b, 6 )( op->b, buffer, op->count, op->option, &step );
++    if (SUCCEEDED(hr))
++    {
++        hr = op_wait( step, &iid_done_read, TRUE, &got );
++        IUnknown_Release( (IUnknown *)step );
++    }
++    if (SUCCEEDED(hr) && got && SUCCEEDED(hr = CALL( get_fn, got, 7 )( got, &length )))
++    {
++        AcquireSRWLockExclusive( &data->lock );
++        if (data->closed) hr = RO_E_CLOSED;
++        else if (whole && data->at == data->length)
++        {
++            IUnknown_AddRef( (IUnknown *)got );
++            hr = data_take( data, got, length );
++        }
++        else if (SUCCEEDED(hr = buffer_bytes( got, &bytes )) && SUCCEEDED(hr = data_extend( data, length, TRUE )))
++        {
++            memcpy( data->bytes + data->length, bytes, length );
++            data->length += length;
++        }
++        ReleaseSRWLockExclusive( &data->lock );
++    }
++    if (got) IUnknown_Release( (IUnknown *)got );
++    IUnknown_Release( (IUnknown *)buffer );
++    op->result.u32 = length;
++    return hr;
++}
++
++static HRESULT WINAPI reader_LoadAsync( struct face *face, UINT32 count, void **out )
++{
++    struct data *data = SELF( data, face );
++    struct op with = {.a = (IUnknown *)face, .count = count, .option = data->options};
++    HRESULT hr;
++
++    *out = NULL;
++    AcquireSRWLockShared( &data->lock );
++    hr = data->closed ? RO_E_CLOSED : data->stream ? S_OK : NO_STREAM;
++    if ((with.b = data->stream)) IUnknown_AddRef( with.b );
++    ReleaseSRWLockShared( &data->lock );
++    if (SUCCEEDED(hr))
++    {
++        with.now = stream_at_once( with.b, count );
++        hr = op_start( &op_u32, load_work, &with, out );
++    }
++    if (with.b) IUnknown_Release( with.b );
++    return hr;
++}
++
++static const void *const reader_vtbl[] =
++{
++    COMMON, data_get_length, data_get_UnicodeEncoding, data_put_UnicodeEncoding, data_get_ByteOrder, data_put_ByteOrder, data_get_Options, data_put_Options,
++    reader_ReadByte, reader_ReadBytes, reader_ReadBuffer, reader_ReadBoolean, reader_ReadGuid,
++    reader_ReadNumber16, reader_ReadNumber32, reader_ReadNumber64, reader_ReadNumber16, reader_ReadNumber32, reader_ReadNumber64,
++    reader_ReadNumber32 /* Single */, reader_ReadNumber64 /* Double */, reader_ReadString, reader_ReadNumber64 /* DateTime */, reader_ReadNumber64 /* TimeSpan */,
++    reader_LoadAsync, data_DetachBuffer, data_DetachStream
++};
++static const struct class reader_class =
++    { L"Windows.Storage.Streams.DataReader", data_gone, { { &iid_IDataReader, reader_vtbl }, { &iid_IClosable, data_close_vtbl }, NONE } };
++
++static HRESULT WINAPI readers_CreateDataReader( struct face *face, void *stream, void **out )
++{
++    return data_make( &reader_class, stream, &iid_IInputStream, NULL, out );
++}
++
++static HRESULT WINAPI readers_FromBuffer( struct face *face, void *buffer, void **out )
++{
++    struct data *data;
++    UINT32 length;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!buffer) return E_INVALIDARG;
++    if (FAILED(hr = CALL( get_fn, buffer, 7 )( buffer, &length )) || FAILED(hr = data_make( &reader_class, NULL, NULL, &data, out ))) return hr;
++    IUnknown_AddRef( (IUnknown *)buffer );
++    if (FAILED(hr = data_take( data, buffer, length )))
++    {
++        object_Release( OBJ(data) );
++        *out = NULL;
++    }
++    return hr;
++}
++
++static const void *const readers_vtbl[] = { COMMON, readers_CreateDataReader };
++static const void *const from_buffer_vtbl[] = { COMMON, readers_FromBuffer };
++FACTORY( reader, L"Windows.Storage.Streams.DataReader", { &iid_IDataReaderFactory, readers_vtbl }, { &iid_IDataReaderStatics, from_buffer_vtbl } )
++
++/* ---- DataWriter ---- */
++
++/* Room for so many bytes at the end, with the lock held; lets go of it when that fails. */
++static HRESULT writer_next( struct data *data, UINT32 size, BOOL block, BYTE **bytes )
++{
++    HRESULT hr;
++
++    AcquireSRWLockExclusive( &data->lock );
++    if (data->closed) hr = RO_E_CLOSED;
++    else if (SUCCEEDED(hr = data_extend( data, size, block )))
++    {
++        *bytes = data->bytes + data->length;
++        data->length += size;
++        return S_OK;
++    }
++    ReleaseSRWLockExclusive( &data->lock );
++    return hr;
++}
++
++static HRESULT WINAPI writer_WriteBytes( struct face *face, UINT32 size, const BYTE *value )
++{
++    struct data *data = SELF( data, face );
++    BYTE *bytes;
++    HRESULT hr;
++
++    if (FAILED(hr = writer_next( data, size, TRUE, &bytes ))) return hr;
++    if (size) memcpy( bytes, value, size );
++    ReleaseSRWLockExclusive( &data->lock );
++    return S_OK;
++}
++
++static HRESULT writer_number( struct face *face, const void *value, UINT32 size )
++{
++    struct data *data = SELF( data, face );
++    BYTE *bytes;
++    HRESULT hr;
++
++    if (FAILED(hr = writer_next( data, size, FALSE, &bytes ))) return hr;
++    turn( data, bytes, value, size );
++    ReleaseSRWLockExclusive( &data->lock );
++    return S_OK;
++}
++
++#define WRITE( name, type ) static HRESULT WINAPI writer_Write##name( struct face *face, type value ) { return writer_number( face, &value, sizeof(value) ); }
++WRITE( Byte, BYTE )
++WRITE( Number16, UINT16 )
++WRITE( Number32, UINT32 )
++WRITE( Number64, UINT64 )
++WRITE( Single, FLOAT )
++WRITE( Double, DOUBLE )
++
++static HRESULT WINAPI writer_WriteBoolean( struct face *face, boolean value )
++{
++    BYTE byte = !!value;
++    return writer_number( face, &byte, 1 );
++}
++
++static HRESULT WINAPI writer_WriteGuid( struct face *face, GUID value )
++{
++    struct data *data = SELF( data, face );
++    BYTE *bytes;
++    HRESULT hr;
++
++    if (FAILED(hr = writer_next( data, sizeof(value), FALSE, &bytes ))) return hr;
++    turn_guid( data, bytes, &value );
++    ReleaseSRWLockExclusive( &data->lock );
++    return S_OK;
++}
++
++static HRESULT WINAPI writer_WriteBuffer( struct face *face, void *buffer )
++{
++    UINT32 length;
++    BYTE *bytes;
++    HRESULT hr;
++
++    if (SELF( data, face )->closed) return RO_E_CLOSED;
++    if (!buffer) return S_OK;
++    if (FAILED(hr = CALL( get_fn, buffer, 7 )( buffer, &length )) || FAILED(hr = buffer_bytes( buffer, &bytes ))) return hr;
++    return writer_WriteBytes( face, length, bytes );
++}
++
++/* Windows looks at how big the buffer is, not at how much of it is in use */
++static HRESULT WINAPI writer_WriteBufferRange( struct face *face, void *buffer, UINT32 start, UINT32 count )
++{
++    UINT32 room;
++    BYTE *bytes;
++    HRESULT hr;
++
++    if (SELF( data, face )->closed) return RO_E_CLOSED;
++    if (!buffer) return S_OK;
++    if (FAILED(hr = CALL( get_fn, buffer, 6 )( buffer, &room )) || FAILED(hr = buffer_bytes( buffer, &bytes ))) return hr;
++    if (start > room || count > room - start) return E_BOUNDS;
++    return writer_WriteBytes( face, count, bytes + start );
++}
++
++/* How many bytes of UTF-8, or how many pairs of bytes otherwise */
++static HRESULT measure( const struct data *data, HSTRING string, const WCHAR **chars, UINT32 *count, UINT32 *units )
++{
++    *units = 0;
++    *chars = WindowsGetStringRawBuffer( string, count );
++    if (data->closed) return RO_E_CLOSED;
++    if (data->encoding < AS_UTF8 || data->encoding > AS_UTF16BE) return E_UNEXPECTED;
++    if (data->encoding != AS_UTF8 || !*count) *units = *count;
++    else if (!(*units = WideCharToMultiByte( CP_UTF8, WC_ERR_INVALID_CHARS, *chars, *count, NULL, 0, NULL, NULL ))) return HRESULT_FROM_WIN32( GetLastError() );
++    return S_OK;
++}
++
++static HRESULT WINAPI writer_MeasureString( struct face *face, HSTRING string, UINT32 *units )
++{
++    const WCHAR *chars;
++    UINT32 count;
++
++    return measure( SELF( data, face ), string, &chars, &count, units );
++}
++
++static HRESULT WINAPI writer_WriteString( struct face *face, HSTRING string, UINT32 *units )
++{
++    struct data *data = SELF( data, face );
++    const WCHAR *chars;
++    UINT32 count, i;
++    BYTE *bytes;
++    HRESULT hr;
++
++    if (FAILED(hr = measure( data, string, &chars, &count, units )) || !*units) return hr;
++    if (data->encoding == AS_UTF8)
++    {
++        if (FAILED(hr = writer_next( data, *units, TRUE, &bytes ))) return hr;
++        WideCharToMultiByte( CP_UTF8, 0, chars, count, (char *)bytes, *units, NULL, NULL );
++    }
++    else
++    {
++        if (count > ~0u / 2) return E_OUTOFMEMORY;
++        if (FAILED(hr = writer_next( data, count * 2, TRUE, &bytes ))) return hr;
++        for (i = 0; i < count; i++)
++        {
++            bytes[2 * i] = data->encoding == AS_UTF16LE ? chars[i] : chars[i] >> 8;
++            bytes[2 * i + 1] = data->encoding == AS_UTF16LE ? chars[i] >> 8 : chars[i];
++        }
++    }
++    ReleaseSRWLockExclusive( &data->lock );
++    return S_OK;
++}
++
++/* "a" is the stream, "b" what to put into it */
++static HRESULT store_work( struct op *op )
++{
++    void *step;
++    HRESULT hr;
++
++    if (!op->b) return S_OK;
++    hr = CALL( HRESULT (WINAPI *)( void *, void *, void ** ), op->a, 6 )( op->a, op->b, &step );
++    if (FAILED(hr)) return hr;
++    hr = op_wait( step, &iid_done_write, TRUE, &op->result.u32 );
++    IUnknown_Release( (IUnknown *)step );
++    return hr;
++}
++
++/* What is stored leaves the writer when the call is made: writing can go on at once. */
++static HRESULT WINAPI writer_StoreAsync( struct face *face, void **out )
++{
++    struct data *data = SELF( data, face );
++    struct op with = {0};
++    UINT32 length = 0;
++    HRESULT hr;
++
++    *out = NULL;
++    AcquireSRWLockExclusive( &data->lock );
++    hr = data->closed ? RO_E_CLOSED : data->stream ? S_OK : NO_STREAM;
++    if (SUCCEEDED(hr) && data->length && SUCCEEDED(hr = buffer_put_length( data->buffer, data->length )))
++    {
++        with.b = data->buffer;
++        length = data->length;
++        data->buffer = NULL;
++        data_forget( data );
++    }
++    if (SUCCEEDED(hr))
++    {
++        with.a = data->stream;
++        IUnknown_AddRef( with.a );
++    }
++    ReleaseSRWLockExclusive( &data->lock );
++    if (FAILED(hr)) return hr;
++    with.now = stream_at_once( with.a, length );
++    hr = op_start( &op_u32, store_work, &with, out );
++    IUnknown_Release( with.a );
++    if (with.b) IUnknown_Release( with.b );
++    return hr;
++}
++
++static HRESULT WINAPI writer_FlushAsync( struct face *face, void **out )
++{
++    struct data *data = SELF( data, face );
++    void *stream;
++    HRESULT hr;
++
++    *out = NULL;
++    AcquireSRWLockShared( &data->lock );
++    hr = data->closed ? RO_E_CLOSED : data->stream ? S_OK : NO_STREAM;
++    if ((stream = data->stream)) IUnknown_AddRef( (IUnknown *)stream );
++    ReleaseSRWLockShared( &data->lock );
++    if (SUCCEEDED(hr)) hr = CALL( get_fn, stream, 7 )( stream, out );
++    if (stream) IUnknown_Release( (IUnknown *)stream );
++    return hr;
++}
++
++static const void *const writer_vtbl[] =
++{
++    COMMON, data_get_length, data_get_UnicodeEncoding, data_put_UnicodeEncoding, data_get_ByteOrder, data_put_ByteOrder,
++    writer_WriteByte, writer_WriteBytes, writer_WriteBuffer, writer_WriteBufferRange, writer_WriteBoolean, writer_WriteGuid,
++    writer_WriteNumber16, writer_WriteNumber32, writer_WriteNumber64, writer_WriteNumber16, writer_WriteNumber32, writer_WriteNumber64,
++    writer_WriteSingle, writer_WriteDouble, writer_WriteNumber64 /* DateTime */, writer_WriteNumber64 /* TimeSpan */, writer_WriteString, writer_MeasureString,
++    writer_StoreAsync, writer_FlushAsync, data_DetachBuffer, data_DetachStream
++};
++static const struct class writer_class =
++    { L"Windows.Storage.Streams.DataWriter", data_gone, { { &iid_IDataWriter, writer_vtbl }, { &iid_IClosable, data_close_vtbl }, NONE } };
++
++static HRESULT WINAPI writers_CreateDataWriter( struct face *face, void *stream, void **out )
++{
++    return data_make( &writer_class, stream, &iid_IOutputStream, NULL, out );
++}
++
++static HRESULT WINAPI writers_ActivateInstance( struct face *face, void **out )
++{
++    return data_make( &writer_class, NULL, NULL, NULL, out );
++}
++
++static const void *const writers_vtbl[] = { COMMON, writers_CreateDataWriter };
++static const void *const writer_activation_vtbl[] = { COMMON, writers_ActivateInstance };
++FACTORY_WITH( writer, L"Windows.Storage.Streams.DataWriter", writer_activation_vtbl, { &iid_IDataWriterFactory, writers_vtbl } )
+--- a/dlls/windows.storage/filestream.c
++++ b/dlls/windows.storage/filestream.c
+@@ -32,38 +32,50 @@
+ static const GUID iid_IBufferFactory = {0x71af914d, 0xc10f, 0x484b, {0xbc, 0x50, 0x14, 0xbc, 0x62, 0x3b, 0x3a, 0x27}};
+ static const GUID iid_ITransaction = {0xf67cf363, 0xa53d, 0x4d94, {0xae, 0x2c, 0x67, 0x23, 0x2d, 0x93, 0xac, 0xdd}};
+ static const GUID iid_IFileStreamStatics = {0x73550107, 0x3b57, 0x4b5d, {0x83, 0x45, 0x55, 0x4d, 0x2f, 0xc6, 0x21, 0xf0}};
++static const GUID iid_IRandomAccessStreamReference = {0x33ee3134, 0x1dd6, 0x4e3a, {0x80, 0x67, 0xd1, 0xc1, 0x62, 0xe8, 0x64, 0x2b}};
++static const GUID iid_IReferenceStatics = {0x857309dc, 0x3fbf, 0x4e7d, {0x98, 0x6f, 0xef, 0x3b, 0x1a, 0x07, 0xa9, 0x64}};
+ static const GUID iid_ICopierStatics = {0x524cedcf, 0x6e29, 0x4ce5, {0x95, 0x73, 0x6b, 0x75, 0x3d, 0xb6, 0x6c, 0x3a}};
+ 
+-/* Reading or writing no more than this is done at once: handing it to another thread costs more than the disk. */
+-#define AT_ONCE 0x40000
+-
+-/* A file held open by a stream and by its clones, each with a place of its own */
+-struct opened
+-{
+-    LONG ref;
+-    HANDLE file;
+-    BOOL writes;
+-    WCHAR type[128];
+-};
+-
+ struct stream
+ {
+     struct object object;
+     SRWLOCK lock;
+     struct opened *opened;     /* NULL once closed */
+-    BOOL writes;
++    BOOL on_file, writes;
+     UINT64 at;
+ };
+ 
++/* Reading or writing no more than this is done at once: handing it to another thread costs more than the disk. */
++#define AT_ONCE 0x40000
++
++static const struct class file_class, file_input_class, file_output_class, memory_class, over_class, over_input_class, over_output_class, reference_class;
++
+ static void opened_release( struct opened *opened )
+ {
+-    if (opened && !InterlockedDecrement( &opened->ref ))
++    if (!opened || InterlockedDecrement( &opened->ref )) return;
++    switch (opened->kind)
+     {
+-        CloseHandle( opened->file );
+-        free( opened );
++    case ON_FILE: CloseHandle( opened->file ); break;
++    case IN_MEMORY: free( opened->bytes ); break;
++    case ON_STREAM: IStream_Release( opened->stream ); break;
++    case ON_OTHER: IUnknown_Release( opened->other ); break;
+     }
++    DeleteCriticalSection( &opened->lock );
++    free( opened );
+ }
+ 
++static struct opened *opened_create( enum kind kind, BOOL writes )
++{
++    struct opened *opened = calloc( 1, sizeof(*opened) );
++
++    if (!opened) return NULL;
++    opened->ref = 1;
++    opened->kind = kind;
++    opened->writes = writes;
++    InitializeCriticalSectionEx( &opened->lock, 0, 0 );
++    return opened;
++}
++
+ /* What the stream reads and writes, held for the caller; NULL when it was closed */
+ static struct opened *stream_opened( struct stream *stream )
+ {
+@@ -108,127 +120,358 @@
+     return hr;
+ }
+ 
+-static HRESULT stream_make( struct opened *opened, UINT64 at, void **out );
++static HRESULT stream_make( struct opened *opened, const struct class *class, UINT64 at, void **out );
+ 
+-/* ---- IInputStream, IOutputStream ---- */
++/* ---- what is under a stream: a file, memory, somebody's IStream or somebody's IRandomAccessStream ---- */
+ 
+-/* "a" is the stream; what it holds open may be let go of by Close in the meantime, so the operation holds it too */
+-static HRESULT read_work( struct op *op )
++/* One that somebody else wrote has one place, moved by whoever reads it: .NET's streams can neither be cloned nor opened at another place,
++ * so this is the only way that works with all of them, and it is what Windows does (tools/nt-answers/twenty/wstreams.c, "foreign"). */
++static HRESULT other_transfer( struct opened *opened, UINT64 at, void *bytes, UINT32 count, BOOL write, UINT32 *done )
+ {
+-    struct opened *opened = op->data;
+-    UINT32 done = 0;
+-    DWORD got, error = 0;
+-    BYTE *bytes;
++    void *buffer, *side, *step, *got = NULL;
++    BYTE *inside;
+     HRESULT hr;
+ 
+-    if (SUCCEEDED(hr = buffer_bytes( op->b, &bytes )))
++    if (FAILED(hr = buffer_create( count, &buffer ))) return hr;
++    if (SUCCEEDED(hr = IUnknown_QueryInterface( opened->other, write ? &iid_IOutputStream : &iid_IInputStream, &side )))
+     {
+-        while (done < op->count)
++        EnterCriticalSection( &opened->lock );
++        hr = CALL( HRESULT (WINAPI *)( void *, UINT64 ), opened->other, 11 )( opened->other, at );
++        if (SUCCEEDED(hr) && write)
+         {
+-            OVERLAPPED at = {.Offset = op->at + done, .OffsetHigh = (op->at + done) >> 32};
+-            if (!ReadFile( opened->file, bytes + done, op->count - done, &got, &at )) { error = GetLastError(); break; }
+-            if (!got) break;
+-            done += got;
++            if (SUCCEEDED(hr = buffer_bytes( buffer, &inside ))) memcpy( inside, bytes, count );
++            if (SUCCEEDED(hr)) hr = CALL( HRESULT (WINAPI *)( void *, UINT32 ), buffer, 8 )( buffer, count );
++            if (SUCCEEDED(hr)) hr = CALL( HRESULT (WINAPI *)( void *, void *, void ** ), side, 6 )( side, buffer, &step );
++            if (SUCCEEDED(hr))
++            {
++                hr = op_wait( step, &iid_done_write, TRUE, done );
++                IUnknown_Release( (IUnknown *)step );
++            }
+         }
+-        if (error && error != ERROR_HANDLE_EOF) hr = file_error( error );
+-        else if (SUCCEEDED(hr = CALL( HRESULT (WINAPI *)( void *, UINT32 ), op->b, 8 )( op->b, done )))
++        else if (SUCCEEDED(hr))
+         {
+-            op->result.object = op->b;
+-            IUnknown_AddRef( op->b );
++            hr = CALL( HRESULT (WINAPI *)( void *, void *, UINT32, UINT, void ** ), side, 6 )( side, buffer, count, 2, &step );
++            if (SUCCEEDED(hr))
++            {
++                hr = op_wait( step, &iid_done_read, TRUE, &got );
++                IUnknown_Release( (IUnknown *)step );
++            }
++            if (SUCCEEDED(hr) && got && SUCCEEDED(hr = CALL( get_fn, got, 7 )( got, done )) && SUCCEEDED(hr = buffer_bytes( got, &inside )))
++            {
++                *done = min( *done, count );
++                memcpy( bytes, inside, *done );
++            }
++            if (got) IUnknown_Release( (IUnknown *)got );
+         }
++        LeaveCriticalSection( &opened->lock );
++        IUnknown_Release( (IUnknown *)side );
+     }
+-    opened_release( opened );
++    IUnknown_Release( (IUnknown *)buffer );
+     return hr;
+ }
+ 
+-static HRESULT write_work( struct op *op )
++HRESULT opened_read( struct opened *opened, UINT64 at, void *bytes, UINT32 count, UINT32 *done )
+ {
+-    struct opened *opened = op->data;
+-    UINT32 done = 0;
+-    DWORD put, error = 0;
+-    BYTE *bytes;
+-    HRESULT hr;
++    LARGE_INTEGER place = {.QuadPart = at};
++    HRESULT hr = S_OK;
++    DWORD got = 0;
+ 
+-    if (!opened->writes) hr = E_ACCESSDENIED;
+-    else if (SUCCEEDED(hr = buffer_bytes( op->b, &bytes )))
++    *done = 0;
++    switch (opened->kind)
+     {
+-        while (done < op->count)
++    case ON_FILE:
++        while (*done < count)
+         {
+-            OVERLAPPED at = {.Offset = op->at + done, .OffsetHigh = (op->at + done) >> 32};
+-            if (!WriteFile( opened->file, bytes + done, op->count - done, &put, &at )) { error = GetLastError(); break; }
+-            done += put;
++            OVERLAPPED where = {.Offset = at + *done, .OffsetHigh = (at + *done) >> 32};
++            if (!ReadFile( opened->file, (BYTE *)bytes + *done, count - *done, &got, &where ))
++            {
++                DWORD error = GetLastError();
++                return error == ERROR_HANDLE_EOF ? S_OK : file_error( error );
++            }
++            if (!got) break;
++            *done += got;
+         }
+-        if (error) hr = HRESULT_FROM_WIN32( error );
+-        else op->result.u32 = done;
++        return S_OK;
++    case IN_MEMORY:
++        EnterCriticalSection( &opened->lock );
++        if (at < opened->size) memcpy( bytes, opened->bytes + at, *done = min( count, opened->size - at ) );
++        LeaveCriticalSection( &opened->lock );
++        return S_OK;
++    case ON_STREAM:
++        EnterCriticalSection( &opened->lock );
++        if (SUCCEEDED(hr = IStream_Seek( opened->stream, place, STREAM_SEEK_SET, NULL ))) hr = IStream_Read( opened->stream, bytes, count, &got );
++        LeaveCriticalSection( &opened->lock );
++        *done = got;
++        return SUCCEEDED(hr) ? S_OK : hr;
++    case ON_OTHER:
++        return other_transfer( opened, at, bytes, count, FALSE, done );
+     }
+-    opened_release( opened );
+-    return hr;
++    return E_UNEXPECTED;
+ }
+ 
+-/* The place moves on when the call is made, so calls that follow each other without waiting do not overlap. */
+-static HRESULT transfer( struct face *face, void *buffer, UINT32 count, BOOL write, void **out )
++/* Makes the memory that long. What is between the old end and the new one reads as zeroes. */
++static HRESULT memory_extend( struct opened *opened, UINT64 size )
+ {
+-    struct stream *stream = SELF( stream, face );
+-    struct op with = {.a = (IUnknown *)&face->owner->faces[0], .b = buffer, .count = count, .now = count <= AT_ONCE};
+-    LARGE_INTEGER size;
+-    HRESULT hr = S_OK;
+-
+-    AcquireSRWLockExclusive( &stream->lock );
+-    if (!stream->opened) hr = RO_E_CLOSED;
+-    else
++    if (size > opened->room)
+     {
+-        with.at = stream->at;
+-        with.data = stream->opened;
+-        InterlockedIncrement( &stream->opened->ref );
+-        if (write) stream->at += stream->opened->writes ? count : 0;
+-        else if (GetFileSizeEx( stream->opened->file, &size ) && stream->at < size.QuadPart) stream->at += min( count, size.QuadPart - stream->at );
++        UINT64 room = max( size, opened->room + opened->room / 2 );
++        BYTE *bytes;
++
++        if (room < size || room != (SIZE_T)room || !(bytes = realloc( opened->bytes, room ))) return E_OUTOFMEMORY;
++        opened->bytes = bytes;
++        opened->room = room;
+     }
++    if (size > opened->size) memset( opened->bytes + opened->size, 0, size - opened->size );
++    opened->size = size;
++    return S_OK;
++}
++
++HRESULT opened_write( struct opened *opened, UINT64 at, const void *bytes, UINT32 count, UINT32 *done )
++{
++    LARGE_INTEGER place = {.QuadPart = at};
++    HRESULT hr = S_OK;
++    DWORD put = 0;
++
++    *done = 0;
++    switch (opened->kind)
++    {
++    case ON_FILE:
++        if (!opened->writes) return E_ACCESSDENIED;
++        while (*done < count)
++        {
++            OVERLAPPED where = {.Offset = at + *done, .OffsetHigh = (at + *done) >> 32};
++            if (!WriteFile( opened->file, (const BYTE *)bytes + *done, count - *done, &put, &where )) return HRESULT_FROM_WIN32( GetLastError() );
++            *done += put;
++        }
++        return S_OK;
++    case IN_MEMORY:
++        if (!count) return S_OK;
++        EnterCriticalSection( &opened->lock );
++        if (at + count < at) hr = E_OUTOFMEMORY;
++        else if (at + count > opened->size) hr = memory_extend( opened, at + count );
++        if (SUCCEEDED(hr)) memcpy( opened->bytes + at, bytes, *done = count );
++        LeaveCriticalSection( &opened->lock );
++        return hr;
++    case ON_STREAM:
++        EnterCriticalSection( &opened->lock );
++        if (SUCCEEDED(hr = IStream_Seek( opened->stream, place, STREAM_SEEK_SET, NULL ))) hr = IStream_Write( opened->stream, bytes, count, &put );
++        LeaveCriticalSection( &opened->lock );
++        *done = put;
++        return SUCCEEDED(hr) ? S_OK : hr;
++    case ON_OTHER:
++        return other_transfer( opened, at, (void *)bytes, count, TRUE, done );
++    }
++    return E_UNEXPECTED;
++}
++
++HRESULT opened_get_size( struct opened *opened, UINT64 *size )
++{
++    LARGE_INTEGER length;
++    STATSTG stat;
++    HRESULT hr;
++
++    *size = 0;
++    switch (opened->kind)
++    {
++    case ON_FILE:
++        if (!GetFileSizeEx( opened->file, &length )) return file_error( GetLastError() );
++        *size = length.QuadPart;
++        return S_OK;
++    case IN_MEMORY:
++        EnterCriticalSection( &opened->lock );
++        *size = opened->size;
++        LeaveCriticalSection( &opened->lock );
++        return S_OK;
++    case ON_STREAM:
++        if (SUCCEEDED(hr = IStream_Stat( opened->stream, &stat, STATFLAG_NONAME ))) *size = stat.cbSize.QuadPart;
++        return hr;
++    case ON_OTHER:
++        return CALL( get_fn, opened->other, 6 )( opened->other, size );
++    }
++    return E_UNEXPECTED;
++}
++
++HRESULT opened_put_size( struct opened *opened, UINT64 size )
++{
++    FILE_END_OF_FILE_INFO end = {.EndOfFile.QuadPart = size};
++    ULARGE_INTEGER length = {.QuadPart = size};
++    HRESULT hr;
++
++    switch (opened->kind)
++    {
++    case ON_FILE:
++        if (!opened->writes) return E_ACCESSDENIED;
++        return SetFileInformationByHandle( opened->file, FileEndOfFileInfo, &end, sizeof(end) ) ? S_OK : file_error( GetLastError() );
++    case IN_MEMORY:
++        EnterCriticalSection( &opened->lock );
++        hr = memory_extend( opened, size );
++        LeaveCriticalSection( &opened->lock );
++        return hr;
++    case ON_STREAM:
++        return IStream_SetSize( opened->stream, length );
++    case ON_OTHER:
++        return CALL( HRESULT (WINAPI *)( void *, UINT64 ), opened->other, 7 )( opened->other, size );
++    }
++    return E_UNEXPECTED;
++}
++
++/* ---- IInputStream, IOutputStream ---- */
++
++/* "a" is the stream; what it holds open may be let go of by Close in the meantime, so the operation holds it too */
++static HRESULT read_work( struct op *op )
++{
++    struct opened *opened = op->data;
++    UINT32 done;
++    BYTE *bytes;
++    HRESULT hr;
++
++    if (SUCCEEDED(hr = buffer_bytes( op->b, &bytes )) && SUCCEEDED(hr = opened_read( opened, op->at, bytes, op->count, &done )) &&
++        SUCCEEDED(hr = CALL( HRESULT (WINAPI *)( void *, UINT32 ), op->b, 8 )( op->b, done )))
++    {
++        op->result.object = op->b;
++        IUnknown_AddRef( op->b );
++    }
++    opened_release( opened );
++    return hr;
++}
++
++static HRESULT write_work( struct op *op )
++{
++    struct opened *opened = op->data;
++    UINT32 done;
++    BYTE *bytes;
++    HRESULT hr;
++
++    if (SUCCEEDED(hr = buffer_bytes( op->b, &bytes )) && SUCCEEDED(hr = opened_write( opened, op->at, bytes, op->count, &done ))) op->result.u32 = done;
++    opened_release( opened );
++    return hr;
++}
++
++/* Memory and an IStream are read and written before the call returns: the place moves on by as much as there was. */
++static HRESULT done_work( struct op *op )
++{
++    HRESULT hr = op->how;
++
++    if (FAILED(hr)) return hr;
++    if (op->type == &op_write) op->result.u32 = op->count;
++    else if (SUCCEEDED(hr = CALL( HRESULT (WINAPI *)( void *, UINT32 ), op->b, 8 )( op->b, op->count )))
++    {
++        op->result.object = op->b;
++        IUnknown_AddRef( op->b );
++    }
++    return hr;
++}
++
++static HRESULT transfer_now( struct stream *stream, struct opened *opened, void *buffer, UINT32 count, BOOL write, HRESULT hr, void **out )
++{
++    struct op with = {.a = (IUnknown *)OBJ(stream), .b = buffer, .now = TRUE};
++    UINT32 done = 0;
++    UINT64 at;
++    BYTE *bytes;
++
++    AcquireSRWLockShared( &stream->lock );
++    at = stream->at;
++    ReleaseSRWLockShared( &stream->lock );
++    if (SUCCEEDED(hr) && SUCCEEDED(hr = buffer_bytes( buffer, &bytes )))
++        hr = write ? opened_write( opened, at, bytes, count, &done ) : opened_read( opened, at, bytes, count, &done );
++    opened_release( opened );
++    if (done)
++    {
++        AcquireSRWLockExclusive( &stream->lock );
++        stream->at = at + done;
++        ReleaseSRWLockExclusive( &stream->lock );
++    }
++    with.how = hr;
++    with.count = done;
++    return op_start( write ? &op_write : &op_read, done_work, &with, out );
++}
++
++/* The place moves on when the call is made, so calls that follow each other without waiting do not overlap. */
++static HRESULT transfer( struct stream *stream, struct opened *opened, void *buffer, UINT32 count, BOOL write, void **out )
++{
++    struct op with = {.a = (IUnknown *)OBJ(stream), .b = buffer, .count = count, .data = opened, .now = opened->kind == ON_FILE && count <= AT_ONCE};
++    UINT64 size = 0;
++    HRESULT hr;
++
++    if (!write) opened_get_size( opened, &size );
++    AcquireSRWLockExclusive( &stream->lock );
++    with.at = stream->at;
++    if (write) stream->at += opened->writes ? count : 0;
++    else if (stream->at < size) stream->at += min( count, size - stream->at );
+     ReleaseSRWLockExclusive( &stream->lock );
+-    if (SUCCEEDED(hr) && FAILED(hr = op_start( write ? &op_write : &op_read, write ? write_work : read_work, &with, out ))) opened_release( with.data );
++    if (FAILED(hr = op_start( write ? &op_write : &op_read, write ? write_work : read_work, &with, out ))) opened_release( opened );
+     return hr;
+ }
+ 
+ static HRESULT WINAPI stream_ReadAsync( struct face *face, void *buffer, UINT32 count, UINT options, void **out )
+ {
++    struct stream *stream = SELF( stream, face );
++    struct opened *opened;
+     UINT32 capacity;
+     HRESULT hr;
+ 
+     *out = NULL;
+     if (!buffer) return E_POINTER;
+     if (FAILED(hr = CALL( get_fn, buffer, 6 )( buffer, &capacity ))) return hr;
+-    if (count > capacity) return E_INVALIDARG;
+-    return transfer( face, buffer, count, FALSE, out );
++    if (!(opened = stream_opened( stream ))) return RO_E_CLOSED;
++    hr = count > capacity ? E_INVALIDARG : S_OK;
++    if (opened->kind == IN_MEMORY || opened->kind == ON_STREAM) return transfer_now( stream, opened, buffer, count, FALSE, hr, out );
++    if (SUCCEEDED(hr)) return transfer( stream, opened, buffer, count, FALSE, out );
++    opened_release( opened );
++    return hr;
+ }
+ 
+ static HRESULT WINAPI stream_WriteAsync( struct face *face, void *buffer, void **out )
+ {
++    struct stream *stream = SELF( stream, face );
++    struct opened *opened;
+     UINT32 length;
+     HRESULT hr;
+ 
+     *out = NULL;
+     if (!buffer) return E_POINTER;
+     if (FAILED(hr = CALL( get_fn, buffer, 7 )( buffer, &length ))) return hr;
+-    return transfer( face, buffer, length, TRUE, out );
++    if (!(opened = stream_opened( stream ))) return RO_E_CLOSED;
++    if (opened->kind == IN_MEMORY || opened->kind == ON_STREAM) return transfer_now( stream, opened, buffer, length, TRUE, S_OK, out );
++    return transfer( stream, opened, buffer, length, TRUE, out );
+ }
+ 
+ static HRESULT flush_work( struct op *op )
+ {
+     struct opened *opened = op->data;
++    HRESULT hr = S_OK;
++    void *output, *step;
+ 
+-    if (opened->writes) FlushFileBuffers( opened->file );
++    if (opened->kind == ON_FILE && opened->writes) FlushFileBuffers( opened->file );
++    else if (opened->kind == ON_STREAM)
++    {
++        /* Windows commits twice */
++        if (SUCCEEDED(hr = IStream_Commit( opened->stream, STGC_DEFAULT ))) hr = IStream_Commit( opened->stream, STGC_DEFAULT );
++    }
++    else if (opened->kind == ON_OTHER && SUCCEEDED(hr = IUnknown_QueryInterface( opened->other, &iid_IOutputStream, &output )))
++    {
++        if (SUCCEEDED(hr = CALL( get_fn, output, 7 )( output, &step )))
++        {
++            hr = op_wait( step, &iid_done_bool, FALSE, &op->result.flag );
++            IUnknown_Release( (IUnknown *)step );
++        }
++        IUnknown_Release( (IUnknown *)output );
++    }
+     opened_release( opened );
+     op->result.flag = TRUE;
+-    return S_OK;
++    return hr;
+ }
+ 
+ static HRESULT WINAPI stream_FlushAsync( struct face *face, void **out )
+ {
+     struct op with = {.a = (IUnknown *)&face->owner->faces[0], .data = stream_opened( SELF( stream, face ) )};
++    struct opened *opened = with.data;
+     HRESULT hr;
+ 
+     *out = NULL;
+-    if (!with.data) return RO_E_CLOSED;
+-    if (FAILED(hr = op_start( &op_bool, flush_work, &with, out ))) opened_release( with.data );
++    if (!opened) return RO_E_CLOSED;
++    with.now = opened->kind == IN_MEMORY || opened->kind == ON_STREAM;
++    if (FAILED(hr = op_start( &op_bool, flush_work, &with, out ))) opened_release( opened );
+     return hr;
+ }
+ 
+@@ -240,13 +483,11 @@
+ static HRESULT WINAPI stream_get_Size( struct face *face, UINT64 *size )
+ {
+     struct opened *opened = stream_opened( SELF( stream, face ) );
+-    LARGE_INTEGER length = {{0}};
+-    HRESULT hr = S_OK;
++    HRESULT hr;
+ 
+     *size = 0;
+     if (!opened) return RO_E_CLOSED;
+-    if (GetFileSizeEx( opened->file, &length )) *size = length.QuadPart;
+-    else hr = file_error( GetLastError() );
++    hr = opened_get_size( opened, size );
+     opened_release( opened );
+     return hr;
+ }
+@@ -254,48 +495,39 @@
+ static HRESULT WINAPI stream_put_Size( struct face *face, UINT64 size )
+ {
+     struct opened *opened = stream_opened( SELF( stream, face ) );
+-    FILE_END_OF_FILE_INFO end = {.EndOfFile.QuadPart = size};
+-    HRESULT hr = S_OK;
++    HRESULT hr;
+ 
+     if (!opened) return RO_E_CLOSED;
+-    /* one that only reads takes the call and leaves the file alone */
+-    if (opened->writes && !SetFileInformationByHandle( opened->file, FileEndOfFileInfo, &end, sizeof(end) )) hr = file_error( GetLastError() );
++    hr = opened_put_size( opened, size );
++    /* a file opened only to be read takes the call and stays as it is */
++    if (opened->kind == ON_FILE && !opened->writes) hr = S_OK;
+     opened_release( opened );
+     return hr;
+ }
+ 
+-static HRESULT stream_again( struct face *face, UINT64 at, void **out )
++static HRESULT stream_again( struct face *face, const struct class *file, const struct class *over, UINT64 at, void **out )
+ {
+     struct opened *opened = stream_opened( SELF( stream, face ) );
+     HRESULT hr;
+ 
+     *out = NULL;
+     if (!opened) return RO_E_CLOSED;
+-    if (FAILED(hr = stream_make( opened, at, out ))) opened_release( opened );
++    if (FAILED(hr = stream_make( opened, opened->kind == ON_FILE ? file : over, at, out ))) opened_release( opened );
+     return hr;
+ }
+ 
+-static HRESULT stream_part( struct face *face, UINT64 at, const GUID *iid, void **out )
+-{
+-    struct face *made;
+-    HRESULT hr;
+-
+-    if (FAILED(hr = stream_again( face, at, (void **)&made ))) { *out = NULL; return hr; }
+-    hr = object_QueryInterface( made, iid, out );
+-    object_Release( made );
+-    return hr;
+-}
+-
+ static HRESULT WINAPI stream_GetInputStreamAt( struct face *face, UINT64 at, void **out )
+ {
+-    return stream_part( face, at, &iid_IInputStream, out );
++    return stream_again( face, &file_input_class, &over_input_class, at, out );
+ }
+ 
+ static HRESULT WINAPI stream_GetOutputStreamAt( struct face *face, UINT64 at, void **out )
+ {
++    struct stream *stream = SELF( stream, face );
++
+     *out = NULL;
+-    if (!SELF( stream, face )->writes) return E_ACCESSDENIED;
+-    return stream_part( face, at, &iid_IOutputStream, out );
++    if (stream->on_file && !stream->writes) return E_ACCESSDENIED;
++    return stream_again( face, &file_output_class, &over_output_class, at, out );
+ }
+ 
+ static HRESULT WINAPI stream_get_Position( struct face *face, UINT64 *at )
+@@ -323,7 +555,7 @@
+ 
+ static HRESULT WINAPI stream_CloneStream( struct face *face, void **out )
+ {
+-    return stream_again( face, 0, out );
++    return stream_again( face, &file_class, &over_class, 0, out );
+ }
+ 
+ static HRESULT WINAPI stream_get_CanRead( struct face *face, boolean *can )
+@@ -369,42 +601,125 @@
+ static const void *const typed_vtbl[] = { COMMON };
+ static const void *const type_vtbl[] = { COMMON, stream_get_ContentType };
+ 
+-static const struct class stream_class =
+-{
+-    L"Windows.Storage.Streams.FileRandomAccessStream", stream_gone,
+-    { { &iid_IRandomAccessStream, random_vtbl }, { &iid_IInputStream, input_vtbl }, { &iid_IOutputStream, output_vtbl }, { &iid_IClosable, close_vtbl },
+-      { &iid_typed_stream, typed_vtbl }, { &iid_IContentTypeProvider, type_vtbl }, NONE }, 4
+-};
++#define BOTH_WAYS { &iid_IRandomAccessStream, random_vtbl }, { &iid_IInputStream, input_vtbl }, { &iid_IOutputStream, output_vtbl }, { &iid_IClosable, close_vtbl }
++#define STREAM_CLASS( id, name, ... ) static const struct class id##_class = { L"Windows.Storage.Streams." name, stream_gone, { __VA_ARGS__, NONE }, 4 };
++STREAM_CLASS( file, L"FileRandomAccessStream", BOTH_WAYS, { &iid_typed_stream, typed_vtbl }, { &iid_IContentTypeProvider, type_vtbl } )
++STREAM_CLASS( file_input, L"FileInputStream", { &iid_IInputStream, input_vtbl }, { &iid_IClosable, close_vtbl } )
++STREAM_CLASS( file_output, L"FileOutputStream", { &iid_IOutputStream, output_vtbl }, { &iid_IClosable, close_vtbl } )
++STREAM_CLASS( memory, L"InMemoryRandomAccessStream", BOTH_WAYS )
++STREAM_CLASS( over, L"RandomAccessStreamOverStream", BOTH_WAYS )
++STREAM_CLASS( over_input, L"InputStreamOverStream", { &iid_IInputStream, input_vtbl }, { &iid_IClosable, close_vtbl } )
++STREAM_CLASS( over_output, L"OutputStreamOverStream", { &iid_IOutputStream, output_vtbl }, { &iid_IClosable, close_vtbl } )
++/* what a RandomAccessStreamReference opens; Windows names it after the interface */
++STREAM_CLASS( reference, L"IRandomAccessStream", BOTH_WAYS, { &iid_typed_stream, typed_vtbl }, { &iid_IContentTypeProvider, type_vtbl } )
+ 
+ /* takes over what is open, unless it fails */
+-static HRESULT stream_make( struct opened *opened, UINT64 at, void **out )
++static HRESULT stream_make( struct opened *opened, const struct class *class, UINT64 at, void **out )
+ {
+-    struct stream *stream = object_create( &stream_class, sizeof(*stream) );
++    struct stream *stream = object_create( class, sizeof(*stream) );
+ 
+     if (!stream) return E_OUTOFMEMORY;
+     stream->opened = opened;
++    stream->on_file = opened->kind == ON_FILE;
+     stream->writes = opened->writes;
+     stream->at = at;
+     *out = OBJ(stream);
+     return S_OK;
+ }
+ 
+-static HRESULT open_file( const WCHAR *path, BOOL writes, DWORD access, DWORD share, DWORD disposition, struct opened **out )
++static HRESULT stream_give( struct opened *opened, const struct class *class, const GUID *iid, void **out )
+ {
+-    struct opened *opened = calloc( 1, sizeof(*opened) );
++    struct face *face;
+     HRESULT hr;
+ 
+     *out = NULL;
+-    if (!opened) return E_OUTOFMEMORY;
+-    opened->ref = 1;
+-    opened->writes = writes;
+-    opened->file = CreateFileW( path, GENERIC_READ | (writes ? GENERIC_WRITE : 0) | access, share, NULL, disposition, FILE_ATTRIBUTE_NORMAL, NULL );
+-    if (opened->file == INVALID_HANDLE_VALUE)
+-    {
+-        hr = file_error( GetLastError() );
+-        free( opened );
+-        return hr;
++    if (FAILED(hr = stream_make( opened, class, 0, (void **)&face ))) { opened_release( opened ); return hr; }
++    hr = object_QueryInterface( face, iid, out );
++    object_Release( face );
++    return hr;
++}
++
++static HRESULT memory_make( void **out )
++{
++    struct opened *opened = opened_create( IN_MEMORY, TRUE );
++
++    *out = NULL;
++    return opened ? stream_give( opened, &memory_class, &IID_IInspectable, out ) : E_OUTOFMEMORY;
++}
++
++HRESULT stream_over( IStream *stream, const GUID *iid, void **out )
++{
++    struct opened *opened;
++    STATSTG stat;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!stream) return E_POINTER;
++    if (FAILED(hr = IStream_Stat( stream, &stat, STATFLAG_NONAME ))) return hr;
++    if (!(opened = opened_create( ON_STREAM, (stat.grfMode & 3) == STGM_READWRITE ))) return E_OUTOFMEMORY;
++    IStream_AddRef( opened->stream = stream );
++    return stream_give( opened, &over_class, iid, out );
++}
++
++/* What is under a random access stream of anybody's, for the caller to keep. One that is not ours is read and written through its own methods. */
++HRESULT opened_under( void *random, struct opened **out )
++{
++    struct opened *opened;
++    void *other;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!random) return E_POINTER;
++    if (FAILED(hr = IUnknown_QueryInterface( (IUnknown *)random, &iid_IRandomAccessStream, &other ))) return hr;
++    if (*(const void *const **)other == random_vtbl)
++    {
++        opened = stream_opened( SELF( stream, (struct face *)other ) );
++        IUnknown_Release( (IUnknown *)other );
++        if (!opened) return RO_E_CLOSED;
++    }
++    else if (!(opened = opened_create( ON_OTHER, TRUE )))
++    {
++        IUnknown_Release( (IUnknown *)other );
++        return E_OUTOFMEMORY;
++    }
++    else opened->other = other;
++    *out = opened;
++    return S_OK;
++}
++
++void opened_let_go( struct opened *opened )
++{
++    opened_release( opened );
++}
++
++/* Whether reading or writing so much is over when the call returns; of a stream that somebody else wrote nobody knows. */
++BOOL stream_at_once( void *side, UINT32 count )
++{
++    const void *const *vtbl = *(const void *const **)side;
++    struct opened *opened;
++    BOOL quick = FALSE;
++
++    if (vtbl != input_vtbl && vtbl != output_vtbl) return FALSE;
++    if (!(opened = stream_opened( SELF( stream, (struct face *)side ) ))) return TRUE;
++    quick = opened->kind == IN_MEMORY || opened->kind == ON_STREAM || (opened->kind == ON_FILE && count <= AT_ONCE);
++    opened_release( opened );
++    return quick;
++}
++
++static HRESULT open_file( const WCHAR *path, BOOL writes, DWORD access, DWORD share, DWORD disposition, struct opened **out )
++{
++    struct opened *opened;
++    HANDLE file;
++
++    *out = NULL;
++    file = CreateFileW( path, GENERIC_READ | (writes ? GENERIC_WRITE : 0) | access, share, NULL, disposition, FILE_ATTRIBUTE_NORMAL, NULL );
++    if (file == INVALID_HANDLE_VALUE) return file_error( GetLastError() );
++    if (!(opened = opened_create( ON_FILE, writes )))
++    {
++        CloseHandle( file );
++        return E_OUTOFMEMORY;
+     }
++    opened->file = file;
+     content_type( path, opened->type, ARRAY_SIZE(opened->type) );
+     *out = opened;
+     return S_OK;
+@@ -415,17 +730,13 @@
+     /* only readers, readers and writers, nobody; left alone, a writer keeps other writers out */
+     static const DWORD shares[] = { 0, FILE_SHARE_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0 };
+     struct opened *opened;
+-    struct face *face;
+     DWORD share = shares[sharing & 3];
+     HRESULT hr;
+ 
+     *out = NULL;
+     if (!(sharing & 3)) share = FILE_SHARE_READ | FILE_SHARE_DELETE | (mode ? 0 : FILE_SHARE_WRITE);
+     if (FAILED(hr = open_file( path, !!mode, 0, share, disposition, &opened ))) return hr;
+-    if (FAILED(hr = stream_make( opened, 0, (void **)&face ))) { opened_release( opened ); return hr; }
+-    hr = object_QueryInterface( face, iid, out );
+-    object_Release( face );
+-    return hr;
++    return stream_give( opened, &file_class, iid, out );
+ }
+ 
+ /* ---- StorageStreamTransaction: writes go to a copy beside the file, which takes its place all at once ---- */
+@@ -590,7 +901,7 @@
+         transaction->copy = copy;
+         copy = NULL;
+         if (SUCCEEDED(hr = open_file( transaction->copy, TRUE, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, OPEN_EXISTING, &opened )) &&
+-            FAILED(hr = stream_make( opened, 0, (void **)&transaction->stream ))) opened_release( opened );
++            FAILED(hr = stream_make( opened, &file_class, 0, (void **)&transaction->stream ))) opened_release( opened );
+     }
+     free( copy );
+     if (FAILED(hr)) object_Release( OBJ(transaction) );
+@@ -670,7 +981,7 @@
+ 
+ /* ---- RandomAccessStream: from one stream to another, whoever wrote them ---- */
+ 
+-static void close_stream( void *stream )
++void close_stream( void *stream )
+ {
+     void *closable;
+ 
+@@ -690,13 +1001,13 @@
+     while (left)
+     {
+         got = NULL;
+-        hr = CALL( HRESULT (WINAPI *)( void *, void *, UINT32, UINT, void ** ), op->a, 6 )( op->a, buffer, min( left, size ), 0, &step );
++        hr = CALL( HRESULT (WINAPI *)( void *, void *, UINT32, UINT, void ** ), op->a, 6 )( op->a, buffer, min( left, size ), 2, &step );
+         if (FAILED(hr)) break;
+         hr = op_wait( step, &iid_done_read, TRUE, &got );
+         IUnknown_Release( (IUnknown *)step );
+         if (FAILED(hr) || !got) break;
+         length = 0;
+-        if (SUCCEEDED(hr = CALL( get_fn, got, 7 )( got, &length )) && length &&
++        if (SUCCEEDED(hr = CALL( get_fn, got, 7 )( got, &length )) && (length || !op->result.u64) &&
+             SUCCEEDED(hr = CALL( HRESULT (WINAPI *)( void *, void *, void ** ), op->b, 6 )( op->b, got, &step )))
+         {
+             hr = op_wait( step, &iid_done_write, TRUE, &put );
+@@ -739,4 +1050,92 @@
+ static const void *const copier_vtbl[] = { COMMON, copier_CopyAsync, copier_CopySizeAsync, copier_CopyAndCloseAsync };
+ 
+ FACTORY( file_stream, L"Windows.Storage.Streams.FileRandomAccessStream", { &iid_IFileStreamStatics, by_path_vtbl } )
++static HRESULT WINAPI memory_ActivateInstance( struct face *face, void **out )
++{
++    return memory_make( out );
++}
++static const void *const memory_factory_vtbl[] = { COMMON, memory_ActivateInstance };
++
++/* ---- RandomAccessStreamReference: every opening is a stream of its own over the same contents ---- */
++
++struct reference
++{
++    struct object object;
++    void *random;
++};
++
++static void reference_gone( struct object *object )
++{
++    IUnknown_Release( (IUnknown *)CONTAINING_RECORD( object, struct reference, object )->random );
++}
++
++static BOOL is_ours( void *random )
++{
++    return *(const void *const **)random == random_vtbl;
++}
++
++static HRESULT reference_work( struct op *op )
++{
++    struct opened *opened;
++    void *clone = op->a;
++    HRESULT hr;
++
++    if (is_ours( op->a )) IUnknown_AddRef( op->a );
++    else if (FAILED(hr = CALL( get_fn, op->a, 12 )( op->a, &clone ))) return hr;
++    hr = opened_under( clone, &opened );
++    IUnknown_Release( (IUnknown *)clone );
++    if (FAILED(hr)) return hr;
++    return stream_give( opened, &reference_class, &iid_typed_stream, &op->result.object );
++}
++
++static HRESULT WINAPI reference_OpenReadAsync( struct face *face, void **out )
++{
++    struct reference *reference = SELF( reference, face );
++    struct op with = {.a = reference->random, .now = is_ours( reference->random )};
++
++    return op_start( &op_typed, reference_work, &with, out );
++}
++
++static const void *const open_reference_vtbl[] = { COMMON, reference_OpenReadAsync };
++static const struct class random_reference_class =
++    { L"Windows.Storage.Streams.RandomAccessStreamReference", reference_gone, { { &iid_IRandomAccessStreamReference, open_reference_vtbl }, NONE } };
++
++static HRESULT WINAPI reference_CreateFromFile( struct face *face, void *file, void **out )
++{
++    *out = NULL;
++    /* a file is a reference to its own contents */
++    return file ? IUnknown_QueryInterface( (IUnknown *)file, &iid_IRandomAccessStreamReference, out ) : E_POINTER;
++}
++
++static HRESULT WINAPI reference_CreateFromUri( struct face *face, void *uri, void **out )
++{
++    *out = NULL;
++    if (!uri) return E_POINTER;
++    FIXME( "uri %p stub!\n", uri );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI reference_CreateFromStream( struct face *face, void *stream, void **out )
++{
++    struct reference *reference;
++    void *random;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!stream) return E_POINTER;
++    if (FAILED(hr = IUnknown_QueryInterface( (IUnknown *)stream, &iid_IRandomAccessStream, &random ))) return hr;
++    if (!(reference = object_create( &random_reference_class, sizeof(*reference) )))
++    {
++        IUnknown_Release( (IUnknown *)random );
++        return E_OUTOFMEMORY;
++    }
++    reference->random = random;
++    *out = OBJ(reference);
++    return S_OK;
++}
++
++static const void *const references_vtbl[] = { COMMON, reference_CreateFromFile, reference_CreateFromUri, reference_CreateFromStream };
++
++FACTORY_WITH( memory_stream, L"Windows.Storage.Streams.InMemoryRandomAccessStream", memory_factory_vtbl, NONE )
++FACTORY( reference, L"Windows.Storage.Streams.RandomAccessStreamReference", { &iid_IReferenceStatics, references_vtbl } )
+ FACTORY( copier, L"Windows.Storage.Streams.RandomAccessStream", { &iid_ICopierStatics, copier_vtbl } )
+--- a/dlls/windows.storage/guids.h
++++ b/dlls/windows.storage/guids.h
+@@ -18,6 +18,8 @@
+ 
+ /* Interface ids. Those of the generic interfaces follow from the public rule for them (a name-based UUID over the signature). */
+ #pragma GCC diagnostic ignored "-Wunused-const-variable"
++static const GUID iid_op_u32 = {0xef60385f, 0xbe78, 0x584b, {0xaa, 0xef, 0x78, 0x29, 0xad, 0xa2, 0xb0, 0xde}};
++static const GUID iid_done_u32 = {0x9343b6e7, 0xe3d2, 0x5e4a, {0xab, 0x2d, 0x2b, 0xce, 0x49, 0x19, 0xa6, 0xa4}};
+ static const GUID iid_op_file = {0x5e52f8ce, 0xaced, 0x5a42, {0x95, 0xb4, 0xf6, 0x74, 0xdd, 0x84, 0x88, 0x5e}};
+ static const GUID iid_done_file = {0xe521c894, 0x2c26, 0x5946, {0x9e, 0x61, 0x2b, 0x5e, 0x18, 0x8d, 0x01, 0xed}};
+ static const GUID iid_op_folder = {0x6be9e7d7, 0xe83a, 0x5cbc, {0x80, 0x2c, 0x17, 0x68, 0x96, 0x0b, 0x52, 0xc3}};
+--- a/dlls/windows.storage/main.c
++++ b/dlls/windows.storage/main.c
+@@ -18,7 +18,7 @@
+  */
+ 
+ #include "initguid.h"
+-#include "private.h"
++#include "object.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(storage);
+ 
+@@ -37,9 +37,12 @@
+         { L"Windows.Storage.PathIO", &pathio_factory },
+         { L"Windows.Storage.StorageFile", &file_factory },
+         { L"Windows.Storage.StorageFolder", &folder_factory },
++        { L"Windows.Storage.Streams.DataReader", &reader_factory },
++        { L"Windows.Storage.Streams.DataWriter", &writer_factory },
+         { L"Windows.Storage.Streams.FileRandomAccessStream", &file_stream_factory },
++        { L"Windows.Storage.Streams.InMemoryRandomAccessStream", &memory_stream_factory },
+         { L"Windows.Storage.Streams.RandomAccessStream", &copier_factory },
+-        { L"Windows.Storage.Streams.RandomAccessStreamReference", &random_access_stream_reference_factory },
++        { L"Windows.Storage.Streams.RandomAccessStreamReference", &reference_factory },
+         { L"Windows.System.Power.PowerManager", &power_factory },
+     };
+     const WCHAR *buffer = WindowsGetStringRawBuffer( classid, NULL );
+--- a/dlls/windows.storage/object.c
++++ b/dlls/windows.storage/object.c
+@@ -329,7 +329,11 @@
+ 
+     AcquireSRWLockShared( &op->lock );
+     if (op->closed || op->status == Started) hr = E_ILLEGAL_METHOD_CALL;
+-    else if (op->status != Completed) hr = op->error;
++    else if (op->status != Completed)
++    {
++        hr = op->error;
++        if (op->type->gives == GIVES_U32) *(UINT32 *)out = 0;
++    }
+     else switch (op->type->gives)
+     {
+     case GIVES_NOTHING: break;
+@@ -451,6 +455,7 @@
+ OPERATION( lines, ONE(L"Windows.Foundation.Collections.IVector`1<String>"), op_vtbl, GIVES_OBJECT );
+ OPERATION( buffer, ONE(L"Windows.Storage.Streams.IBuffer"), op_vtbl, GIVES_OBJECT );
+ OPERATION( bool, ONE(L"Boolean"), op_vtbl, GIVES_BOOL );
++OPERATION( u32, ONE(L"UInt32"), op_vtbl, GIVES_U32 );
+ OPERATION( read, TWO(L"Windows.Storage.Streams.IBuffer, UInt32"), progress_vtbl, GIVES_OBJECT );
+ OPERATION( write, TWO(L"UInt32, UInt32"), progress_vtbl, GIVES_U32 );
+ OPERATION( copy, TWO(L"UInt64, UInt64"), progress_vtbl, GIVES_U64 );
+--- a/dlls/windows.storage/object.h
++++ b/dlls/windows.storage/object.h
+@@ -36,6 +36,7 @@
+ #include "inspectable.h"
+ #include "asyncinfo.h"
+ #include "activation.h"
++#include "objidl.h"
+ #include "wine/debug.h"
+ 
+ #define MAX_FACES 12
+@@ -76,8 +77,10 @@
+ 
+ extern const void *const factory_vtbl[];
+ /* A class nobody makes objects of by its name: only its static methods */
+-#define FACTORY( id, title, ... ) \
+-    static const struct class id##_statics_class = { title, NULL, { { &IID_IActivationFactory, factory_vtbl }, __VA_ARGS__, NONE } }; \
++#define FACTORY( id, title, ... ) FACTORY_WITH( id, title, factory_vtbl, __VA_ARGS__ )
++/* One whose objects can be made with nothing but the name: "table" ends with the method that does it */
++#define FACTORY_WITH( id, title, table, ... ) \
++    static const struct class id##_statics_class = { title, NULL, { { &IID_IActivationFactory, table }, __VA_ARGS__, NONE } }; \
+     static struct object id##_statics = { &id##_statics_class, 1, NULL, NULL, { \
+         { id##_statics_class.faces[0].vtbl, &id##_statics }, { id##_statics_class.faces[1].vtbl, &id##_statics }, \
+         { id##_statics_class.faces[2].vtbl, &id##_statics }, [MAX_FACES - 1] = { source_vtbl, &id##_statics } } }; \
+@@ -130,7 +133,7 @@
+ extern HRESULT op_wait( void *operation, const GUID *handler, BOOL with_progress, void *result );
+ 
+ extern const struct op_type op_action, op_file, op_folder, op_item, op_files, op_folders, op_items, op_basic, op_stream, op_typed,
+-    op_input, op_transaction, op_string, op_lines, op_buffer, op_bool, op_read, op_write, op_copy;
++    op_input, op_transaction, op_string, op_lines, op_buffer, op_bool, op_u32, op_read, op_write, op_copy;
+ 
+ /* Lists: views of items, and the vector of strings ReadLines gives. */
+ enum list_of { LIST_FILES, LIST_FOLDERS, LIST_ITEMS, LIST_STRINGS };
+@@ -150,8 +153,35 @@
+ extern HRESULT check_path( HSTRING path, WCHAR **full );
+ extern void content_type( const WCHAR *path, WCHAR *type, DWORD size );
+ 
++/* ---- what streams read and write (filestream.c) ---- */
++
++/* Held open by a stream and by its clones, each with a place of its own */
++enum kind { ON_FILE, IN_MEMORY, ON_STREAM, ON_OTHER };
++struct opened
++{
++    LONG ref;
++    enum kind kind;
++    BOOL writes;
++    WCHAR type[128];
++    HANDLE file;
++    IStream *stream;            /* somebody's, with one place: everybody seeks before reading */
++    IUnknown *other;            /* an IRandomAccessStream that somebody else wrote, with one place as well */
++    CRITICAL_SECTION lock;      /* of the memory and of that one place */
++    BYTE *bytes;
++    UINT64 size, room;
++};
++extern HRESULT opened_read( struct opened *opened, UINT64 at, void *bytes, UINT32 count, UINT32 *done );
++extern HRESULT opened_write( struct opened *opened, UINT64 at, const void *bytes, UINT32 count, UINT32 *done );
++extern HRESULT opened_get_size( struct opened *opened, UINT64 *size );
++extern HRESULT opened_put_size( struct opened *opened, UINT64 size );
++extern HRESULT opened_under( void *random, struct opened **out );
++extern void opened_let_go( struct opened *opened );
++extern HRESULT stream_over( IStream *stream, const GUID *iid, void **out );
++extern BOOL stream_at_once( void *side, UINT32 count );
++extern void close_stream( void *stream );
++
+ extern IActivationFactory *file_factory, *folder_factory, *fileio_factory, *pathio_factory, *known_factory,
+-    *file_stream_factory, *copier_factory, *power_factory;
++    *file_stream_factory, *copier_factory, *power_factory, *memory_stream_factory, *reference_factory, *reader_factory, *writer_factory;
+ 
+ extern const GUID iid_IStorageItem, iid_IStorageFile, iid_IStorageFolder, iid_IRandomAccessStream, iid_IInputStream, iid_IOutputStream,
+     iid_typed_stream, iid_IBuffer, iid_IClosable;
+--- /dev/null
++++ b/dlls/windows.storage/overstream.c
+@@ -0,0 +1,290 @@
++/*
++ * Copyright 2026 Keainie contributors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* An IStream over a WinRT stream, and what shcore's three functions do.
++ * What they answer was asked of Windows Server 2022 and 2025: tools/nt-answers/twenty/wstreams.c. */
++
++#include "object.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(storage);
++
++struct over
++{
++    IStream IStream_iface;
++    LONG ref;
++    IUnknown *marshal;
++    CRITICAL_SECTION lock;
++    struct opened *opened;
++    UINT64 at;
++};
++
++static HRESULT over_make( struct opened *opened, UINT64 at, struct over **out );
++
++static struct over *impl_from_IStream( IStream *iface )
++{
++    return CONTAINING_RECORD( iface, struct over, IStream_iface );
++}
++
++static HRESULT WINAPI over_QueryInterface( IStream *iface, REFIID iid, void **out )
++{
++    struct over *over = impl_from_IStream( iface );
++
++    if (IsEqualGUID( iid, &IID_IMarshal )) return IUnknown_QueryInterface( over->marshal, iid, out );
++    if (!IsEqualGUID( iid, &IID_IUnknown ) && !IsEqualGUID( iid, &IID_ISequentialStream ) && !IsEqualGUID( iid, &IID_IStream ) &&
++        !IsEqualGUID( iid, &IID_IAgileObject ))
++    {
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    IStream_AddRef( iface );
++    *out = iface;
++    return S_OK;
++}
++
++static ULONG WINAPI over_AddRef( IStream *iface )
++{
++    return InterlockedIncrement( &impl_from_IStream( iface )->ref );
++}
++
++static ULONG WINAPI over_Release( IStream *iface )
++{
++    struct over *over = impl_from_IStream( iface );
++    ULONG ref = InterlockedDecrement( &over->ref );
++
++    if (!ref)
++    {
++        opened_let_go( over->opened );
++        if (over->marshal) IUnknown_Release( over->marshal );
++        DeleteCriticalSection( &over->lock );
++        free( over );
++    }
++    return ref;
++}
++
++static HRESULT over_error( HRESULT hr )
++{
++    return hr == E_ACCESSDENIED ? STG_E_ACCESSDENIED : hr;
++}
++
++static HRESULT WINAPI over_Read( IStream *iface, void *bytes, ULONG count, ULONG *read )
++{
++    struct over *over = impl_from_IStream( iface );
++    UINT32 done = 0;
++    HRESULT hr = S_OK;
++
++    if (count)
++    {
++        EnterCriticalSection( &over->lock );
++        hr = opened_read( over->opened, over->at, bytes, count, &done );
++        over->at += done;
++        LeaveCriticalSection( &over->lock );
++    }
++    if (read) *read = done;
++    if (FAILED(hr)) return over_error( hr );
++    /* a stream that somebody else wrote says so as soon as there is less than was asked for, the others only when there is nothing */
++    return done < count && (!done || over->opened->kind == ON_OTHER) ? S_FALSE : S_OK;
++}
++
++static HRESULT WINAPI over_Write( IStream *iface, const void *bytes, ULONG count, ULONG *written )
++{
++    struct over *over = impl_from_IStream( iface );
++    UINT32 done = 0;
++    HRESULT hr;
++
++    EnterCriticalSection( &over->lock );
++    hr = opened_write( over->opened, over->at, bytes, count, &done );
++    over->at += done;
++    LeaveCriticalSection( &over->lock );
++    if (written) *written = done;
++    return over_error( hr );
++}
++
++static HRESULT WINAPI over_Seek( IStream *iface, LARGE_INTEGER move, DWORD origin, ULARGE_INTEGER *place )
++{
++    struct over *over = impl_from_IStream( iface );
++    UINT64 from = 0;
++    HRESULT hr = S_OK;
++
++    EnterCriticalSection( &over->lock );
++    if (origin == STREAM_SEEK_CUR) from = over->at;
++    else if (origin == STREAM_SEEK_END) hr = opened_get_size( over->opened, &from );
++    else if (origin != STREAM_SEEK_SET) hr = STG_E_INVALIDPARAMETER;
++    if (SUCCEEDED(hr) && (INT64)(from + move.QuadPart) < 0) hr = STG_E_INVALIDFUNCTION;
++    if (SUCCEEDED(hr))
++    {
++        over->at = from + move.QuadPart;
++        if (place) place->QuadPart = over->at;
++    }
++    LeaveCriticalSection( &over->lock );
++    return hr;
++}
++
++static HRESULT WINAPI over_SetSize( IStream *iface, ULARGE_INTEGER size )
++{
++    return over_error( opened_put_size( impl_from_IStream( iface )->opened, size.QuadPart ) );
++}
++
++static HRESULT WINAPI over_CopyTo( IStream *iface, IStream *to, ULARGE_INTEGER count, ULARGE_INTEGER *read, ULARGE_INTEGER *written )
++{
++    ULONG size = min( count.QuadPart, 0x10000 ), got, put;
++    UINT64 in = 0, out = 0;
++    HRESULT hr = S_OK;
++    BYTE *bytes = NULL;
++
++    if (!to) return STG_E_INVALIDPOINTER;
++    if (size && !(bytes = malloc( size ))) return E_OUTOFMEMORY;
++    while (in < count.QuadPart)
++    {
++        if (FAILED(hr = over_Read( iface, bytes, min( count.QuadPart - in, size ), &got )) || !got) break;
++        in += got;
++        put = 0;
++        hr = IStream_Write( to, bytes, got, &put );
++        out += put;
++        if (FAILED(hr) || put < got) break;
++    }
++    free( bytes );
++    if (read) read->QuadPart = in;
++    if (written) written->QuadPart = out;
++    return FAILED(hr) ? hr : S_OK;
++}
++
++static HRESULT WINAPI over_Commit( IStream *iface, DWORD flags )
++{
++    return S_OK;
++}
++
++static HRESULT WINAPI over_Revert( IStream *iface )
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI over_Region( IStream *iface, ULARGE_INTEGER at, ULARGE_INTEGER count, DWORD type )
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI over_Stat( IStream *iface, STATSTG *stat, DWORD flags )
++{
++    struct over *over = impl_from_IStream( iface );
++    HRESULT hr;
++    UINT64 size;
++
++    if (!stat) return STG_E_INVALIDPOINTER;
++    memset( stat, 0, sizeof(*stat) );
++    if (FAILED(hr = opened_get_size( over->opened, &size ))) return hr;
++    stat->type = STGTY_STREAM;
++    stat->cbSize.QuadPart = size;
++    /* nobody asks one that somebody else wrote whether it can be written */
++    stat->grfMode = over->opened->writes && over->opened->kind != ON_OTHER ? STGM_READWRITE : STGM_READ;
++    return S_OK;
++}
++
++static HRESULT WINAPI over_Clone( IStream *iface, IStream **out )
++{
++    struct over *over = impl_from_IStream( iface ), *clone;
++    HRESULT hr;
++
++    *out = NULL;
++    if (over->opened->kind == ON_OTHER) return E_NOTIMPL;
++    InterlockedIncrement( &over->opened->ref );
++    if (FAILED(hr = over_make( over->opened, over->at, &clone ))) return hr;
++    *out = &clone->IStream_iface;
++    return S_OK;
++}
++
++static const IStreamVtbl over_vtbl =
++{
++    over_QueryInterface, over_AddRef, over_Release, over_Read, over_Write, over_Seek, over_SetSize, over_CopyTo,
++    over_Commit, over_Revert, over_Region, over_Region, over_Stat, over_Clone
++};
++
++/* takes over what is open, even when it fails */
++static HRESULT over_make( struct opened *opened, UINT64 at, struct over **out )
++{
++    struct over *over = calloc( 1, sizeof(*over) );
++    HRESULT hr = E_OUTOFMEMORY;
++
++    if (over)
++    {
++        over->IStream_iface.lpVtbl = &over_vtbl;
++        over->ref = 1;
++        over->at = at;
++        InitializeCriticalSectionEx( &over->lock, 0, 0 );
++        if (SUCCEEDED(hr = CoCreateFreeThreadedMarshaler( (IUnknown *)&over->IStream_iface, &over->marshal )))
++        {
++            over->opened = opened;
++            *out = over;
++            return S_OK;
++        }
++        DeleteCriticalSection( &over->lock );
++        free( over );
++    }
++    opened_let_go( opened );
++    return hr;
++}
++
++/* shcore.CreateStreamOverRandomAccessStream */
++HRESULT WINAPI __wine_stream_over_random_access_stream( IUnknown *random, REFIID iid, void **out )
++{
++    static const LARGE_INTEGER start;
++    struct opened *opened;
++    struct over *over;
++    HRESULT hr;
++
++    TRACE( "random %p, iid %s, out %p.\n", random, debugstr_guid(iid), out );
++
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (FAILED(hr = opened_under( random, &opened ))) return hr;
++    if (opened->kind == ON_STREAM)
++    {
++        /* there and back gives the one it began with */
++        if (SUCCEEDED(hr = IStream_QueryInterface( opened->stream, iid, out ))) IStream_Seek( opened->stream, start, STREAM_SEEK_SET, NULL );
++        opened_let_go( opened );
++        return hr;
++    }
++    if (FAILED(hr = over_make( opened, 0, &over ))) return hr;
++    hr = IStream_QueryInterface( &over->IStream_iface, iid, out );
++    IStream_Release( &over->IStream_iface );
++    return hr;
++}
++
++/* shcore.CreateRandomAccessStreamOverStream */
++HRESULT WINAPI __wine_random_access_stream_over_stream( IStream *stream, DWORD options, REFIID iid, void **out )
++{
++    TRACE( "stream %p, options %lu, iid %s, out %p.\n", stream, options, debugstr_guid(iid), out );
++
++    if (!out) return E_POINTER;
++    return stream_over( stream, iid, out );
++}
++
++/* shcore.CreateRandomAccessStreamOnFile */
++HRESULT WINAPI __wine_random_access_stream_on_file( const WCHAR *path, DWORD mode, REFIID iid, void **out )
++{
++    HRESULT hr;
++
++    TRACE( "path %s, mode %lu, iid %s, out %p.\n", debugstr_w(path), mode, debugstr_guid(iid), out );
++
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!path) return E_INVALIDARG;
++    hr = stream_open( path, !!mode, 0, OPEN_EXISTING, iid, out );
++    /* the classes of files do not tell a missing folder from a missing file */
++    if (hr == HRESULT_FROM_WIN32( ERROR_FILE_NOT_FOUND ) && GetFileAttributesW( path ) == INVALID_FILE_ATTRIBUTES) hr = HRESULT_FROM_WIN32( GetLastError() );
++    return hr;
++}
+--- a/dlls/windows.storage/private.h
++++ /dev/null
+@@ -1,84 +0,0 @@
+-/* WinRT Windows.Storage Implementation
+- *
+- * Copyright (C) 2025 Mohamad Al-Jaf
+- *
+- * This library is free software; you can redistribute it and/or
+- * modify it under the terms of the GNU Lesser General Public
+- * License as published by the Free Software Foundation; either
+- * version 2.1 of the License, or (at your option) any later version.
+- *
+- * This library is distributed in the hope that it will be useful,
+- * but WITHOUT ANY WARRANTY; without even the implied warranty of
+- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+- * Lesser General Public License for more details.
+- *
+- * You should have received a copy of the GNU Lesser General Public
+- * License along with this library; if not, write to the Free Software
+- * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+- */
+-
+-#ifndef __WINE_WINDOWS_STORAGE_PRIVATE_H
+-#define __WINE_WINDOWS_STORAGE_PRIVATE_H
+-
+-#include <stdarg.h>
+-
+-#define COBJMACROS
+-#include "windef.h"
+-#include "winbase.h"
+-#include "winstring.h"
+-
+-#include "activation.h"
+-
+-#include "wine/debug.h"
+-
+-#define WIDL_using_Windows_Foundation
+-#define WIDL_using_Windows_Foundation_Collections
+-#include "windows.foundation.h"
+-#define WIDL_using_Windows_Storage
+-#define WIDL_using_Windows_Storage_Streams
+-#include "windows.storage.h"
+-#include "windows.storage.streams.h"
+-
+-extern IActivationFactory *random_access_stream_reference_factory;
+-/* these are written with object.h, not with the headers of the classes */
+-extern IActivationFactory *file_factory, *folder_factory, *fileio_factory, *pathio_factory, *known_factory, *file_stream_factory, *copier_factory, *power_factory;
+-
+-#define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \
+-    static inline impl_type *impl_from( iface_type *iface )                                        \
+-    {                                                                                              \
+-        return CONTAINING_RECORD( iface, impl_type, iface_mem );                                   \
+-    }                                                                                              \
+-    static HRESULT WINAPI pfx##_QueryInterface( iface_type *iface, REFIID iid, void **out )        \
+-    {                                                                                              \
+-        impl_type *impl = impl_from( iface );                                                      \
+-        return IInspectable_QueryInterface( (IInspectable *)(expr), iid, out );                    \
+-    }                                                                                              \
+-    static ULONG WINAPI pfx##_AddRef( iface_type *iface )                                          \
+-    {                                                                                              \
+-        impl_type *impl = impl_from( iface );                                                      \
+-        return IInspectable_AddRef( (IInspectable *)(expr) );                                      \
+-    }                                                                                              \
+-    static ULONG WINAPI pfx##_Release( iface_type *iface )                                         \
+-    {                                                                                              \
+-        impl_type *impl = impl_from( iface );                                                      \
+-        return IInspectable_Release( (IInspectable *)(expr) );                                     \
+-    }                                                                                              \
+-    static HRESULT WINAPI pfx##_GetIids( iface_type *iface, ULONG *iid_count, IID **iids )         \
+-    {                                                                                              \
+-        impl_type *impl = impl_from( iface );                                                      \
+-        return IInspectable_GetIids( (IInspectable *)(expr), iid_count, iids );                    \
+-    }                                                                                              \
+-    static HRESULT WINAPI pfx##_GetRuntimeClassName( iface_type *iface, HSTRING *class_name )      \
+-    {                                                                                              \
+-        impl_type *impl = impl_from( iface );                                                      \
+-        return IInspectable_GetRuntimeClassName( (IInspectable *)(expr), class_name );             \
+-    }                                                                                              \
+-    static HRESULT WINAPI pfx##_GetTrustLevel( iface_type *iface, TrustLevel *trust_level )        \
+-    {                                                                                              \
+-        impl_type *impl = impl_from( iface );                                                      \
+-        return IInspectable_GetTrustLevel( (IInspectable *)(expr), trust_level );                  \
+-    }
+-#define DEFINE_IINSPECTABLE( pfx, iface_type, impl_type, base_iface )                              \
+-    DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from_##iface_type, iface_type##_iface, &impl->base_iface )
+-
+-#endif
+--- a/dlls/windows.storage/streams.c
++++ /dev/null
+@@ -1,169 +0,0 @@
+-/* WinRT Windows.Storage.Streams Implementation
+- *
+- * Copyright (C) 2025 Mohamad Al-Jaf
+- *
+- * This library is free software; you can redistribute it and/or
+- * modify it under the terms of the GNU Lesser General Public
+- * License as published by the Free Software Foundation; either
+- * version 2.1 of the License, or (at your option) any later version.
+- *
+- * This library is distributed in the hope that it will be useful,
+- * but WITHOUT ANY WARRANTY; without even the implied warranty of
+- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+- * Lesser General Public License for more details.
+- *
+- * You should have received a copy of the GNU Lesser General Public
+- * License along with this library; if not, write to the Free Software
+- * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+- */
+-
+-#include "private.h"
+-
+-WINE_DEFAULT_DEBUG_CHANNEL(storage);
+-
+-struct random_access_stream_reference_statics
+-{
+-    IActivationFactory IActivationFactory_iface;
+-    IRandomAccessStreamReferenceStatics IRandomAccessStreamReferenceStatics_iface;
+-    LONG ref;
+-};
+-
+-static inline struct random_access_stream_reference_statics *impl_from_IActivationFactory( IActivationFactory *iface )
+-{
+-    return CONTAINING_RECORD( iface, struct random_access_stream_reference_statics, IActivationFactory_iface );
+-}
+-
+-static HRESULT WINAPI factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
+-{
+-    struct random_access_stream_reference_statics *impl = impl_from_IActivationFactory( iface );
+-
+-    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
+-
+-    if (IsEqualGUID( iid, &IID_IUnknown ) ||
+-        IsEqualGUID( iid, &IID_IInspectable ) ||
+-        IsEqualGUID( iid, &IID_IAgileObject ) ||
+-        IsEqualGUID( iid, &IID_IActivationFactory ))
+-    {
+-        *out = &impl->IActivationFactory_iface;
+-        IInspectable_AddRef( *out );
+-        return S_OK;
+-    }
+-
+-    if (IsEqualGUID( iid, &IID_IRandomAccessStreamReferenceStatics ))
+-    {
+-        *out = &impl->IRandomAccessStreamReferenceStatics_iface;
+-        IInspectable_AddRef( *out );
+-        return S_OK;
+-    }
+-
+-    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
+-    *out = NULL;
+-    return E_NOINTERFACE;
+-}
+-
+-static ULONG WINAPI factory_AddRef( IActivationFactory *iface )
+-{
+-    struct random_access_stream_reference_statics *impl = impl_from_IActivationFactory( iface );
+-    ULONG ref = InterlockedIncrement( &impl->ref );
+-    TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
+-    return ref;
+-}
+-
+-static ULONG WINAPI factory_Release( IActivationFactory *iface )
+-{
+-    struct random_access_stream_reference_statics *impl = impl_from_IActivationFactory( iface );
+-    ULONG ref = InterlockedDecrement( &impl->ref );
+-    TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
+-    return ref;
+-}
+-
+-static HRESULT WINAPI factory_GetIids( IActivationFactory *iface, ULONG *iid_count, IID **iids )
+-{
+-    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI factory_GetRuntimeClassName( IActivationFactory *iface, HSTRING *class_name )
+-{
+-    FIXME( "iface %p, class_name %p stub!\n", iface, class_name );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI factory_GetTrustLevel( IActivationFactory *iface, TrustLevel *trust_level )
+-{
+-    FIXME( "iface %p, trust_level %p stub!\n", iface, trust_level );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
+-{
+-    FIXME( "iface %p, instance %p stub!\n", iface, instance );
+-    return S_OK;
+-}
+-
+-static const struct IActivationFactoryVtbl factory_vtbl =
+-{
+-    factory_QueryInterface,
+-    factory_AddRef,
+-    factory_Release,
+-    /* IInspectable methods */
+-    factory_GetIids,
+-    factory_GetRuntimeClassName,
+-    factory_GetTrustLevel,
+-    /* IActivationFactory methods */
+-    factory_ActivateInstance,
+-};
+-
+-DEFINE_IINSPECTABLE( random_access_stream_reference_statics, IRandomAccessStreamReferenceStatics, struct random_access_stream_reference_statics, IActivationFactory_iface )
+-
+-static HRESULT WINAPI random_access_stream_reference_statics_CreateFromFile( IRandomAccessStreamReferenceStatics *iface, IStorageFile *file,
+-                                                                             IRandomAccessStreamReference **stream_reference )
+-{
+-    TRACE( "iface %p, file %p, stream_reference %p.\n", iface, file, stream_reference );
+-    *stream_reference = NULL;
+-    if (!file) return E_POINTER;
+-    /* a file is a reference to its own contents */
+-    return IStorageFile_QueryInterface( file, &IID_IRandomAccessStreamReference, (void **)stream_reference );
+-}
+-
+-static HRESULT WINAPI random_access_stream_reference_statics_CreateFromUri( IRandomAccessStreamReferenceStatics *iface, IUriRuntimeClass *uri,
+-                                                                            IRandomAccessStreamReference **stream_reference )
+-{
+-    FIXME( "iface %p, uri %p, stream_reference %p stub!\n", iface, uri, stream_reference );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI random_access_stream_reference_statics_CreateFromStream( IRandomAccessStreamReferenceStatics *iface, IRandomAccessStream *stream,
+-                                                                               IRandomAccessStreamReference **stream_reference )
+-{
+-    FIXME( "iface %p, stream %p, stream_reference %p stub!\n", iface, stream, stream_reference );
+-
+-    *stream_reference = NULL;
+-
+-    if (!stream) return E_POINTER;
+-    return E_NOTIMPL;
+-}
+-
+-static const struct IRandomAccessStreamReferenceStaticsVtbl random_access_stream_reference_statics_vtbl =
+-{
+-    random_access_stream_reference_statics_QueryInterface,
+-    random_access_stream_reference_statics_AddRef,
+-    random_access_stream_reference_statics_Release,
+-    /* IInspectable methods */
+-    random_access_stream_reference_statics_GetIids,
+-    random_access_stream_reference_statics_GetRuntimeClassName,
+-    random_access_stream_reference_statics_GetTrustLevel,
+-    /* IRandomAccessStreamReferenceStatics methods */
+-    random_access_stream_reference_statics_CreateFromFile,
+-    random_access_stream_reference_statics_CreateFromUri,
+-    random_access_stream_reference_statics_CreateFromStream,
+-};
+-
+-static struct random_access_stream_reference_statics random_access_stream_reference_statics =
+-{
+-    {&factory_vtbl},
+-    {&random_access_stream_reference_statics_vtbl},
+-    0,
+-};
+-
+-IActivationFactory *random_access_stream_reference_factory = &random_access_stream_reference_statics.IActivationFactory_iface;
+--- a/dlls/windows.storage/windows.storage.spec
++++ b/dlls/windows.storage/windows.storage.spec
+@@ -128,6 +128,11 @@
+ @ stub DataAccessCaches_InvalidateForLibrary
+ @ stub DeserializeTextToLink
+ @ stub DetermineFolderDestinationParentAppID
++# What shcore has under its own names
++@ stdcall -private __wine_random_access_stream_on_file(wstr long ptr ptr)
++@ stdcall -private __wine_random_access_stream_over_stream(ptr long ptr ptr)
++@ stdcall -private __wine_stream_over_random_access_stream(ptr ptr ptr)
++
+ @ stdcall -private DllCanUnloadNow()
+ @ stdcall -private DllGetActivationFactory(ptr ptr)
+ @ stdcall -private DllGetClassObject(ptr ptr ptr)
+--- a/dlls/wintypes/Makefile.in
++++ b/dlls/wintypes/Makefile.in
+@@ -8,5 +8,4 @@
+ 	main.c \
+ 	map.c \
+ 	propertyset.c \
+-	propertyvalue.c \
+-	storage.c
++	propertyvalue.c
+--- a/dlls/wintypes/classes.idl
++++ b/dlls/wintypes/classes.idl
+@@ -36,5 +36,4 @@
+ }
+ namespace Windows.Storage.Streams {
+     runtimeclass Buffer;
+-    runtimeclass DataWriter;
+ }
+--- a/dlls/wintypes/main.c
++++ b/dlls/wintypes/main.c
+@@ -317,8 +317,6 @@
+         IActivationFactory_AddRef((*factory = property_set_factory));
+     if (!wcscmp(buffer, L"Windows.Storage.Streams.Buffer"))
+         IActivationFactory_AddRef((*factory = buffer_activation_factory));
+-    if (!wcscmp(buffer, L"Windows.Storage.Streams.DataWriter"))
+-        IActivationFactory_AddRef((*factory = data_writer_activation_factory));
+ 
+     if (*factory) return S_OK;
+     return CLASS_E_CLASSNOTAVAILABLE;
+--- a/dlls/wintypes/private.h
++++ b/dlls/wintypes/private.h
+@@ -51,7 +51,6 @@
+ extern HRESULT single_threaded_map_create( const struct map_iids *iids, IInspectable *outer, IInspectable **out );
+ extern HRESULT multi_threaded_map_create( const struct map_iids *iids, IInspectable *outer, IInspectable **out );
+ 
+-extern IActivationFactory *data_writer_activation_factory;
+ extern IActivationFactory *buffer_activation_factory;
+ extern IActivationFactory *property_set_factory;
+ extern IActivationFactory *property_value_factory;
+--- a/dlls/wintypes/storage.c
++++ /dev/null
+@@ -1,118 +0,0 @@
+-/*
+- * Copyright 2022-2024 Zhiyi Zhang for CodeWeavers
+- * Copyright 2025 Jactry Zeng for CodeWeavers
+- *
+- * This library is free software; you can redistribute it and/or
+- * modify it under the terms of the GNU Lesser General Public
+- * License as published by the Free Software Foundation; either
+- * version 2.1 of the License, or (at your option) any later version.
+- *
+- * This library is distributed in the hope that it will be useful,
+- * but WITHOUT ANY WARRANTY; without even the implied warranty of
+- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+- * Lesser General Public License for more details.
+- *
+- * You should have received a copy of the GNU Lesser General Public
+- * License along with this library; if not, write to the Free Software
+- * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+- */
+-
+-#include "private.h"
+-
+-WINE_DEFAULT_DEBUG_CHANNEL(wintypes);
+-
+-struct data_writer
+-{
+-    IActivationFactory IActivationFactory_iface;
+-    LONG ref;
+-};
+-
+-static inline struct data_writer *impl_data_writer_from_IActivationFactory(IActivationFactory *iface)
+-{
+-    return CONTAINING_RECORD(iface, struct data_writer, IActivationFactory_iface);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE data_writer_activation_factory_QueryInterface(IActivationFactory *iface, REFIID iid,
+-        void **out)
+-{
+-    TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
+-
+-    if (IsEqualGUID(iid, &IID_IUnknown)
+-            || IsEqualGUID(iid, &IID_IInspectable)
+-            || IsEqualGUID(iid, &IID_IAgileObject)
+-            || IsEqualGUID(iid, &IID_IActivationFactory))
+-    {
+-        IUnknown_AddRef(iface);
+-        *out = iface;
+-        return S_OK;
+-    }
+-
+-    WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
+-    *out = NULL;
+-    return E_NOINTERFACE;
+-}
+-
+-static ULONG STDMETHODCALLTYPE data_writer_activation_factory_AddRef(IActivationFactory *iface)
+-{
+-    struct data_writer *impl = impl_data_writer_from_IActivationFactory(iface);
+-    ULONG ref = InterlockedIncrement(&impl->ref);
+-    TRACE("iface %p, ref %lu.\n", iface, ref);
+-    return ref;
+-}
+-
+-static ULONG STDMETHODCALLTYPE data_writer_activation_factory_Release(IActivationFactory *iface)
+-{
+-    struct data_writer *impl = impl_data_writer_from_IActivationFactory(iface);
+-    ULONG ref = InterlockedDecrement(&impl->ref);
+-    TRACE("iface %p, ref %lu.\n", iface, ref);
+-    return ref;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE data_writer_activation_factory_GetIids(IActivationFactory *iface, ULONG *iid_count,
+-        IID **iids)
+-{
+-    FIXME("iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE data_writer_activation_factory_GetRuntimeClassName(IActivationFactory *iface,
+-        HSTRING *class_name)
+-{
+-    FIXME("iface %p, class_name %p stub!\n", iface, class_name);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE data_writer_activation_factory_GetTrustLevel(IActivationFactory *iface,
+-        TrustLevel *trust_level)
+-{
+-    FIXME("iface %p, trust_level %p stub!\n", iface, trust_level);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE data_writer_activation_factory_ActivateInstance(IActivationFactory *iface,
+-        IInspectable **instance)
+-{
+-    FIXME("iface %p, instance %p stub!\n", iface, instance);
+-    return S_OK;
+-}
+-
+-static const struct IActivationFactoryVtbl data_writer_activation_factory_vtbl =
+-{
+-    data_writer_activation_factory_QueryInterface,
+-    data_writer_activation_factory_AddRef,
+-    data_writer_activation_factory_Release,
+-    /* IInspectable methods */
+-    data_writer_activation_factory_GetIids,
+-    data_writer_activation_factory_GetRuntimeClassName,
+-    data_writer_activation_factory_GetTrustLevel,
+-    /* IActivationFactory methods */
+-    data_writer_activation_factory_ActivateInstance,
+-};
+-
+-struct data_writer data_writer =
+-{
+-    {&data_writer_activation_factory_vtbl},
+-    1
+-};
+-
+-IActivationFactory *data_writer_activation_factory = &data_writer.IActivationFactory_iface;
+--- a/dlls/shcore/main.c
++++ b/dlls/shcore/main.c
+@@ -2637,12 +2637,114 @@
+ 
+     return E_NOTIMPL;
+ }
++
++/* The streams of WinRT live in windows.storage.dll */
++static void *storage_function(const char *name)
++{
++    static HMODULE storage;
+ 
++    if (!storage) storage = LoadLibraryExW(L"windows.storage.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
++    return storage ? GetProcAddress(storage, name) : NULL;
++}
++
+ /*************************************************************************
+  * CreateRandomAccessStreamOverStream        [SHCORE.@]
+  */
+ HRESULT WINAPI CreateRandomAccessStreamOverStream(IStream *stream, BSOS_OPTIONS options, REFIID riid, void **ppv)
+ {
+-    FIXME("(%p, %d, %s, %p) stub\n", stream, options, debugstr_guid(riid), ppv);
+-    return E_NOTIMPL;
++    HRESULT (WINAPI *create)(IStream *, DWORD, REFIID, void **) = storage_function("__wine_random_access_stream_over_stream");
++
++    return create ? create(stream, options, riid, ppv) : E_NOTIMPL;
++}
++
++/*************************************************************************
++ * CreateStreamOverRandomAccessStream        [SHCORE.@]
++ */
++HRESULT WINAPI CreateStreamOverRandomAccessStream(IUnknown *stream, REFIID riid, void **ppv)
++{
++    HRESULT (WINAPI *create)(IUnknown *, REFIID, void **) = storage_function("__wine_stream_over_random_access_stream");
++
++    return create ? create(stream, riid, ppv) : E_NOTIMPL;
++}
++
++/*************************************************************************
++ * CreateRandomAccessStreamOnFile        [SHCORE.@]
++ */
++HRESULT WINAPI CreateRandomAccessStreamOnFile(const WCHAR *path, DWORD mode, REFIID riid, void **ppv)
++{
++    HRESULT (WINAPI *create)(const WCHAR *, DWORD, REFIID, void **) = storage_function("__wine_random_access_stream_on_file");
++
++    return create ? create(path, mode, riid, ppv) : E_NOTIMPL;
++}
++
++/*************************************************************************
++ * IStream_Copy        [SHCORE.@]
++ *
++ * What the three below answer was asked of Windows Server 2022 and 2025: tools/nt-answers/twenty/wstreams.c, "more".
++ */
++HRESULT WINAPI IStream_Copy(IStream *from, IStream *to, DWORD size)
++{
++    BYTE buffer[4096];
++    ULONG count, done;
++    HRESULT hr;
++
++    TRACE("(%p, %p, %lu)\n", from, to, size);
++
++    while (size)
++    {
++        count = min(size, sizeof(buffer));
++        done = 0;
++        if (FAILED(hr = IStream_Read(from, buffer, count, &done))) return hr;
++        if (done && FAILED(hr = IStream_Write(to, buffer, done, NULL))) return hr;
++        if (!done) return E_FAIL;
++        size -= done;
++    }
++    return S_OK;
+ }
++
++/*************************************************************************
++ * IStream_WriteStr        [SHCORE.@]
++ *
++ * The length in characters, two bytes, and the characters
++ */
++HRESULT WINAPI IStream_WriteStr(IStream *stream, const WCHAR *str)
++{
++    SIZE_T length = str ? wcslen(str) : 0;
++    WORD count = length;
++    HRESULT hr;
++
++    TRACE("(%p, %s)\n", stream, debugstr_w(str));
++
++    if (length != count) return E_INVALIDARG;
++    if (FAILED(hr = IStream_Write(stream, &count, sizeof(count), NULL)) || !count) return hr;
++    return IStream_Write(stream, str, count * sizeof(WCHAR), NULL);
++}
++
++/*************************************************************************
++ * IStream_ReadStr        [SHCORE.@]
++ */
++HRESULT WINAPI IStream_ReadStr(IStream *stream, WCHAR **str)
++{
++    ULONG done = 0;
++    WCHAR *chars;
++    WORD count;
++    HRESULT hr;
++
++    TRACE("(%p, %p)\n", stream, str);
++
++    *str = NULL;
++    if (FAILED(hr = IStream_Read(stream, &count, sizeof(count), &done))) return hr;
++    if (done != sizeof(count)) return E_FAIL;
++    if (!(chars = CoTaskMemAlloc((count + 1) * sizeof(WCHAR)))) return E_OUTOFMEMORY;
++    done = 0;
++    if (count) hr = IStream_Read(stream, chars, count * sizeof(WCHAR), &done);
++    if (SUCCEEDED(hr) && done != count * sizeof(WCHAR)) hr = E_FAIL;
++    if (FAILED(hr))
++    {
++        CoTaskMemFree(chars);
++        return hr;
++    }
++    chars[count] = 0;
++    *str = chars;
++    return S_OK;
++}
+--- a/dlls/shcore/shcore.spec
++++ b/dlls/shcore/shcore.spec
+@@ -1,8 +1,8 @@
+ 1 stub -noname SHCreateReadOnlySharedMemoryStream
+ @ stdcall CommandLineToArgvW(wstr ptr)
+-@ stub CreateRandomAccessStreamOnFile
++@ stdcall CreateRandomAccessStreamOnFile(wstr long ptr ptr)
+ @ stdcall CreateRandomAccessStreamOverStream(ptr long ptr ptr)
+-@ stub CreateStreamOverRandomAccessStream
++@ stdcall CreateStreamOverRandomAccessStream(ptr ptr ptr)
+ @ stdcall -private DllCanUnloadNow()
+ @ stub DllGetActivationFactory
+ @ stub DllGetClassObject
+@@ -15,13 +15,13 @@
+ @ stdcall GetProcessReference(ptr)
+ @ stdcall GetScaleFactorForDevice(long)
+ @ stdcall GetScaleFactorForMonitor(long ptr)
+-@ stub IStream_Copy
++@ stdcall IStream_Copy(ptr ptr long)
+ @ stdcall IStream_Read(ptr ptr long) _IStream_Read
+-@ stub IStream_ReadStr
++@ stdcall IStream_ReadStr(ptr ptr)
+ @ stdcall IStream_Reset(ptr)
+ @ stdcall IStream_Size(ptr ptr)
+ @ stdcall IStream_Write(ptr ptr long) _IStream_Write
+-@ stub IStream_WriteStr
++@ stdcall IStream_WriteStr(ptr wstr)
+ @ stdcall IUnknown_AtomicRelease(ptr)
+ @ stdcall IUnknown_GetSite(ptr ptr ptr)
+ @ stdcall IUnknown_QueryService(ptr ptr ptr ptr)
+--- a/include/windows.storage.streams.idl
++++ b/include/windows.storage.streams.idl
+@@ -36,6 +36,9 @@
+     interface IBufferFactory;
+     interface IBufferStatics;
+     interface IContentTypeProvider;
++    interface IDataReader;
++    interface IDataReaderFactory;
++    interface IDataReaderStatics;
+     interface IDataWriter;
+     interface IDataWriterFactory;
+     interface IInputStream;
+@@ -47,6 +50,8 @@
+     interface IRandomAccessStreamStatics;
+     interface IRandomAccessStreamWithContentType;
+     runtimeclass Buffer;
++    runtimeclass DataReader;
++    runtimeclass DataReaderLoadOperation;
+     runtimeclass DataWriter;
+     runtimeclass DataWriterStoreOperation;
+     runtimeclass InMemoryRandomAccessStream;
+@@ -161,6 +166,62 @@
+ 
+     [
+         contract(Windows.Foundation.UniversalApiContract, 1.0),
++        uuid(e2b50029-b4c1-4314-a4b8-fb813a2f275e)
++    ]
++    interface IDataReader : IInspectable
++    {
++        [propget] HRESULT UnconsumedBufferLength([out, retval] UINT32 *value);
++        [propget] HRESULT UnicodeEncoding([out, retval] Windows.Storage.Streams.UnicodeEncoding *value);
++        [propput] HRESULT UnicodeEncoding([in] Windows.Storage.Streams.UnicodeEncoding value);
++        [propget] HRESULT ByteOrder([out, retval] Windows.Storage.Streams.ByteOrder *value);
++        [propput] HRESULT ByteOrder([in] Windows.Storage.Streams.ByteOrder value);
++        [propget] HRESULT InputStreamOptions([out, retval] Windows.Storage.Streams.InputStreamOptions *value);
++        [propput] HRESULT InputStreamOptions([in] Windows.Storage.Streams.InputStreamOptions value);
++        HRESULT ReadByte([out, retval] BYTE *value);
++        HRESULT ReadBytes([in] UINT32 value_size, [out, size_is(value_size)] BYTE *value);
++        HRESULT ReadBuffer([in] UINT32 length, [out, retval] Windows.Storage.Streams.IBuffer **value);
++        HRESULT ReadBoolean([out, retval] boolean *value);
++        HRESULT ReadGuid([out, retval] GUID *value);
++        HRESULT ReadInt16([out, retval] INT16 *value);
++        HRESULT ReadInt32([out, retval] INT32 *value);
++        HRESULT ReadInt64([out, retval] INT64 *value);
++        HRESULT ReadUInt16([out, retval] UINT16 *value);
++        HRESULT ReadUInt32([out, retval] UINT32 *value);
++        HRESULT ReadUInt64([out, retval] UINT64 *value);
++        HRESULT ReadSingle([out, retval] FLOAT *value);
++        HRESULT ReadDouble([out, retval] DOUBLE *value);
++        HRESULT ReadString([in] UINT32 codeUnitCount, [out, retval] HSTRING *value);
++        HRESULT ReadDateTime([out, retval] Windows.Foundation.DateTime *value);
++        HRESULT ReadTimeSpan([out, retval] Windows.Foundation.TimeSpan *value);
++        HRESULT LoadAsync([in] UINT32 count, [out, retval] Windows.Storage.Streams.DataReaderLoadOperation **value);
++        HRESULT DetachBuffer([out, retval] Windows.Storage.Streams.IBuffer **value);
++        HRESULT DetachStream([out, retval] Windows.Storage.Streams.IInputStream **value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Storage.Streams.DataReader),
++        uuid(d7527847-57da-4e15-914c-06806699a098)
++    ]
++    interface IDataReaderFactory : IInspectable
++    {
++        HRESULT CreateDataReader(
++            [in] Windows.Storage.Streams.IInputStream *input_stream,
++            [out, retval] Windows.Storage.Streams.DataReader **data_reader);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Storage.Streams.DataReader),
++        uuid(11fcbfc8-f93a-471b-b121-f379e349313c)
++    ]
++    interface IDataReaderStatics : IInspectable
++    {
++        HRESULT FromBuffer([in] Windows.Storage.Streams.IBuffer *buffer, [out, retval] Windows.Storage.Streams.DataReader **data_reader);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
+         uuid(64b89265-d341-4922-b38a-dd4af8808c4e)
+     ]
+     interface IDataWriter : IInspectable
+@@ -327,6 +388,28 @@
+     }
+ 
+     [
++        activatable(Windows.Storage.Streams.IDataReaderFactory, Windows.Foundation.UniversalApiContract, 1.0),
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.Storage.Streams.IDataReaderStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        threading(both)
++    ]
++    runtimeclass DataReader
++    {
++        [default] interface Windows.Storage.Streams.IDataReader;
++        interface Windows.Foundation.IClosable;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile)
++    ]
++    runtimeclass DataReaderLoadOperation
++    {
++        [default] interface Windows.Foundation.IAsyncOperation<UINT32>;
++    }
++
++    [
+         activatable(Windows.Foundation.UniversalApiContract, 1.0),
+         activatable(Windows.Storage.Streams.IDataWriterFactory, Windows.Foundation.UniversalApiContract, 1.0),
+         contract(Windows.Foundation.UniversalApiContract, 1.0),

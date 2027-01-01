@@ -1,0 +1,11 @@
+  first picture: 0000ff 0000ff
+  presented, nothing committed: 00ff00 00ff00
+  and once more: 00ffff 00ffff
+handle side 00000000 00000000
+surface 00000000
+  content by the handle: 00ffff 00ffff
+  presented, by the handle: ff00ff ff00ff
+  and once more: ffff00 ffff00
+  two deep: 0000ff 0000ff
+  two deep, presented: 00ff00 00ff00
+  the other one presented: 00ff00 00ff00

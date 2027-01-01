@@ -1,0 +1,14 @@
+over nothing 00000000
+over stream 00000000
+unstored 5 store 00000000 name 00000000 Windows.Foundation.IAsyncOperation`1<UInt32> state 1 00000000 result 00000000 5 unstored 0
+stream size 00000000 10 pos 00000000 7 read 00000000 1 write 00000000 1
+unstored 5 store 00000000 name 00000000 Windows.Foundation.IAsyncOperation`1<UInt32> state 1 00000000 result 00000000 5 unstored 0
+stream size 00000000 12 pos 00000000 12 read 00000000 1 write 00000000 1
+store nothing 00000000 state 1 00000000 result 00000000 0
+flush 00000000 name 00000000 Windows.Foundation.IAsyncOperation`1<Boolean> state 1 00000000 result 00000000 1
+detach stream 00000000 1 unstored 1
+close 00000000 byte 80000013 unstored 80000013 0
+stream size 00000000 12 pos 00000000 12 read 00000000 1 write 00000000 1
+stream 00000000 state 1 00000000 result 00000000 same [12/30 01ABCDzABCEz]
+closed with its writer size 80000013 0 pos 80000013 12 read 00000000 1 write 00000000 1
+ name 00000000 Windows.Foundation.IAsyncOperation`1<UInt32> state 1 00000000

@@ -1,0 +1,1190 @@
+From: Keainie contributors
+Subject: [PATCH] dxgi：合成画布第二代到第四代的接口，和「给句柄」开的画布
+
+CreateSwapChainForComposition 开的画布以前只有第一代的几个调用。照 Windows Server 2022、2025 的答案
+（tools/nt-answers/twenty/compswap.cpp、chainhandle.cpp）补上 IDXGISwapChain2、3、4：来源大小、缩放平移、转直角、
+背景色、最多几帧、等待用的句柄、颜色空间、HDR 参数、改大小；缓冲 2 到 16 个，效果只有 3 和 4；
+三样摆法到下一次交画面才生效，随画面交给合成器。间隔 n 就是每帧 n 拍，有句柄的不拦程序。
+给窗口开的翻页画布收什么、不收什么和它共用一份规矩（chain_rules.hpp）：缓冲个数、格式、透明、标志、改大小、交画面的参数、
+颜色空间。以前给空指针会让程序崩，背景色、来源大小、只许一块屏都答「没做」；来源大小现在画得对：抄出那一块再拉满窗口。
+老的两种效果（DISCARD、SEQUENTIAL）没问过，照旧。
+没有公开文档的「给句柄」接口 {7652c85a-0df5-4567-bcdd-8176a332b99b}：同一条画布反复给同一个句柄，给窗口开的答 887a0004，
+WinUI 3 的画布控件靠它把画面交给合成器（chainhandle.cpp 的 handle、bare、waitable、window）。
+
+License: LGPL-2.1-or-later
+---
+--- a/src/dxgi/composition.hpp
++++ b/src/dxgi/composition.hpp
+@@ -1,14 +1,21 @@
+ /* SPDX-License-Identifier: LGPL-2.1-or-later
+  * Learn：IDXGIFactory2::CreateSwapChainForComposition、IDXGISwapChain1、DXGI_SWAP_CHAIN_DESC1；
+- * dcomp/windows-2025.tsv 的 swap、tree。没有 HWND，生产者用自己的 D3D11 设备。 */
++ * dcomp/windows-2025.tsv 的 swap、tree。没有 HWND，生产者用自己的 D3D11 设备。
++ * 第 2 到 4 代（取多大一块、缩放平移、等一帧的句柄、颜色空间）和每个参数怎么答，照三台真 Windows 的
++ * tools/nt-answers/twenty/compswap.cpp。没有照的：还有人拿着后备缓冲时真机不许改大小，这里许。 */
+ #pragma once
+ #include <d3d11.h>
+ #include <memory>
+-#include <array>
++#include <algorithm>
++#include <cmath>
++#include <deque>
++#include <vector>
++#include "chain_handle.hpp"
++#include "chain_rules.hpp"
+ 
+ namespace dxmt {
+ 
+-class CompositionChain final : public MTLDXGIObject<IDXGISwapChain1> {
++class CompositionChain final : public MTLDXGIObject<IDXGISwapChain4> {
+   // dcomp 的 tree、swap：SetContent 后公开引用数不变。沿用 DXMT 的私有引用，
+   // 让最后一份已提交的画面也能读到链，应用最后一次 Release 仍答 0。
+   class Lease final : public ComObjectWithInitialRef<IUnknown> {
+@@ -24,67 +31,222 @@
+     }
+   };
+ 
++  using Picture = std::shared_ptr<Com<ID3D11Texture2D>>;
+   struct Buffers {
+     DXGI_SWAP_CHAIN_DESC1 desc;
+-    std::array<Com<ID3D11Texture2D>, DXGI_MAX_SWAP_CHAIN_BUFFERS> back;
++    Com<ID3D11Texture2D> back;
++    // 交出去的画面，最新的在最后。按次序翻的留「缓冲数 - 1」张，交完以后最早那张的内容回到后备缓冲里
++    std::deque<Picture> shown;
++    bool presented = false;
+   };
+-  using Front = std::shared_ptr<Com<ID3D11Texture2D>>;
++
++  // 和 dcomp 的内部约定：这一帧怎么摆，随画面一起交（SetSourceSize、SetRotation、SetMatrixTransform 要等下一次 Present 才算数）。
++  // 先把左上角那一块拉满整张，再转，再缩放平移。平常的画面不带
++  struct Shape {
++    UINT width, height, rotation;
++    DXGI_MATRIX_3X2_F matrix;
++  };
++  static constexpr GUID shape_name = {0xc39214f5,0x160c,0x4f65,{0x9c,0x10,0x53,0xe9,0x32,0xf1,0xbf,0x51}};
++  static constexpr DXGI_MATRIX_3X2_F still = {1,0,0,1,0,0};
++
++  // 等一帧的句柄：那一帧该显示的时候才加一
++  struct Gate {
++    HANDLE semaphore = nullptr;
++    PTP_TIMER timer = nullptr;
++    dxmt::mutex mutex;
++    std::deque<LONGLONG> due;
++    ~Gate() {
++      if (timer) {
++        SetThreadpoolTimer(timer,nullptr,0,0);
++        WaitForThreadpoolTimerCallbacks(timer,TRUE);
++        CloseThreadpoolTimer(timer);
++      }
++      if (semaphore) CloseHandle(semaphore);
++    }
++    void arm(LONGLONG at) {
++      LARGE_INTEGER now, frequency;
++      QueryPerformanceCounter(&now);
++      QueryPerformanceFrequency(&frequency);
++      LONGLONG left = std::max<LONGLONG>(1,((at - now.QuadPart) * 10000000 + frequency.QuadPart - 1) / frequency.QuadPart);
++      ULARGE_INTEGER relative;
++      relative.QuadPart = (ULONGLONG)-left;
++      FILETIME when = {relative.LowPart,relative.HighPart};
++      SetThreadpoolTimer(timer,&when,0,0);
++    }
++    static void CALLBACK fire(PTP_CALLBACK_INSTANCE, void *context, PTP_TIMER) {
++      auto gate = static_cast<Gate *>(context);
++      LARGE_INTEGER now;
++      QueryPerformanceCounter(&now);
++      std::lock_guard lock(gate->mutex);
++      while (!gate->due.empty() && gate->due.front() <= now.QuadPart) {
++        gate->due.pop_front();
++        ReleaseSemaphore(gate->semaphore,1,nullptr);
++      }
++      if (!gate->due.empty()) gate->arm(gate->due.front());
++    }
++    void at(LONGLONG when) {
++      std::lock_guard lock(mutex);
++      due.push_back(when);
++      if (due.size() == 1) arm(when);
++    }
++  };
++
+   Com<IDXGIFactory2> parent_;
+   Com<ID3D11Device> device_;
+   dxmt::mutex mutex_;
++  dxmt::mutex handle_mutex_;
+   std::shared_ptr<Buffers> buffers_;
+-  Front front_;
+   UINT count_ = 0;
++  Com<IDXGIOutput> restricted_;
++  DXGI_RGBA background_ = {0,0,0,1};
++  Shape shape_ = {0,0,DXGI_MODE_ROTATION_IDENTITY,still};
++  std::unique_ptr<Gate> gate_;
++  UINT latency_ = 1;
++  LONGLONG next_show_ = 0;
+   HMODULE dcomp_ = nullptr;
+   using Bind = HRESULT (WINAPI *)(HANDLE, IDXGISwapChain1 *);
+   Bind bind_ = nullptr;
++  HANDLE surface_ = nullptr;   // 自己留着的那个句柄，给 ChainHandle 用
++  ChainHandle<CompositionChain> giver_{this};
+ 
+-  HRESULT allocate(const DXGI_SWAP_CHAIN_DESC1 &desc, ID3D11Texture2D **out) {
++  // 合成那边的登记：句柄 → 这条画布。公开引用归零时解开
++  HRESULT attach(HANDLE handle) {
++    HMODULE module;
++    if (!GetModuleHandleExW(0,L"dcomp.dll",&module) && !(module = LoadLibraryW(L"dcomp.dll"))) return DXGI_ERROR_UNSUPPORTED;
++    auto bind = reinterpret_cast<Bind>(GetProcAddress(module,"__wine_dcomp_bind"));
++    HRESULT hr = bind ? bind(handle,this) : DXGI_ERROR_UNSUPPORTED;
++    if (FAILED(hr)) { FreeLibrary(module); return hr; }
++    dcomp_ = module;
++    bind_ = bind;
++    return S_OK;
++  }
++
++  static UINT bindings(DXGI_USAGE usage) {
++    return (usage & DXGI_USAGE_RENDER_TARGET_OUTPUT ? D3D11_BIND_RENDER_TARGET : 0) |
++           (usage & DXGI_USAGE_SHADER_INPUT ? D3D11_BIND_SHADER_RESOURCE : 0) |
++           (usage & DXGI_USAGE_UNORDERED_ACCESS ? D3D11_BIND_UNORDERED_ACCESS : 0);
++  }
++
++  HRESULT allocate(const DXGI_SWAP_CHAIN_DESC1 &desc, bool back, ID3D11Texture2D **out) {
+     D3D11_TEXTURE2D_DESC t = {};
+     t.Width = desc.Width;
+     t.Height = desc.Height;
+     t.Format = desc.Format;
+-    t.MipLevels = t.ArraySize = t.SampleDesc.Count = 1;
+-    t.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
++    t.MipLevels = t.SampleDesc.Count = 1;
++    t.ArraySize = desc.Stereo ? 2 : 1;
++    t.BindFlags = back ? bindings(desc.BufferUsage) : D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
++    if (back && desc.Flags & DXGI_SWAP_CHAIN_FLAG_GDI_COMPATIBLE && desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM &&
++        t.BindFlags & D3D11_BIND_RENDER_TARGET)
++      t.MiscFlags = D3D11_RESOURCE_MISC_GDI_COMPATIBLE;
+     return device_->CreateTexture2D(&t, nullptr, out);
+   }
+ 
+-  HRESULT replace(const DXGI_SWAP_CHAIN_DESC1 &desc, const std::shared_ptr<Buffers> &before) {
+-    if (!desc.Width || !desc.Height || desc.Width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
+-        desc.Height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || desc.SampleDesc.Count != 1 ||
+-        desc.SampleDesc.Quality || desc.Stereo || desc.BufferCount < 2 || desc.BufferCount > DXGI_MAX_SWAP_CHAIN_BUFFERS ||
+-        desc.Scaling != DXGI_SCALING_STRETCH || desc.SwapEffect != DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL)
++  Picture picture(const DXGI_SWAP_CHAIN_DESC1 &desc, HRESULT *hr) {
++    auto next = std::make_shared<Com<ID3D11Texture2D>>();
++    *hr = allocate(desc,false,&*next);
++    return next;
++  }
++
++  static bool sized(const DXGI_SWAP_CHAIN_DESC1 &desc) {
++    return desc.Width && desc.Height && desc.Width <= D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION &&
++           desc.Height <= D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
++  }
++
++  static HRESULT check(const DXGI_SWAP_CHAIN_DESC1 &desc) {
++    HRESULT hr = chain::opens(desc);
++    if (FAILED(hr)) return hr;
++    if (!sized(desc) || desc.Scaling != DXGI_SCALING_STRETCH ||
++        (desc.AlphaMode != DXGI_ALPHA_MODE_UNSPECIFIED && desc.AlphaMode != DXGI_ALPHA_MODE_PREMULTIPLIED &&
++         desc.AlphaMode != DXGI_ALPHA_MODE_IGNORE))
+       return DXGI_ERROR_INVALID_CALL;
++    return S_OK;
++  }
++
++  HRESULT replace(const DXGI_SWAP_CHAIN_DESC1 &desc, const std::shared_ptr<Buffers> &before) {
+     auto next = std::make_shared<Buffers>();
+     next->desc = desc;
+-    for (UINT i = 0; i < desc.BufferCount; ++i) {
+-      HRESULT hr = allocate(desc, &next->back[i]);
++    HRESULT hr = allocate(desc,true,&next->back);
++    if (FAILED(hr)) return hr;
++    if (desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL) {
++      auto blank = picture(desc,&hr);
+       if (FAILED(hr)) return hr;
++      next->shown.assign(desc.BufferCount - 1,blank);
+     }
+-    Front old;
+     {
+       std::lock_guard lock(mutex_);
+       if (buffers_ != before) return DXGI_ERROR_INVALID_CALL;
+       buffers_.swap(next);
+-      front_.swap(old);
++      shape_.width = desc.Width;
++      shape_.height = desc.Height;
+     }
+     return S_OK;
+   }
+ 
++  // 一拍有多长（QPC 的格数）。和 IDXGIOutput::WaitForVBlank 同一个起点。问一回要两毫秒，五秒问一回
++  static LONGLONG tick(LONGLONG now, LONGLONG frequency) {
++    static std::atomic<LONGLONG> asked{0};
++    static std::atomic<DWORD> rate{60};
++    LONGLONG last = asked.load();
++    if ((!last || now - last > 5 * frequency) && asked.compare_exchange_strong(last,now)) {
++      DEVMODEW mode = {};
++      mode.dmSize = sizeof(mode);
++      if (EnumDisplaySettingsW(nullptr,ENUM_CURRENT_SETTINGS,&mode) && mode.dmDisplayFrequency > 1)
++        rate = mode.dmDisplayFrequency;
++    }
++    return frequency / rate;
++  }
++
++  // 定步子：每帧隔 interval 拍。没有等一帧的句柄时，排到设备许的帧数（平常三帧）再多就在这里等；有句柄的从不在这里等，
++  // 到了该显示的时候放行一次。不拦的话，照 Present(1) 走的程序会空转
++  HRESULT pace(UINT interval, UINT flags) {
++    if (!interval) {
++      if (gate_) ReleaseSemaphore(gate_->semaphore,1,nullptr);
++      return S_OK;
++    }
++    LARGE_INTEGER now, frequency;
++    QueryPerformanceCounter(&now);
++    QueryPerformanceFrequency(&frequency);
++    LONGLONG length = tick(now.QuadPart,frequency.QuadPart);
++    LONGLONG show = std::max(next_show_ + interval * length,(now.QuadPart / length + 1) * length);
++    if (gate_) {
++      next_show_ = show;
++      gate_->at(show);
++      return S_OK;
++    }
++    UINT most = 3;
++    Com<IDXGIDevice1> device;
++    if (SUCCEEDED(device_->QueryInterface(IID_PPV_ARGS(&device)))) device->GetMaximumFrameLatency(&most);
++    LONGLONG early = show - now.QuadPart - (LONGLONG)most * interval * length;
++    if (early > 0) {
++      if (flags & DXGI_PRESENT_DO_NOT_WAIT) return DXGI_ERROR_WAS_STILL_DRAWING;
++      Sleep((DWORD)((early * 1000 + frequency.QuadPart - 1) / frequency.QuadPart));
++    }
++    next_show_ = show;
++    return S_OK;
++  }
++
+ public:
+   CompositionChain(IDXGIFactory2 *parent, ID3D11Device *device) : parent_(parent), device_(device) {}
+ 
+   static HRESULT create(IDXGIFactory2 *parent, IUnknown *device, const DXGI_SWAP_CHAIN_DESC1 *desc,
+                         IDXGIOutput *restricted, IDXGISwapChain1 **out) {
+-    if (!out) return DXGI_ERROR_INVALID_CALL;
+-    *out = nullptr;
+-    if (!device || !desc) return DXGI_ERROR_INVALID_CALL;
+-    if (restricted) return DXGI_ERROR_UNSUPPORTED;
++    // 真机这些错误都不动 *out
++    if (!out || !device || !desc) return DXGI_ERROR_INVALID_CALL;
+     Com<ID3D11Device> gpu;
+-    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&gpu)))) return DXGI_ERROR_UNSUPPORTED;
++    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&gpu)))) return DXGI_ERROR_INVALID_CALL;
++    HRESULT hr = check(*desc);
++    if (FAILED(hr)) return hr;
++    *out = nullptr;
+     try {
+       auto chain = std::make_unique<CompositionChain>(parent, gpu.ptr());
+-      HRESULT hr = chain->replace(*desc, {});
++      chain->restricted_ = restricted;
++      if (desc->Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT) {
++        chain->gate_ = std::make_unique<Gate>();
++        chain->gate_->semaphore = CreateSemaphoreW(nullptr,1,LONG_MAX,nullptr);
++        chain->gate_->timer = CreateThreadpoolTimer(Gate::fire,chain->gate_.get(),nullptr);
++        if (!chain->gate_->semaphore || !chain->gate_->timer) return E_OUTOFMEMORY;
++      }
++      hr = chain->replace(*desc, {});
+       if (SUCCEEDED(hr)) *out = chain.release();
+       return hr;
+     } catch (const std::bad_alloc &) { return E_OUTOFMEMORY; }
+@@ -100,25 +262,23 @@
+     HRESULT hr = create(parent,device,desc,output,&base);
+     if (FAILED(hr)) return hr;
+     auto chain = static_cast<CompositionChain *>(base);
+-    HMODULE module;
+-    if (!GetModuleHandleExW(0,L"dcomp.dll",&module)) { base->Release(); return DXGI_ERROR_UNSUPPORTED; }
+-    auto bind = reinterpret_cast<Bind>(GetProcAddress(module,"__wine_dcomp_bind"));
+-    hr = bind ? bind(handle,base) : DXGI_ERROR_UNSUPPORTED;
+-    if (FAILED(hr)) { FreeLibrary(module); base->Release(); return hr; }
+-    chain->dcomp_ = module;
+-    chain->bind_ = bind;
++    if (!DuplicateHandle(GetCurrentProcess(),handle,GetCurrentProcess(),&chain->surface_,0,FALSE,DUPLICATE_SAME_ACCESS))
++      hr = DXGI_ERROR_INVALID_CALL;
++    else hr = chain->attach(handle);
++    if (FAILED(hr)) { base->Release(); return hr; }
+     *out = base;
+     return S_OK;
+   }
+ 
+   ULONG STDMETHODCALLTYPE Release() final {
+     AddRefPrivate();
+-    ULONG refs = MTLDXGIObject<IDXGISwapChain1>::Release();
++    ULONG refs = MTLDXGIObject<IDXGISwapChain4>::Release();
+     if (!refs && bind_) {
+       bind_(nullptr,this);
+       bind_ = nullptr;
+       FreeLibrary(dcomp_);
+     }
++    if (!refs && surface_) { CloseHandle(surface_); surface_ = nullptr; }
+     ReleasePrivate();
+     return refs;
+   }
+@@ -126,11 +286,34 @@
+   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) final {
+     if (!out) return E_POINTER;
+     *out = nullptr;
++    if (id == IID_ChainHandle) { AddRef(); *out = &giver_; return S_OK; }
+     if (id != __uuidof(IUnknown) && id != __uuidof(IDXGIObject) && id != __uuidof(IDXGIDeviceSubObject) &&
+-        id != __uuidof(IDXGISwapChain) && id != __uuidof(IDXGISwapChain1)) return E_NOINTERFACE;
++        id != __uuidof(IDXGISwapChain) && id != __uuidof(IDXGISwapChain1) && id != __uuidof(IDXGISwapChain2) &&
++        id != __uuidof(IDXGISwapChain3) && id != __uuidof(IDXGISwapChain4)) {
++      if (logQueryInterfaceError(__uuidof(IDXGISwapChain1),id))
++        WARN("CompositionChain: Unknown interface query ",str::format(id));
++      return E_NOINTERFACE;
++    }
+     *out = ref(this);
+     return S_OK;
+   }
++  HRESULT surfaceHandle(UINT64 *out) {
++    if (!out) return E_POINTER;
++    std::lock_guard lock(handle_mutex_);
++    if (!surface_) {
++      using Make = HRESULT (WINAPI *)(DWORD, SECURITY_ATTRIBUTES *, HANDLE *);
++      HMODULE module = LoadLibraryW(L"dcomp.dll");
++      auto make = module ? reinterpret_cast<Make>(GetProcAddress(module,"DCompositionCreateSurfaceHandle")) : nullptr;
++      HANDLE handle = nullptr;
++      HRESULT hr = make ? make(3 /* COMPOSITIONOBJECT_ALL_ACCESS */,nullptr,&handle) : DXGI_ERROR_UNSUPPORTED;
++      if (SUCCEEDED(hr) && FAILED(hr = attach(handle))) CloseHandle(handle);
++      if (module) FreeLibrary(module);
++      if (FAILED(hr)) return hr;
++      surface_ = handle;
++    }
++    *out = (UINT_PTR)surface_;
++    return S_OK;
++  }
+   HRESULT STDMETHODCALLTYPE GetParent(REFIID id, void **out) final { return parent_->QueryInterface(id, out); }
+   HRESULT STDMETHODCALLTYPE GetDevice(REFIID id, void **out) final { return device_->QueryInterface(id, out); }
+   HRESULT STDMETHODCALLTYPE GetBuffer(UINT index, REFIID id, void **out) final {
+@@ -144,42 +327,85 @@
+       return *out ? S_OK : E_OUTOFMEMORY;
+     }
+     std::shared_ptr<Buffers> state;
+-    Front front;
++    Picture shown;
+     {
+       std::lock_guard lock(mutex_);
+       state = buffers_;
+-      front = front_;
++      if (id == frame && !index) {
++        if (!state->presented) return S_FALSE;
++        shown = state->shown.back();
++      } else if (index) {
++        // 第 0 张以外只许读，里头是交出去过的画面；用完就扔的那种不留
++        if (index >= state->desc.BufferCount || state->desc.SwapEffect != DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL)
++          return DXGI_ERROR_INVALID_CALL;
++        shown = state->shown[index - 1];
++      }
+     }
+-    if (index >= state->desc.BufferCount) return DXGI_ERROR_INVALID_CALL;
+-    if (id == frame && !index)
+-      return front ? (*front)->QueryInterface(__uuidof(IDXGISurface),out) : S_FALSE;
+-    return state->back[index]->QueryInterface(id,out);
++    if (shown) return (*shown)->QueryInterface(id == frame ? __uuidof(IDXGISurface) : id,out);
++    return state->back->QueryInterface(id,out);
+   }
+ 
+-  HRESULT STDMETHODCALLTYPE Present(UINT interval, UINT flags) final {
+-    if (interval > 4) return DXGI_ERROR_INVALID_CALL;
+-    if (flags & DXGI_PRESENT_TEST) return S_OK;
++  HRESULT STDMETHODCALLTYPE Present(UINT interval, UINT flags) final { return Present1(interval,flags,nullptr); }
++  HRESULT STDMETHODCALLTYPE Present1(UINT interval, UINT flags, const DXGI_PRESENT_PARAMETERS *params) final {
+     std::shared_ptr<Buffers> state;
++    Shape shape;
+     {
+       std::lock_guard lock(mutex_);
+       state = buffers_;
++      shape = shape_;
+     }
+-    // 程序下一次绘制可以立即改后备缓冲，合成线程读的这一版必须独立。
+-    Front next;
+-    try { next = std::make_shared<Com<ID3D11Texture2D>>(); }
+-    catch (const std::bad_alloc &) { return E_OUTOFMEMORY; }
+-    HRESULT hr = allocate(state->desc, &*next);
++    const auto &desc = state->desc;
++    RECT from = {};
++    if (!chain::presents(desc,interval,flags,params,&from)) return DXGI_ERROR_INVALID_CALL;
++    const RECT *scroll = params ? params->pScrollRect : nullptr;
++    const UINT dirty = params ? params->DirtyRectsCount : 0;
++    if (flags & DXGI_PRESENT_TEST) return S_OK;
++    HRESULT hr = pace(interval,flags);
+     if (FAILED(hr)) return hr;
+-    Com<ID3D11DeviceContext> context;
+-    device_->GetImmediateContext(&context);
+-    context->CopyResource(next->ptr(),state->back[0].ptr());
+-    context->Flush();
+-    {
+-      std::lock_guard lock(mutex_);
+-      if (state != buffers_) return DXGI_ERROR_INVALID_CALL;
+-      front_.swap(next);
+-      ++count_;
+-    }
++    try {
++      // 程序下一次绘制可以立即改后备缓冲，合成线程读的这一版必须独立。
++      Picture next = picture(desc,&hr), before, oldest;
++      if (FAILED(hr)) return hr;
++      const bool turns = desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL && !(flags & DXGI_PRESENT_DO_NOT_SEQUENCE);
++      {
++        std::lock_guard lock(mutex_);
++        if (!state->shown.empty()) before = state->shown.back();
++      }
++      Com<ID3D11DeviceContext> context;
++      device_->GetImmediateContext(&context);
++      if ((scroll || dirty) && before) {
++        // 新的一帧是上一帧、滚过来的那块、再加改动的那几块
++        auto part = [&](ID3D11Texture2D *source, const RECT &rect, LONG x, LONG y) {
++          D3D11_BOX box = {(UINT)rect.left,(UINT)rect.top,0,(UINT)rect.right,(UINT)rect.bottom,1};
++          context->CopySubresourceRegion(next->ptr(),0,x,y,0,source,0,&box);
++        };
++        context->CopyResource(next->ptr(),before->ptr());
++        if (scroll) part(before->ptr(),from,scroll->left,scroll->top);
++        for (UINT i = 0; i < dirty; ++i)
++          part(state->back.ptr(),params->pDirtyRects[i],params->pDirtyRects[i].left,params->pDirtyRects[i].top);
++      } else
++        context->CopyResource(next->ptr(),state->back.ptr());
++      if (shape.width != desc.Width || shape.height != desc.Height || shape.rotation != DXGI_MODE_ROTATION_IDENTITY ||
++          memcmp(&shape.matrix,&still,sizeof(still)))
++        (*next)->SetPrivateData(shape_name,sizeof(shape),&shape);
++      {
++        std::lock_guard lock(mutex_);
++        if (state != buffers_) return DXGI_ERROR_INVALID_CALL;
++        state->shown.push_back(next);
++        if (state->shown.size() >= desc.BufferCount || !turns) {
++          // 不翻的时候换掉最新那张，别的不动
++          auto gone = turns ? state->shown.begin() : state->shown.size() > 1 ? state->shown.end() - 2 : state->shown.end();
++          if (gone != state->shown.end()) {
++            oldest = *gone;
++            state->shown.erase(gone);
++          }
++        }
++        state->presented = true;
++        ++count_;
++      }
++      if (turns && oldest) context->CopyResource(state->back.ptr(),oldest->ptr());
++      context->Flush();
++    } catch (const std::bad_alloc &) { return E_OUTOFMEMORY; }
+     HMODULE module;
+     if (GetModuleHandleExW(0,L"dcomp.dll",&module)) {
+       using Notify = void (WINAPI *)(IDXGISwapChain1 *);
+@@ -189,24 +415,21 @@
+     }
+     return S_OK;
+   }
+-  HRESULT STDMETHODCALLTYPE Present1(UINT interval, UINT flags, const DXGI_PRESENT_PARAMETERS *params) final {
+-    if (params && (params->pScrollRect || params->DirtyRectsCount)) return DXGI_ERROR_UNSUPPORTED;
+-    return Present(interval,flags);
+-  }
+   HRESULT STDMETHODCALLTYPE GetDesc1(DXGI_SWAP_CHAIN_DESC1 *desc) final {
+-    if (!desc) return DXGI_ERROR_INVALID_CALL;
++    if (!desc) return E_INVALIDARG;
+     std::lock_guard lock(mutex_);
+     *desc = buffers_->desc;
+     return S_OK;
+   }
+   HRESULT STDMETHODCALLTYPE GetDesc(DXGI_SWAP_CHAIN_DESC *desc) final {
+-    if (!desc) return DXGI_ERROR_INVALID_CALL;
++    if (!desc) return E_INVALIDARG;
+     DXGI_SWAP_CHAIN_DESC1 d;
+     GetDesc1(&d);
+     *desc = {};
+     desc->BufferDesc.Width = d.Width;
+     desc->BufferDesc.Height = d.Height;
+     desc->BufferDesc.Format = d.Format;
++    desc->BufferDesc.RefreshRate.Denominator = 1;
+     desc->SampleDesc = d.SampleDesc;
+     desc->BufferCount = d.BufferCount;
+     desc->BufferUsage = d.BufferUsage;
+@@ -227,6 +450,7 @@
+     desc.Height = h;
+     if (fmt != DXGI_FORMAT_UNKNOWN) desc.Format = fmt;
+     desc.Flags = flags;
++    if (!sized(desc) || !chain::resizes(state->desc,desc)) return E_INVALIDARG;
+     try { return replace(desc,state); }
+     catch (const std::bad_alloc &) { return E_OUTOFMEMORY; }
+   }
+@@ -237,9 +461,19 @@
+     return S_OK;
+   }
+   BOOL STDMETHODCALLTYPE IsTemporaryMonoSupported() final { return FALSE; }
+-  HRESULT STDMETHODCALLTYPE GetHwnd(HWND *) final { return DXGI_ERROR_INVALID_CALL; }
+-  HRESULT STDMETHODCALLTYPE GetCoreWindow(REFIID, void **) final { return DXGI_ERROR_INVALID_CALL; }
+-  HRESULT STDMETHODCALLTYPE GetContainingOutput(IDXGIOutput **) final { return DXGI_ERROR_INVALID_CALL; }
++  HRESULT STDMETHODCALLTYPE GetHwnd(HWND *out) final {
++    if (out) *out = nullptr;
++    return DXGI_ERROR_INVALID_CALL;
++  }
++  HRESULT STDMETHODCALLTYPE GetCoreWindow(REFIID, void **out) final {
++    if (out) *out = nullptr;
++    return DXGI_ERROR_INVALID_CALL;
++  }
++  HRESULT STDMETHODCALLTYPE GetContainingOutput(IDXGIOutput **out) final {
++    if (!out) return DXGI_ERROR_INVALID_CALL;
++    *out = nullptr;
++    return DXGI_ERROR_UNSUPPORTED;
++  }
+   HRESULT STDMETHODCALLTYPE ResizeTarget(const DXGI_MODE_DESC *) final { return DXGI_ERROR_INVALID_CALL; }
+   HRESULT STDMETHODCALLTYPE SetFullscreenState(BOOL, IDXGIOutput *) final { return DXGI_ERROR_INVALID_CALL; }
+   HRESULT STDMETHODCALLTYPE GetFullscreenState(BOOL *full, IDXGIOutput **output) final {
+@@ -248,11 +482,110 @@
+     return S_OK;
+   }
+   HRESULT STDMETHODCALLTYPE GetFullscreenDesc(DXGI_SWAP_CHAIN_FULLSCREEN_DESC *) final { return DXGI_ERROR_INVALID_CALL; }
+-  HRESULT STDMETHODCALLTYPE GetFrameStatistics(DXGI_FRAME_STATISTICS *) final { return DXGI_ERROR_UNSUPPORTED; }
+-  HRESULT STDMETHODCALLTYPE GetRestrictToOutput(IDXGIOutput **) final { return DXGI_ERROR_UNSUPPORTED; }
+-  HRESULT STDMETHODCALLTYPE SetBackgroundColor(const DXGI_RGBA *) final { return DXGI_ERROR_UNSUPPORTED; }
+-  HRESULT STDMETHODCALLTYPE GetBackgroundColor(DXGI_RGBA *) final { return DXGI_ERROR_UNSUPPORTED; }
+-  HRESULT STDMETHODCALLTYPE SetRotation(DXGI_MODE_ROTATION) final { return DXGI_ERROR_UNSUPPORTED; }
+-  HRESULT STDMETHODCALLTYPE GetRotation(DXGI_MODE_ROTATION *) final { return DXGI_ERROR_UNSUPPORTED; }
++  HRESULT STDMETHODCALLTYPE GetFrameStatistics(DXGI_FRAME_STATISTICS *out) final {
++    if (!out) return DXGI_ERROR_INVALID_CALL;
++    *out = {};
++    return DXGI_ERROR_FRAME_STATISTICS_DISJOINT;
++  }
++  HRESULT STDMETHODCALLTYPE GetRestrictToOutput(IDXGIOutput **out) final {
++    if (!out) return DXGI_ERROR_INVALID_CALL;
++    *out = restricted_.ref();
++    return S_OK;
++  }
++  HRESULT STDMETHODCALLTYPE SetBackgroundColor(const DXGI_RGBA *color) final {
++    if (!color) return DXGI_ERROR_INVALID_CALL;
++    std::lock_guard lock(mutex_);
++    background_ = *color;
++    return S_OK;
++  }
++  HRESULT STDMETHODCALLTYPE GetBackgroundColor(DXGI_RGBA *color) final {
++    if (!color) return DXGI_ERROR_INVALID_CALL;
++    std::lock_guard lock(mutex_);
++    *color = background_;
++    return S_OK;
++  }
++  HRESULT STDMETHODCALLTYPE SetRotation(DXGI_MODE_ROTATION rotation) final {
++    if (rotation < DXGI_MODE_ROTATION_IDENTITY || rotation > DXGI_MODE_ROTATION_ROTATE270) return DXGI_ERROR_INVALID_CALL;
++    std::lock_guard lock(mutex_);
++    shape_.rotation = rotation;
++    return S_OK;
++  }
++  HRESULT STDMETHODCALLTYPE GetRotation(DXGI_MODE_ROTATION *rotation) final {
++    if (!rotation) return DXGI_ERROR_INVALID_CALL;
++    std::lock_guard lock(mutex_);
++    *rotation = (DXGI_MODE_ROTATION)shape_.rotation;
++    return S_OK;
++  }
++
++  // 第 2 代
++  HRESULT STDMETHODCALLTYPE SetSourceSize(UINT width, UINT height) final {
++    std::lock_guard lock(mutex_);
++    if (width > buffers_->desc.Width || height > buffers_->desc.Height) return DXGI_ERROR_INVALID_CALL;
++    shape_.width = width;
++    shape_.height = height;
++    return S_OK;
++  }
++  HRESULT STDMETHODCALLTYPE GetSourceSize(UINT *width, UINT *height) final {
++    if (!width || !height) return DXGI_ERROR_INVALID_CALL;
++    std::lock_guard lock(mutex_);
++    *width = shape_.width;
++    *height = shape_.height;
++    return S_OK;
++  }
++  HRESULT STDMETHODCALLTYPE SetMaximumFrameLatency(UINT latency) final {
++    if (!gate_ || !latency || latency > chain::most_latency) return DXGI_ERROR_INVALID_CALL;
++    std::lock_guard lock(mutex_);
++    // 往上调时多放行几次；往下调不收回
++    if (latency > latency_) ReleaseSemaphore(gate_->semaphore,latency - latency_,nullptr);
++    latency_ = latency;
++    return S_OK;
++  }
++  HRESULT STDMETHODCALLTYPE GetMaximumFrameLatency(UINT *latency) final {
++    if (!gate_ || !latency) return DXGI_ERROR_INVALID_CALL;
++    std::lock_guard lock(mutex_);
++    *latency = latency_;
++    return S_OK;
++  }
++  HANDLE STDMETHODCALLTYPE GetFrameLatencyWaitableObject() final {
++    HANDLE out = nullptr;
++    if (gate_) DuplicateHandle(GetCurrentProcess(),gate_->semaphore,GetCurrentProcess(),&out,0,FALSE,DUPLICATE_SAME_ACCESS);
++    return out;
++  }
++  HRESULT STDMETHODCALLTYPE SetMatrixTransform(const DXGI_MATRIX_3X2_F *matrix) final {
++    // 只许缩放和平移
++    if (!matrix || !std::isfinite(matrix->_11) || !std::isfinite(matrix->_22) || !std::isfinite(matrix->_31) ||
++        !std::isfinite(matrix->_32) || matrix->_12 != 0 || matrix->_21 != 0) return DXGI_ERROR_INVALID_CALL;
++    std::lock_guard lock(mutex_);
++    shape_.matrix = *matrix;
++    return S_OK;
++  }
++  HRESULT STDMETHODCALLTYPE GetMatrixTransform(DXGI_MATRIX_3X2_F *matrix) final {
++    if (!matrix) return DXGI_ERROR_INVALID_CALL;
++    std::lock_guard lock(mutex_);
++    *matrix = shape_.matrix;
++    return S_OK;
++  }
++
++  // 第 3、4 代。颜色空间只记着，画面照屏幕的标准颜色合成
++  UINT STDMETHODCALLTYPE GetCurrentBackBufferIndex() final { return 0; }
++  HRESULT STDMETHODCALLTYPE CheckColorSpaceSupport(DXGI_COLOR_SPACE_TYPE space, UINT *support) final {
++    if (!support) return E_INVALIDARG;
++    DXGI_SWAP_CHAIN_DESC1 desc;
++    GetDesc1(&desc);
++    *support = chain::colours(desc.Format,space) ? DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT : 0;
++    return S_OK;
++  }
++  HRESULT STDMETHODCALLTYPE SetColorSpace1(DXGI_COLOR_SPACE_TYPE space) final {
++    UINT support = 0;
++    CheckColorSpaceSupport(space,&support);
++    return support ? S_OK : E_INVALIDARG;
++  }
++  // D3D11 的画布不用这个改大小
++  HRESULT STDMETHODCALLTYPE ResizeBuffers1(UINT, UINT, UINT, DXGI_FORMAT, UINT, const UINT *, IUnknown *const *) final {
++    return DXGI_ERROR_INVALID_CALL;
++  }
++  HRESULT STDMETHODCALLTYPE SetHDRMetaData(DXGI_HDR_METADATA_TYPE type, UINT size, void *data) final {
++    return chain::hdr(type,size,data);
++  }
+ };
+ } // namespace dxmt
+--- /dev/null
++++ b/src/dxgi/chain_handle.hpp
+@@ -0,0 +1,34 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * 画布没有公开文档的那个接口（WinUI 3 把 Win2D 的画布接进自己的画面时要它）。
++ * 只用到第 11 格：给一个句柄，合成那边拿它开图（CreateSurfaceFromHandle）。规矩照三台真 Windows 的
++ * tools/nt-answers/twenty/chainhandle.cpp：每次给的是画布自己留着的同一个，不归对方关，画布没了它也没了；
++ * 32 位里也写 8 个字节；给窗口开的画布答「不支持」，不动那一格。别的几格没见谁叫过，答「没做」。 */
++#pragma once
++#include <dxgi1_6.h>
++#include "log/log.hpp"
++
++namespace dxmt {
++
++inline constexpr GUID IID_ChainHandle = {0x7652c85a,0x0df5,0x4567,{0xbc,0xdd,0x81,0x76,0xa3,0x32,0xb9,0x9b}};
++
++template <typename Chain> class ChainHandle final {
++  Chain *chain_;
++public:
++  explicit ChainHandle(Chain *chain) : chain_(chain) {}
++  virtual HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) { return chain_->QueryInterface(id, out); }
++  virtual ULONG STDMETHODCALLTYPE AddRef() { return chain_->AddRef(); }
++  virtual ULONG STDMETHODCALLTYPE Release() { return chain_->Release(); }
++  virtual HRESULT STDMETHODCALLTYPE unknown3() { return missing(3); }
++  virtual HRESULT STDMETHODCALLTYPE unknown4() { return missing(4); }
++  virtual HRESULT STDMETHODCALLTYPE unknown5() { return missing(5); }
++  virtual HRESULT STDMETHODCALLTYPE unknown6() { return missing(6); }
++  virtual HRESULT STDMETHODCALLTYPE unknown7() { return missing(7); }
++  virtual HRESULT STDMETHODCALLTYPE unknown8() { return missing(8); }
++  virtual HRESULT STDMETHODCALLTYPE unknown9() { return missing(9); }
++  virtual HRESULT STDMETHODCALLTYPE unknown10() { return missing(10); }
++  virtual HRESULT STDMETHODCALLTYPE GetSurfaceHandle(UINT64 *out) { return chain_->surfaceHandle(out); }
++private:
++  static HRESULT missing(int slot) { WARN("ChainHandle: slot ", slot, " not implemented"); return E_NOTIMPL; }
++};
++
++} // namespace dxmt
+--- /dev/null
++++ b/src/dxgi/chain_rules.hpp
+@@ -0,0 +1,82 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * 翻页的画布（FLIP_SEQUENTIAL、FLIP_DISCARD）收什么、不收什么，给窗口开的和给合成器开的共用。
++ * 照三台真 Windows 的 tools/nt-answers/twenty/compswap.cpp。老的两种效果没问过，不走这里。 */
++#pragma once
++#include <dxgi1_6.h>
++
++namespace dxmt::chain {
++
++constexpr UINT fixed_flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT | DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
++constexpr UINT most_latency = DXGI_MAX_SWAP_CHAIN_BUFFERS + 1;
++
++inline bool flips(const DXGI_SWAP_CHAIN_DESC1 &desc) {
++  return desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL || desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD;
++}
++
++// 缓冲几个、什么格式
++inline bool fits(const DXGI_SWAP_CHAIN_DESC1 &desc) {
++  if (desc.BufferCount < 2 || desc.BufferCount > DXGI_MAX_SWAP_CHAIN_BUFFERS) return false;
++  return desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT || desc.Format == DXGI_FORMAT_R10G10B10A2_UNORM ||
++         desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM || desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM;
++}
++
++// 开的时候。大小、怎么拉伸、透不透明两边不同，各自再查
++inline HRESULT opens(const DXGI_SWAP_CHAIN_DESC1 &desc) {
++  constexpr UINT refused = DXGI_SWAP_CHAIN_FLAG_NONPREROTATED | DXGI_SWAP_CHAIN_FLAG_FOREGROUND_LAYER |
++                           DXGI_SWAP_CHAIN_FLAG_FULLSCREEN_VIDEO | DXGI_SWAP_CHAIN_FLAG_YUV_VIDEO;
++  if (desc.Flags & DXGI_SWAP_CHAIN_FLAG_RESTRICT_SHARED_RESOURCE_DRIVER) return E_INVALIDARG;
++  return !flips(desc) || !fits(desc) || desc.SampleDesc.Count != 1 || desc.SampleDesc.Quality || desc.Flags & refused ||
++         desc.BufferUsage & (DXGI_USAGE_READ_ONLY | DXGI_USAGE_DISCARD_ON_PRESENT) ? DXGI_ERROR_INVALID_CALL : S_OK;
++}
++
++// 改大小：before 是现在的，after 是改完的。等一帧的句柄、许撕裂这两样开的时候就定了
++inline bool resizes(const DXGI_SWAP_CHAIN_DESC1 &before, const DXGI_SWAP_CHAIN_DESC1 &after) {
++  return !((before.Flags ^ after.Flags) & fixed_flags) && fits(after) &&
++         (!(after.Flags & DXGI_SWAP_CHAIN_FLAG_GDI_COMPATIBLE) || after.Format == DXGI_FORMAT_B8G8R8A8_UNORM);
++}
++
++inline bool inside(const RECT &rect, const DXGI_SWAP_CHAIN_DESC1 &desc) {
++  return rect.left >= 0 && rect.top >= 0 && rect.left < rect.right && rect.top < rect.bottom &&
++         rect.right <= (LONG)desc.Width && rect.bottom <= (LONG)desc.Height;
++}
++
++// 交画面的参数。from 放滚过来的那块原来在哪
++inline bool presents(const DXGI_SWAP_CHAIN_DESC1 &desc, UINT interval, UINT flags, const DXGI_PRESENT_PARAMETERS *params,
++                     RECT *from) {
++  UINT known = DXGI_PRESENT_TEST | DXGI_PRESENT_DO_NOT_SEQUENCE | DXGI_PRESENT_RESTART | DXGI_PRESENT_DO_NOT_WAIT |
++               DXGI_PRESENT_USE_DURATION;
++  if (!interval && desc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) known |= DXGI_PRESENT_ALLOW_TEARING;
++  if (interval > 4 || flags & ~known) return false;
++  const RECT *scroll = params ? params->pScrollRect : nullptr;
++  const UINT dirty = params ? params->DirtyRectsCount : 0;
++  if (dirty && !params->pDirtyRects) return false;
++  for (UINT i = 0; i < dirty; ++i)
++    if (!inside(params->pDirtyRects[i],desc)) return false;
++  if (!scroll) return true;
++  if (!params->pScrollOffset || !inside(*scroll,desc)) return false;
++  *from = {scroll->left - params->pScrollOffset->x,scroll->top - params->pScrollOffset->y,
++           scroll->right - params->pScrollOffset->x,scroll->bottom - params->pScrollOffset->y};
++  return inside(*from,desc);
++}
++
++inline bool colours(DXGI_FORMAT format, DXGI_COLOR_SPACE_TYPE space) {
++  if (format == DXGI_FORMAT_R16G16B16A16_FLOAT) return space == DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709;
++  switch (space) {
++  case DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709:
++  case DXGI_COLOR_SPACE_RGB_STUDIO_G22_NONE_P709:
++  case DXGI_COLOR_SPACE_RGB_STUDIO_G22_NONE_P2020:
++  case DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020:
++  case DXGI_COLOR_SPACE_RGB_STUDIO_G2084_NONE_P2020:
++  case DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P2020:
++  case DXGI_COLOR_SPACE_RGB_STUDIO_G24_NONE_P709:
++  case DXGI_COLOR_SPACE_RGB_STUDIO_G24_NONE_P2020: return true;
++  default: return false;
++  }
++}
++
++inline HRESULT hdr(DXGI_HDR_METADATA_TYPE type, UINT size, const void *data) {
++  if (type == DXGI_HDR_METADATA_TYPE_NONE) return size ? E_INVALIDARG : S_OK;
++  return type == DXGI_HDR_METADATA_TYPE_HDR10 && size == sizeof(DXGI_HDR_METADATA_HDR10) && data ? S_OK : E_INVALIDARG;
++}
++
++} // namespace dxmt::chain
+--- a/src/d3d11/d3d11_swapchain.cpp
++++ b/src/d3d11/d3d11_swapchain.cpp
+@@ -12,6 +12,8 @@
+ #include "dxmt_statistics.hpp"
+ #include "dxmt_presenter.hpp"
+ #include "log/log.hpp"
++#include "../dxgi/chain_handle.hpp"
++#include "../dxgi/chain_rules.hpp"
+ #include "d3d11_resource.hpp"
+ #include "d3d11_device.hpp"
+ #include "util_cpu_fence.hpp"
+@@ -147,7 +149,7 @@
+ 
+     frame_latency = kSwapchainLatency;
+     present_semaphore_ = CreateSemaphore(nullptr, frame_latency,
+-                                         DXGI_MAX_SWAP_CHAIN_BUFFERS, nullptr);
++                                         chain::most_latency, nullptr);
+ 
+     // without this flag, there is still a DXGIDevice level of frame latency control
+     if (desc_.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT) {
+@@ -227,6 +229,11 @@
+       *ppvObject = ref(this);
+       return S_OK;
+     }
++    if (riid == IID_ChainHandle) {
++      AddRef();
++      *ppvObject = &giver_;
++      return S_OK;
++    }
+ 
+     if (logQueryInterfaceError(__uuidof(IDXGISwapChain1), riid)) {
+       WARN("DXGISwapChain: Unknown interface query ", str::format(riid));
+@@ -235,6 +242,8 @@
+     return E_NOINTERFACE;
+   };
+ 
++  HRESULT surfaceHandle(UINT64 *) { return DXGI_ERROR_UNSUPPORTED; }   // 给窗口开的没有句柄
++
+   HRESULT
+   STDMETHODCALLTYPE
+   GetParent(REFIID riid, void **parent) final {
+@@ -253,6 +262,8 @@
+   GetBuffer(UINT buffer_idx, REFIID riid, void **surface) final {
+     if (buffer_idx == 0) {
+       return backbuffer_->QueryInterface(riid, surface);
++    } else if (IsFlipModel() && buffer_idx >= desc_.BufferCount) {
++      return DXGI_ERROR_INVALID_CALL;
+     } else {
+       ERR("Non zero-index buffer is not supported");
+       return DXGI_ERROR_UNSUPPORTED;
+@@ -459,7 +470,7 @@
+ 
+     pDesc->BufferDesc.Width = desc_.Width;
+     pDesc->BufferDesc.Height = desc_.Height;
+-    pDesc->BufferDesc.RefreshRate = fullscreen_desc_.RefreshRate;
++    pDesc->BufferDesc.RefreshRate = RefreshRate();
+     pDesc->BufferDesc.Format = desc_.Format;
+     pDesc->BufferDesc.ScanlineOrdering = fullscreen_desc_.ScanlineOrdering;
+     pDesc->BufferDesc.Scaling = fullscreen_desc_.Scaling;
+@@ -473,6 +484,14 @@
+     return S_OK;
+   };
+ 
++  // 没说多少赫兹，真机答 0/1
++  DXGI_RATIONAL RefreshRate() const {
++    auto rate = fullscreen_desc_.RefreshRate;
++    if (!rate.Numerator && !rate.Denominator)
++      rate.Denominator = 1;
++    return rate;
++  }
++
+   HRESULT
+   ResizeBuffersBase(UINT BufferCount, UINT Width, UINT Height, DXGI_FORMAT Format, UINT Flags) {
+     // Learn「IDXGISurface1::GetDC」「ResizeBuffers」：先还 DC，再换后备缓冲。
+@@ -483,13 +502,23 @@
+         return DXGI_ERROR_INVALID_CALL;
+     }
+     auto format = Format == DXGI_FORMAT_UNKNOWN ? desc_.Format : Format;
++    if (IsFlipModel()) {
++      auto after = desc_;
++      if (BufferCount)
++        after.BufferCount = BufferCount;
++      after.Format = format;
++      after.Flags = Flags;
++      if (!chain::resizes(desc_, after))
++        return E_INVALIDARG;
++      desc_.BufferCount = after.BufferCount;
++      desc_.Flags = Flags;
++    }
+     if ((Flags & DXGI_SWAP_CHAIN_FLAG_GDI_COMPATIBLE) &&
+         (desc_.SampleDesc.Count != 1 ||
+          (format != DXGI_FORMAT_B8G8R8A8_UNORM && format != DXGI_FORMAT_B8G8R8A8_UNORM_SRGB)))
+       return DXGI_ERROR_INVALID_CALL;
+     desc_.Flags = (desc_.Flags & ~DXGI_SWAP_CHAIN_FLAG_GDI_COMPATIBLE) | (Flags & DXGI_SWAP_CHAIN_FLAG_GDI_COMPATIBLE);
+     backbuffer_desc_.MiscFlags = (Flags & DXGI_SWAP_CHAIN_FLAG_GDI_COMPATIBLE) ? D3D11_RESOURCE_MISC_GDI_COMPATIBLE : 0;
+-    /* BufferCount ignored */
+     if (Width == 0 || Height == 0) {
+       wsi::getWindowSize(hWnd, &desc_.Width, &desc_.Height);
+     } else {
+@@ -501,6 +530,9 @@
+         desc_.Format = Format;
+     }
+ 
++    source_width_ = desc_.Width;
++    source_height_ = desc_.Height;
++    source_ = nullptr;
+     backbuffer_ = nullptr;
+     if (desc_.Width == 0 || desc_.Height == 0) {
+       backbuffer_desc_.Width = 1;
+@@ -637,6 +669,8 @@
+   HRESULT
+   STDMETHODCALLTYPE
+   GetContainingOutput(IDXGIOutput **ppOutput) final {
++    if (!ppOutput)
++      return DXGI_ERROR_INVALID_CALL;
+     InitReturnPtr(ppOutput);
+     
+     if (!wsi::isWindow(hWnd))
+@@ -661,7 +695,13 @@
+   STDMETHODCALLTYPE
+   GetFrameStatistics(DXGI_FRAME_STATISTICS *stats) final {
+     DEBUG("DXGISwapChain::GetFrameStatistics: stub");
++    if (!stats)
++      return DXGI_ERROR_INVALID_CALL;
+     std::unique_lock<d3d11_device_mutex> lock(device_->mutex);
++    if (IsFlipModel() && !presentation_count_) {
++      *stats = {};
++      return DXGI_ERROR_FRAME_STATISTICS_DISJOINT;
++    }
+     stats->PresentCount = presentation_count_;
+     stats->SyncRefreshCount = presentation_count_;
+     stats->PresentRefreshCount = presentation_count_;
+@@ -674,7 +714,7 @@
+   STDMETHODCALLTYPE
+   GetLastPresentCount(UINT *last_present_count) final {
+     if (last_present_count == NULL) {
+-      return E_POINTER;
++      return DXGI_ERROR_INVALID_CALL;
+     }
+     std::unique_lock<d3d11_device_mutex> lock(device_->mutex);
+     *last_present_count = presentation_count_;
+@@ -685,7 +725,7 @@
+   STDMETHODCALLTYPE
+   GetDesc1(DXGI_SWAP_CHAIN_DESC1 *pDesc) final {
+     if (pDesc == NULL) {
+-      return E_POINTER;
++      return E_INVALIDARG;
+     }
+     *pDesc = desc_;
+     return S_OK;
+@@ -695,9 +735,10 @@
+   STDMETHODCALLTYPE
+   GetFullscreenDesc(DXGI_SWAP_CHAIN_FULLSCREEN_DESC *pDesc) final {
+     if (pDesc == NULL) {
+-      return E_POINTER;
++      return E_INVALIDARG;
+     }
+     *pDesc = fullscreen_desc_;
++    pDesc->RefreshRate = RefreshRate();
+     return S_OK;
+   };
+ 
+@@ -705,7 +746,7 @@
+   STDMETHODCALLTYPE
+   GetHwnd(HWND *pHwnd) final {
+     if (pHwnd == NULL) {
+-      return E_POINTER;
++      return DXGI_ERROR_INVALID_CALL;
+     }
+     *pHwnd = hWnd;
+     return S_OK;
+@@ -714,8 +755,9 @@
+   HRESULT
+   STDMETHODCALLTYPE
+   GetCoreWindow(REFIID refiid, void **ppUnk) final {
+-    ERR("Not implemented");
+-    return E_NOTIMPL;
++    if (ppUnk)
++      *ppUnk = nullptr;
++    return DXGI_ERROR_INVALID_CALL;   // 给窗口开的没有
+   };
+ 
+   class SyncFrameState {
+@@ -757,9 +799,31 @@
+     return PresentBase(SyncInterval, PresentFlags, pPresentParameters);
+   }
+ 
++  // 这一帧交哪张：只要左上角一块（SetSourceSize）时抄出来，交的时候再拉满窗口
++  D3D11ResourceCommon *Shown() {
++    if (!source_width_ || !source_height_ || (source_width_ == desc_.Width && source_height_ == desc_.Height))
++      return backbuffer_.ptr();
++    if (!source_) {
++      auto desc = backbuffer_desc_;
++      desc.Width = source_width_;
++      desc.Height = source_height_;
++      desc.MiscFlags = 0;
++      desc.BindFlags |= D3D11_BIND_SHADER_RESOURCE;
++      if (FAILED(dxmt::CreateDeviceTexture2D(device_, &desc, nullptr, reinterpret_cast<ID3D11Texture2D1 **>(&source_))))
++        return backbuffer_.ptr();
++      source_->AddRefPrivate();
++      source_->Release();
++    }
++    D3D11_BOX box = {0, 0, 0, source_width_, source_height_, 1};
++    device_context_->CopySubresourceRegion(source_.ptr(), 0, 0, 0, 0, backbuffer_.ptr(), 0, &box);
++    return source_.ptr();
++  }
++
+   HRESULT
+   PresentBase(UINT SyncInterval, UINT PresentFlags, const DXGI_PRESENT_PARAMETERS *pPresentParameters) {
+-    if (SyncInterval > 4)
++    RECT scrolled;
++    if (IsFlipModel() ? !chain::presents(desc_, SyncInterval, PresentFlags, pPresentParameters, &scrolled)
++                      : SyncInterval > 4)
+       return DXGI_ERROR_INVALID_CALL;
+ 
+     HRESULT hr = S_OK;
+@@ -778,6 +842,7 @@
+     if (should_exit_fs)
+       SetFullscreenState(FALSE, nullptr);
+ 
++    auto shown = Shown();
+     std::unique_lock<d3d11_device_mutex> lock(device_->mutex);
+ 
+     device_context_->PrepareFlush();
+@@ -802,7 +867,7 @@
+     }
+     if constexpr (EnableMetalFX) {
+       chunk->emitcc([
+-        this, vsync_duration, backbuffer = backbuffer_->texture(),
++        this, vsync_duration, backbuffer = shown->texture(),
+         sync_state = SyncFrame(++presentation_count_),
+         upscaled = upscaled_backbuffer_->texture(),
+         scaler = this->metalfx_scaler, state = presenter->synchronizeLayerProperties()
+@@ -822,7 +887,7 @@
+       chunk->emitcc([
+         this, vsync_duration, state = presenter->synchronizeLayerProperties(),
+         sync_state = SyncFrame(++presentation_count_),
+-        backbuffer = backbuffer_->texture()
++        backbuffer = shown->texture()
+       ](ArgumentEncodingContext &ctx) mutable {
+         ctx.present(backbuffer, presenter, vsync_duration, state.metadata);
+         ReleaseSemaphore(present_semaphore_, 1, nullptr);
+@@ -924,25 +989,27 @@
+   HRESULT
+   STDMETHODCALLTYPE
+   GetRestrictToOutput(IDXGIOutput **ppRestrictToOutput) final {
+-    InitReturnPtr(ppRestrictToOutput);
+-    ERR("DXGISwapChain1::GetRestrictToOutput: not implemented");
+-    return E_NOTIMPL;
++    if (!ppRestrictToOutput)
++      return DXGI_ERROR_INVALID_CALL;
++    *ppRestrictToOutput = nullptr;   // 没有「只许在这块屏上看」
++    return S_OK;
+   };
+ 
+   HRESULT
+   STDMETHODCALLTYPE
+   SetBackgroundColor(const DXGI_RGBA *pColor) final {
+-    ERR("DXGISwapChain1::SetBackgroundColor: not implemented");
+-    return E_NOTIMPL;
++    if (!pColor)
++      return DXGI_ERROR_INVALID_CALL;
++    background_ = *pColor;   // 只记着：画面总是拉满窗口，露不出底
++    return S_OK;
+   };
+ 
+   HRESULT
+   STDMETHODCALLTYPE
+   GetBackgroundColor(DXGI_RGBA *pColor) final {
+     if (!pColor)
+-      return E_INVALIDARG;
+-    // TODO(swapchain): check if native returns transparent or opaque black
+-    *pColor = {0, 0, 0, 0};
++      return DXGI_ERROR_INVALID_CALL;
++    *pColor = background_;
+     return S_OK;
+   };
+ 
+@@ -955,8 +1022,7 @@
+   //   the buffer size; GetRotation(NULL) returns DXGI_ERROR_INVALID_CALL.
+   // The value is only remembered: presenting still shows the back buffer unrotated.
+   bool IsFlipModel() const {
+-    return desc_.SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL ||
+-           desc_.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD;
++    return chain::flips(desc_);
+   }
+ 
+   HRESULT
+@@ -983,23 +1049,27 @@
+ 
+   HRESULT STDMETHODCALLTYPE
+   SetSourceSize(UINT Width, UINT Height) override {
+-    ERR("DXGISwapChain2::SetSourceSize: not implemented");
+-    return E_NOTIMPL;
++    if (!IsFlipModel() || Width > desc_.Width || Height > desc_.Height)
++      return DXGI_ERROR_INVALID_CALL;
++    if (Width != source_width_ || Height != source_height_)
++      source_ = nullptr;
++    source_width_ = Width;
++    source_height_ = Height;
++    return S_OK;
+   };
+ 
+   HRESULT STDMETHODCALLTYPE
+   GetSourceSize(UINT *pWidth, UINT *pHeight) override {
+-    if (pWidth)
+-      *pWidth = desc_.Width;
+-    if (pHeight)
+-      *pHeight = desc_.Height;
++    if (!pWidth || !pHeight)
++      return DXGI_ERROR_INVALID_CALL;
++    *pWidth = source_width_;
++    *pHeight = source_height_;
+     return S_OK;
+   };
+ 
+   HRESULT STDMETHODCALLTYPE SetMaximumFrameLatency(UINT max_latency) override {
+-    if (max_latency == 0 || max_latency > DXGI_MAX_SWAP_CHAIN_BUFFERS) {
+-      return E_INVALIDARG;
+-    }
++    if (!frame_latency_fence_ || max_latency == 0 || max_latency > chain::most_latency)
++      return DXGI_ERROR_INVALID_CALL;
+     if (max_latency > frame_latency) {
+       ReleaseSemaphore(present_semaphore_, max_latency - frame_latency,
+                        nullptr);
+@@ -1010,9 +1080,9 @@
+   };
+ 
+   HRESULT STDMETHODCALLTYPE GetMaximumFrameLatency(UINT *max_latency) override {
+-    if (max_latency) {
+-      *max_latency = frame_latency;
+-    }
++    if (!frame_latency_fence_ || !max_latency)
++      return DXGI_ERROR_INVALID_CALL;
++    *max_latency = frame_latency;
+     return S_OK;
+   };
+ 
+@@ -1034,20 +1104,22 @@
+ 
+   HRESULT STDMETHODCALLTYPE
+   SetMatrixTransform(const DXGI_MATRIX_3X2_F *matrix) override {
+-    ERR("DXGISwapChain2::SetMatrixTransform: not implemented");
+-    return E_NOTIMPL;
++    return DXGI_ERROR_INVALID_CALL;   // 只有给合成器开的才有
+   };
+ 
+   HRESULT STDMETHODCALLTYPE
+   GetMatrixTransform(DXGI_MATRIX_3X2_F *matrix) override {
+-    ERR("DXGISwapChain2::GetMatrixTransform: not implemented");
+-    return E_NOTIMPL;
++    return DXGI_ERROR_INVALID_CALL;   // 只有给合成器开的才有
+   };
+ 
+   HRESULT STDMETHODCALLTYPE CheckColorSpaceSupport(
+       DXGI_COLOR_SPACE_TYPE ColorSpace, UINT *pColorSpaceSupport) override {
+     if (!pColorSpaceSupport)
+       return E_INVALIDARG;
++    if (IsFlipModel()) {
++      *pColorSpaceSupport = chain::colours(desc_.Format, ColorSpace) ? DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT : 0;
++      return S_OK;
++    }
+     *pColorSpaceSupport = CGColorSpace_checkColorSpaceSupported(ConvertColorSpace(ColorSpace, false))
+             ? DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT
+             : 0;
+@@ -1070,7 +1142,18 @@
+ 
+   HRESULT STDMETHODCALLTYPE
+   SetColorSpace1(DXGI_COLOR_SPACE_TYPE ColorSpace) override {
++    if (IsFlipModel() && !chain::colours(desc_.Format, ColorSpace))
++      return E_INVALIDARG;
+     auto target_color_space = ConvertColorSpace(ColorSpace, LayerSupportEDR());
++    if (target_color_space == WMTColorSpaceInvalid) {
++      // 留了头尾的那几种（16 到 235）照不留的显示
++      if (ColorSpace == DXGI_COLOR_SPACE_RGB_STUDIO_G2084_NONE_P2020)
++        target_color_space = WMTColorSpaceHDR_PQ;
++      else if (ColorSpace == DXGI_COLOR_SPACE_RGB_STUDIO_G22_NONE_P2020 || ColorSpace == DXGI_COLOR_SPACE_RGB_STUDIO_G24_NONE_P2020)
++        target_color_space = WMTColorSpaceBT2020;
++      else
++        target_color_space = WMTColorSpaceSRGB;
++    }
+     if (presenter->changeLayerColorSpace(target_color_space))
+       device_context_->WaitUntilGPUIdle();
+     colorspace_ = ColorSpace;
+@@ -1080,7 +1163,9 @@
+   HRESULT STDMETHODCALLTYPE SetHDRMetaData(DXGI_HDR_METADATA_TYPE Type,
+                                            UINT Size,
+                                            void *pMetaData) override {
+-                                            return S_OK;
++    if (IsFlipModel())
++      return chain::hdr(Type, Size, pMetaData);
++    return S_OK;
+     if (Type == DXGI_HDR_METADATA_TYPE_NONE) {
+       presenter->changeHDRMetadata(nullptr);
+       return S_OK;
+@@ -1101,6 +1186,7 @@
+     return edr_value.maximum_potential_edr_color_component_value > 1.0f;
+   };
+ 
++  ChainHandle<MTLD3D11SwapChain> giver_{this};
+   Com<IDXGIFactory1> factory_;
+   Com<IMTLDXGIDevice> dxgi_device_;
+   WMT::Object native_view_;
+@@ -1120,6 +1206,9 @@
+   uint32_t frame_latency;
+   DXGI_COLOR_SPACE_TYPE colorspace_ = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+   DXGI_MODE_ROTATION rotation_ = DXGI_MODE_ROTATION_IDENTITY;
++  DXGI_RGBA background_ = {0, 0, 0, 1};
++  UINT source_width_ = 0, source_height_ = 0;
++  Com<D3D11ResourceCommon, false> source_;
+   double init_refresh_rate_ = DBL_MAX;
+   int preferred_max_frame_rate = 0;
+   HUDState hud;
+@@ -1150,6 +1239,14 @@
+       (pDesc->SampleDesc.Count != 1 ||
+        (pDesc->Format != DXGI_FORMAT_B8G8R8A8_UNORM && pDesc->Format != DXGI_FORMAT_B8G8R8A8_UNORM_SRGB)))
+     return DXGI_ERROR_INVALID_CALL;
++  if (chain::flips(*pDesc)) {
++    HRESULT hr = chain::opens(*pDesc);
++    if (FAILED(hr))
++      return hr;
++    if (pDesc->Scaling > DXGI_SCALING_NONE ||
++        (pDesc->AlphaMode != DXGI_ALPHA_MODE_UNSPECIFIED && pDesc->AlphaMode != DXGI_ALPHA_MODE_IGNORE))
++      return DXGI_ERROR_INVALID_CALL;
++  }
+   if (!acceptsWindow(hWnd))
+     return E_FAIL;
+ 

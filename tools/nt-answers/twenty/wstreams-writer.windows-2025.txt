@@ -1,0 +1,17 @@
+writer is: close agile weak marshal inspectable name 00000000 Windows.Storage.Streams.DataWriter
+encoding 0 order 1
+byte 00000000 bytes 00000000 bool 00000000 guid 00000000 int16 00000000 int32 00000000 little 00000000 guid 00000000 int64 00000000 single 00000000 double 00000000
+unstored 67
+detach 00000000 01 41 42 43 01 01 02 03 04 05 06 07 08 10 0f 0e 0d 0c 0b 0a 09 ff fe 01 02 03 04 04 03 02 01 04 03 02 01 06 05 08 07 09 0a 0b 0c 0d 0e 0f 10 05 00 00 00 00 00 00 00 3f c0 00 00 c0 00 00 00 00 00 00 00 then 0
+broken 0 measure 80070459 0 string 80070459 0 [0/136 ]
+broken 1 measure 00000000 3 string 00000000 3 [6/136 a\00=\d8b\00]
+broken 2 measure 00000000 3 string 00000000 3 [6/136 \00a\d8=\00b]
+odd encoding measure 8000ffff 0 string 8000ffff 0 empty string 8000ffff 0
+odd order 00000000 [4/136 \01\02\03\04]
+encoding 0 measure 00000000 8 string 00000000 8 [8/136 a\e4\bd\a0\f0\9f\98\80]
+encoding 1 measure 00000000 4 string 00000000 4 [8/136 a\00`O=\d8\00\de]
+encoding 2 measure 00000000 4 string 00000000 4 [8/136 \00aO`\d8=\de\00]
+range 00000000 00000000 00000000 whole 00000000 none 00000000 past 8000000b outside 8000000b around 8000000b [15/136 234890123456789]
+store with no stream 800710dd
+flush with no stream 800710dd
+detach stream 00000000 0

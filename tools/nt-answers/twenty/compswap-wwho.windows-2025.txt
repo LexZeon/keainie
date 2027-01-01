@@ -1,0 +1,16 @@
+unknown 00000000 same 1
+object 00000000 same 1
+sub object 00000000 same 1
+chain 00000000 same 1
+chain1 00000000 same 1
+chain2 00000000 same 1
+chain3 00000000 same 1
+chain4 00000000 same 1
+media 00000000 same 0
+decode 80004002 same 0
+factory 80004002 same 0
+surface 80004002 same 0
+device 00000000
+d3d11 device 00000000 same 1
+parent 00000000
+release 0

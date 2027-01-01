@@ -1,0 +1,27 @@
+first 0 258 258
+latency 1 00000000: 258 258 258 258
+present 00000000 slow 0 then 0 258
+present 00000000 slow 0 then 0 258
+present 00000000 slow 0 then 0 258
+down 00000000 258
+up and down 00000000 00000000 0 0 0 258 258
+up 00000000 0 0 258 258
+handle after 258 0 closes 1
+first 0 258 258
+latency 2 00000000: 0 258 258 258
+present 00000000 slow 0 then 0 258
+present 00000000 slow 0 then 0 258
+present 00000000 slow 0 then 0 258
+down 00000000 258
+up and down 00000000 00000000 0 0 0 258 258
+up 00000000 0 0 258 258
+handle after 258 0 closes 1
+first 0 258 258
+latency 3 00000000: 0 0 258 258
+present 00000000 slow 0 then 0 258
+present 00000000 slow 0 then 0 258
+present 00000000 slow 0 then 0 258
+down 00000000 258
+up and down 00000000 00000000 0 0 0 258 258
+up 00000000 0 0 258 258
+handle after 258 0 closes 1

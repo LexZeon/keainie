@@ -1,0 +1,207 @@
+  0 then 1.1e-06 at 0: skipped
+  0 then 1.1e-06 at 3: skipped
+  0 then 1.19e-06 at 0: skipped
+  0 then 1.19e-06 at 3: skipped
+  0 then 1.2e-06 at 0: set
+  0 then 1.2e-06 at 3: set
+  0 then 1.3e-06 at 0: set
+  0 then 1.3e-06 at 3: set
+  0 then 2e-06 at 0: set
+  0 then 2e-06 at 3: set
+  1.1e-06 then 0 at 0: set
+  1.1e-06 then 0 at 3: set
+  1.3e-06 then 0 at 0: set
+  1.3e-06 then 0 at 3: set
+  2e-06 then 0 at 0: set
+  2e-06 then 0 at 3: set
+  0.0001 then 0 at 0: set
+  0.0001 then 0 at 3: set
+  1e-20 then 0 at 0: set
+  1e-20 then 0 at 3: set
+  1e-30 then 1e-20 at 0: set
+  1e-30 then 1e-20 at 3: set
+  1e-20 then 1e-30 at 0: set
+  1e-20 then 1e-30 at 3: set
+  1 then 2 at 0: set
+  1 then 2 at 3: set
+  2 then 1 at 0: set
+  2 then 1 at 3: set
+  -1 then 1 at 0: set
+  -1 then 1 at 3: set
+  1e-07 then 2e-07 at 0: set
+  1e-07 then 2e-07 at 3: set
+  0.001 then 0.001 at 0: skipped
+  0.001 then 0.001 at 3: skipped
+  1e+30 then 1e+30 at 0: skipped
+  1e+30 then 1e+30 at 3: skipped
+  1e+30 then 1.00001e+30 at 0: set
+  1e+30 then 1.00001e+30 at 3: set
+  3f800000 -18: skipped
+  3f800000 -17: skipped
+  3f800000 -16: skipped
+  3f800000 -15: skipped
+  3f800000 -14: skipped
+  3f800000 -13: skipped
+  3f800000 -12: skipped
+  3f800000 -11: skipped
+  3f800000 -10: skipped
+  3f800000 -9: skipped
+  3f800000 -8: skipped
+  3f800000 -7: skipped
+  3f800000 -6: skipped
+  3f800000 -5: skipped
+  3f800000 +5: skipped
+  3f800000 +6: skipped
+  3f800000 +7: skipped
+  3f800000 +8: skipped
+  3f800000 +9: skipped
+  3f800000 +10: set
+  3f800000 +11: set
+  3f800000 +12: set
+  3f800000 +13: set
+  3f800000 +14: set
+  3f800000 +15: set
+  3f800000 +16: set
+  3f800000 +17: set
+  3f800000 +18: set
+  3fa00000 -18: set
+  3fa00000 -17: set
+  3fa00000 -16: set
+  3fa00000 -15: set
+  3fa00000 -14: set
+  3fa00000 -13: set
+  3fa00000 -12: skipped
+  3fa00000 -11: skipped
+  3fa00000 -10: skipped
+  3fa00000 -9: skipped
+  3fa00000 -8: skipped
+  3fa00000 -7: skipped
+  3fa00000 -6: skipped
+  3fa00000 -5: skipped
+  3fa00000 +5: skipped
+  3fa00000 +6: skipped
+  3fa00000 +7: skipped
+  3fa00000 +8: skipped
+  3fa00000 +9: skipped
+  3fa00000 +10: skipped
+  3fa00000 +11: skipped
+  3fa00000 +12: skipped
+  3fa00000 +13: set
+  3fa00000 +14: set
+  3fa00000 +15: set
+  3fa00000 +16: set
+  3fa00000 +17: set
+  3fa00000 +18: set
+  3fc00000 -18: set
+  3fc00000 -17: set
+  3fc00000 -16: set
+  3fc00000 -15: set
+  3fc00000 -14: skipped
+  3fc00000 -13: skipped
+  3fc00000 -12: skipped
+  3fc00000 -11: skipped
+  3fc00000 -10: skipped
+  3fc00000 -9: skipped
+  3fc00000 -8: skipped
+  3fc00000 -7: skipped
+  3fc00000 -6: skipped
+  3fc00000 -5: skipped
+  3fc00000 +5: skipped
+  3fc00000 +6: skipped
+  3fc00000 +7: skipped
+  3fc00000 +8: skipped
+  3fc00000 +9: skipped
+  3fc00000 +10: skipped
+  3fc00000 +11: skipped
+  3fc00000 +12: skipped
+  3fc00000 +13: skipped
+  3fc00000 +14: skipped
+  3fc00000 +15: set
+  3fc00000 +16: set
+  3fc00000 +17: set
+  3fc00000 +18: set
+  3ffffff0 -18: skipped
+  3ffffff0 -17: skipped
+  3ffffff0 -16: skipped
+  3ffffff0 -15: skipped
+  3ffffff0 -14: skipped
+  3ffffff0 -13: skipped
+  3ffffff0 -12: skipped
+  3ffffff0 -11: skipped
+  3ffffff0 -10: skipped
+  3ffffff0 -9: skipped
+  3ffffff0 -8: skipped
+  3ffffff0 -7: skipped
+  3ffffff0 -6: skipped
+  3ffffff0 -5: skipped
+  3ffffff0 +5: skipped
+  3ffffff0 +6: skipped
+  3ffffff0 +7: skipped
+  3ffffff0 +8: skipped
+  3ffffff0 +9: skipped
+  3ffffff0 +10: skipped
+  3ffffff0 +11: skipped
+  3ffffff0 +12: skipped
+  3ffffff0 +13: skipped
+  3ffffff0 +14: skipped
+  3ffffff0 +15: skipped
+  3ffffff0 +16: skipped
+  3ffffff0 +17: skipped
+  3ffffff0 +18: set
+  bf800000 -18: skipped
+  bf800000 -17: skipped
+  bf800000 -16: skipped
+  bf800000 -15: skipped
+  bf800000 -14: skipped
+  bf800000 -13: skipped
+  bf800000 -12: skipped
+  bf800000 -11: skipped
+  bf800000 -10: skipped
+  bf800000 -9: skipped
+  bf800000 -8: skipped
+  bf800000 -7: skipped
+  bf800000 -6: skipped
+  bf800000 -5: skipped
+  bf800000 +5: skipped
+  bf800000 +6: skipped
+  bf800000 +7: skipped
+  bf800000 +8: skipped
+  bf800000 +9: skipped
+  bf800000 +10: set
+  bf800000 +11: set
+  bf800000 +12: set
+  bf800000 +13: set
+  bf800000 +14: set
+  bf800000 +15: set
+  bf800000 +16: set
+  bf800000 +17: set
+  bf800000 +18: set
+  42c80000 -18: set
+  42c80000 -17: set
+  42c80000 -16: set
+  42c80000 -15: skipped
+  42c80000 -14: skipped
+  42c80000 -13: skipped
+  42c80000 -12: skipped
+  42c80000 -11: skipped
+  42c80000 -10: skipped
+  42c80000 -9: skipped
+  42c80000 -8: skipped
+  42c80000 -7: skipped
+  42c80000 -6: skipped
+  42c80000 -5: skipped
+  42c80000 +5: skipped
+  42c80000 +6: skipped
+  42c80000 +7: skipped
+  42c80000 +8: skipped
+  42c80000 +9: skipped
+  42c80000 +10: skipped
+  42c80000 +11: skipped
+  42c80000 +12: skipped
+  42c80000 +13: skipped
+  42c80000 +14: skipped
+  42c80000 +15: skipped
+  42c80000 +16: set
+  42c80000 +17: set
+  42c80000 +18: set
+done

@@ -1,0 +1,203 @@
+drawing
+  close 00000000
+  its target none
+  end 00000000
+  drawn 00000000, 64 red
+ended
+  end 00000000
+  close 00000000
+  its target none
+  drawn 00000000, 64 red
+drawing, clip open
+  close 88990016
+  its target none
+  end 88990016
+  drawn 88990016, 0 red
+ended, clip open
+  end 88990016
+  close 88990016
+  its target none
+  drawn 88990016, 0 red
+drawing, away
+  close 00000000
+  its target none
+  end 00000000
+  drawn 00000000, 64 red
+ended, away
+  end 00000000
+  close 00000000
+  its target none
+  drawn 00000000, 64 red
+drawing, clip open, away
+  close 88990016
+  its target none
+  end 88990016
+  drawn 88990016, 0 red
+ended, clip open, away
+  end 88990016
+  close 88990016
+  its target none
+  drawn 88990016, 0 red
+drawing, gone
+  close 88990001
+  drawn 88990001, 0 red
+ended, gone
+  end 00000000
+  close 00000000
+  drawn 00000000, 64 red
+drawing, clip open, gone
+  close 88990001
+  drawn 88990001, 0 red
+ended, clip open, gone
+  end 88990016
+  close 88990016
+  drawn 88990016, 0 red
+drawing, away, gone
+  close 88990001
+  drawn 88990001, 0 red
+ended, away, gone
+  end 00000000
+  close 00000000
+  drawn 00000000, 64 red
+drawing, clip open, away, gone
+  close 88990001
+  drawn 88990001, 0 red
+ended, clip open, away, gone
+  end 88990016
+  close 88990016
+  drawn 88990016, 0 red
+drawing, closed twice
+  close 00000000
+  again 88990001
+  its target none
+  end 00000000
+  drawn 88990001, 0 red
+ended, closed twice
+  end 00000000
+  close 00000000
+  again 88990001
+  its target none
+  drawn 88990001, 0 red
+drawing, clip open, closed twice
+  close 88990016
+  again 88990016
+  its target none
+  end 88990016
+  drawn 88990016, 0 red
+ended, clip open, closed twice
+  end 88990016
+  close 88990016
+  again 88990016
+  its target none
+  drawn 88990016, 0 red
+drawing, away, closed twice
+  close 00000000
+  again 88990001
+  its target none
+  end 00000000
+  drawn 88990001, 0 red
+ended, away, closed twice
+  end 00000000
+  close 00000000
+  again 88990001
+  its target none
+  drawn 88990001, 0 red
+drawing, clip open, away, closed twice
+  close 88990016
+  again 88990016
+  its target none
+  end 88990016
+  drawn 88990016, 0 red
+ended, clip open, away, closed twice
+  end 88990016
+  close 88990016
+  again 88990016
+  its target none
+  drawn 88990016, 0 red
+drawing, gone, closed twice
+  close 88990001
+  again 88990001
+  drawn 88990001, 0 red
+ended, gone, closed twice
+  end 00000000
+  close 00000000
+  again 88990001
+  drawn 88990001, 0 red
+drawing, clip open, gone, closed twice
+  close 88990001
+  again 88990001
+  drawn 88990001, 0 red
+ended, clip open, gone, closed twice
+  end 88990016
+  close 88990016
+  again 88990016
+  drawn 88990016, 0 red
+drawing, away, gone, closed twice
+  close 88990001
+  again 88990001
+  drawn 88990001, 0 red
+ended, away, gone, closed twice
+  end 00000000
+  close 00000000
+  again 88990001
+  drawn 88990001, 0 red
+drawing, clip open, away, gone, closed twice
+  close 88990001
+  again 88990001
+  drawn 88990001, 0 red
+ended, clip open, away, gone, closed twice
+  end 88990016
+  close 88990016
+  again 88990016
+  drawn 88990016, 0 red
+two contexts
+  first 00000000
+  second 00000000
+  close 00000000
+  first target none
+  second target none
+  drawn 00000000, 128 red
+  first draws into it again 88990001
+two contexts, first gone
+  first 00000000
+  second 00000000
+  close 00000000
+  second target none
+  drawn 00000000, 128 red
+two contexts, second gone
+  first 00000000
+  second 00000000
+  close 00000000
+  first target none
+  drawn 00000000, 128 red
+  first draws into it again 88990001
+two contexts, first gone, second gone
+  first 00000000
+  second 00000000
+  close 00000000
+  drawn 00000000, 128 red
+two contexts, closed while the second draws
+  first 00000000
+  close 00000000
+  first target none
+  second target none
+  end 00000000
+  drawn 00000000, 128 red
+  first draws into it again 88990001
+two contexts, first gone, closed while the second draws
+  first 00000000
+  close 00000000
+  second target none
+  end 00000000
+  drawn 00000000, 128 red
+two contexts, second gone, closed while the second draws
+  first 00000000
+  close 88990001
+  first target none
+  drawn 88990001, 0 red
+  first draws into it again 00000000
+two contexts, first gone, second gone, closed while the second draws
+  first 00000000
+  close 88990001
+  drawn 88990001, 0 red
+done

@@ -1,0 +1,105 @@
+own mode 0 option 0: 00000000 <stat 1>
+new size 00000000 10 pos 00000000 0 read 00000000 1 write 00000000 0 <stat 1>
+read 00000000 state 1 00000000 result 00000000 same [3/3 012] <seek 0 from 0 no answer> <read 3 at 0>
+their own place 3
+write 00000000 state 1 00000000 result 00000000 2 <seek 3 from 0 no answer> <write 2 at 3>
+ size 00000000 10 <stat 1> seek 00000000 put size 00000000 <size 8> input 00000000
+read input 00000000 state 1 00000000 result 00000000 same [3/3 2ab] <seek 2 from 0 no answer> <read 3 at 2>
+ output 00000000
+write output 00000000 state 1 00000000 result 00000000 2 <seek 5 from 0 no answer> <write 2 at 5>
+flush 00000000 state 1 00000000 result 00000000 1 <commit 0> <commit 0>
+ clone 00000000 1
+read the rest 00000000 state 1 00000000 result 00000000 same [8/30 012abcd7] <seek 0 from 0 no answer> <read 30 at 0>
+read at the end 00000000 state 1 00000000 result 00000000 same [0/4 ] <seek 8 from 0 no answer> <read 4 at 8>
+read clone 00000000 state 1 00000000 result 00000000 same [2/2 01] <seek 0 from 0 no answer> <read 2 at 0>
+close 00000000 [012abcd789]
+own mode 1 option 0: 00000000 <stat 1>
+new size 00000000 10 pos 00000000 0 read 00000000 1 write 00000000 0 <stat 1>
+read 00000000 state 1 00000000 result 00000000 same [3/3 012] <seek 0 from 0 no answer> <read 3 at 0>
+their own place 3
+write 00000000 state 1 00000000 result 00000000 2 <seek 3 from 0 no answer> <write 2 at 3>
+ size 00000000 10 <stat 1> seek 00000000 put size 00000000 <size 8> input 00000000
+read input 00000000 state 1 00000000 result 00000000 same [3/3 2ab] <seek 2 from 0 no answer> <read 3 at 2>
+ output 00000000
+write output 00000000 state 1 00000000 result 00000000 2 <seek 5 from 0 no answer> <write 2 at 5>
+flush 00000000 state 1 00000000 result 00000000 1 <commit 0> <commit 0>
+ clone 00000000 1
+read the rest 00000000 state 1 00000000 result 00000000 same [8/30 012abcd7] <seek 0 from 0 no answer> <read 30 at 0>
+read at the end 00000000 state 1 00000000 result 00000000 same [0/4 ] <seek 8 from 0 no answer> <read 4 at 8>
+read clone 00000000 state 1 00000000 result 00000000 same [2/2 01] <seek 0 from 0 no answer> <read 2 at 0>
+close 00000000 [012abcd789]
+own mode 2 option 0: 00000000 <stat 1>
+new size 00000000 10 pos 00000000 0 read 00000000 1 write 00000000 1 <stat 1>
+read 00000000 state 1 00000000 result 00000000 same [3/3 012] <seek 0 from 0 no answer> <read 3 at 0>
+their own place 3
+write 00000000 state 1 00000000 result 00000000 2 <seek 3 from 0 no answer> <write 2 at 3>
+ size 00000000 10 <stat 1> seek 00000000 put size 00000000 <size 8> input 00000000
+read input 00000000 state 1 00000000 result 00000000 same [3/3 2ab] <seek 2 from 0 no answer> <read 3 at 2>
+ output 00000000
+write output 00000000 state 1 00000000 result 00000000 2 <seek 5 from 0 no answer> <write 2 at 5>
+flush 00000000 state 1 00000000 result 00000000 1 <commit 0> <commit 0>
+ clone 00000000 1
+read the rest 00000000 state 1 00000000 result 00000000 same [8/30 012abcd7] <seek 0 from 0 no answer> <read 30 at 0>
+read at the end 00000000 state 1 00000000 result 00000000 same [0/4 ] <seek 8 from 0 no answer> <read 4 at 8>
+read clone 00000000 state 1 00000000 result 00000000 same [2/2 01] <seek 0 from 0 no answer> <read 2 at 0>
+close 00000000 [012abcd789]
+own mode 1012 option 0: 00000000 <stat 1>
+new size 00000000 10 pos 00000000 0 read 00000000 1 write 00000000 1 <stat 1>
+read 00000000 state 1 00000000 result 00000000 same [3/3 012] <seek 0 from 0 no answer> <read 3 at 0>
+their own place 3
+write 00000000 state 1 00000000 result 00000000 2 <seek 3 from 0 no answer> <write 2 at 3>
+ size 00000000 10 <stat 1> seek 00000000 put size 00000000 <size 8> input 00000000
+read input 00000000 state 1 00000000 result 00000000 same [3/3 2ab] <seek 2 from 0 no answer> <read 3 at 2>
+ output 00000000
+write output 00000000 state 1 00000000 result 00000000 2 <seek 5 from 0 no answer> <write 2 at 5>
+flush 00000000 state 1 00000000 result 00000000 1 <commit 0> <commit 0>
+ clone 00000000 1
+read the rest 00000000 state 1 00000000 result 00000000 same [8/30 012abcd7] <seek 0 from 0 no answer> <read 30 at 0>
+read at the end 00000000 state 1 00000000 result 00000000 same [0/4 ] <seek 8 from 0 no answer> <read 4 at 8>
+read clone 00000000 state 1 00000000 result 00000000 same [2/2 01] <seek 0 from 0 no answer> <read 2 at 0>
+close 00000000 [012abcd789]
+own mode 20 option 0: 00000000 <stat 1>
+new size 00000000 10 pos 00000000 0 read 00000000 1 write 00000000 0 <stat 1>
+read 00000000 state 1 00000000 result 00000000 same [3/3 012] <seek 0 from 0 no answer> <read 3 at 0>
+their own place 3
+write 00000000 state 1 00000000 result 00000000 2 <seek 3 from 0 no answer> <write 2 at 3>
+ size 00000000 10 <stat 1> seek 00000000 put size 00000000 <size 8> input 00000000
+read input 00000000 state 1 00000000 result 00000000 same [3/3 2ab] <seek 2 from 0 no answer> <read 3 at 2>
+ output 00000000
+write output 00000000 state 1 00000000 result 00000000 2 <seek 5 from 0 no answer> <write 2 at 5>
+flush 00000000 state 1 00000000 result 00000000 1 <commit 0> <commit 0>
+ clone 00000000 1
+read the rest 00000000 state 1 00000000 result 00000000 same [8/30 012abcd7] <seek 0 from 0 no answer> <read 30 at 0>
+read at the end 00000000 state 1 00000000 result 00000000 same [0/4 ] <seek 8 from 0 no answer> <read 4 at 8>
+read clone 00000000 state 1 00000000 result 00000000 same [2/2 01] <seek 0 from 0 no answer> <read 2 at 0>
+close 00000000 [012abcd789]
+own mode 2 option 1: 00000000 <stat 1>
+new size 00000000 10 pos 00000000 0 read 00000000 1 write 00000000 1 <stat 1>
+read 00000000 state 1 00000000 result 00000000 same [3/3 012] <seek 0 from 0 no answer> <read 3 at 0>
+their own place 3
+write 00000000 state 1 00000000 result 00000000 2 <seek 3 from 0 no answer> <write 2 at 3>
+ size 00000000 10 <stat 1> seek 00000000 put size 00000000 <size 8> input 00000000
+read input 00000000 state 1 00000000 result 00000000 same [3/3 2ab] <seek 2 from 0 no answer> <read 3 at 2>
+ output 00000000
+write output 00000000 state 1 00000000 result 00000000 2 <seek 5 from 0 no answer> <write 2 at 5>
+flush 00000000 state 1 00000000 result 00000000 1 <commit 0> <commit 0>
+ clone 00000000 1
+read the rest 00000000 state 1 00000000 result 00000000 same [8/30 012abcd7] <seek 0 from 0 no answer> <read 30 at 0>
+read at the end 00000000 state 1 00000000 result 00000000 same [0/4 ] <seek 8 from 0 no answer> <read 4 at 8>
+read clone 00000000 state 1 00000000 result 00000000 same [2/2 01] <seek 0 from 0 no answer> <read 2 at 0>
+close 00000000 [012abcd789]
+own mode 2 option 0 no clone: 00000000 <stat 1>
+new size 00000000 10 pos 00000000 0 read 00000000 1 write 00000000 1 <stat 1>
+read 00000000 state 1 00000000 result 00000000 same [3/3 012] <seek 0 from 0 no answer> <read 3 at 0>
+their own place 3
+write 00000000 state 1 00000000 result 00000000 2 <seek 3 from 0 no answer> <write 2 at 3>
+ size 00000000 10 <stat 1> seek 00000000 put size 00000000 <size 8> input 00000000
+read input 00000000 state 1 00000000 result 00000000 same [3/3 2ab] <seek 2 from 0 no answer> <read 3 at 2>
+ output 00000000
+write output 00000000 state 1 00000000 result 00000000 2 <seek 5 from 0 no answer> <write 2 at 5>
+flush 00000000 state 1 00000000 result 00000000 1 <commit 0> <commit 0>
+ clone 00000000 1
+read the rest 00000000 state 1 00000000 result 00000000 same [8/30 012abcd7] <seek 0 from 0 no answer> <read 30 at 0>
+read at the end 00000000 state 1 00000000 result 00000000 same [0/4 ] <seek 8 from 0 no answer> <read 4 at 8>
+read clone 00000000 state 1 00000000 result 00000000 same [2/2 01] <seek 0 from 0 no answer> <read 2 at 0>
+close 00000000 [012abcd789]

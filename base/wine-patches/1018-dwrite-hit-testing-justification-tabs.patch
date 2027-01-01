@@ -1,0 +1,1092 @@
+From: Keainie contributors
+Subject: [PATCH] dwrite：点在哪个字上、两端对齐、制表符、长词断行、混排的先后
+
+HitTestPoint、HitTestTextPosition、HitTestTextRange 以前是空的；两端对齐和它底下的三个函数（GetJustificationOpportunities、
+JustifyGlyphAdvances、GetJustifiedGlyphs）也是。照 Windows Server 2022、2025 的答案写：twenty/hittest.cpp、twenty/justify.cpp。
+一行里左右两种方向的段照 UAX #9 的 L2 重排；制表符撑到下一个停靠位；一个词比一行还长就从装不下的那个字断开；
+看不见的字用正文自己的字体，行高不因为它们变。阿拉伯文的拉长线还不插。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dwrite/analyzer.c
++++ b/dlls/dwrite/analyzer.c
+@@ -21,6 +21,7 @@
+ 
+ #define COBJMACROS
+ 
++#include <float.h>
+ #include <math.h>
+ 
+ #include "dwrite_private.h"
+@@ -712,6 +713,9 @@
+ {
+     size_t i, j;
+ 
++    /* justify map：系统那张表里没有控制符，替它的字体碰巧有也不算。 */
++    if (request->data == &system_fallback && ((ch < 0x20 && ch != 0xc && ch != 0xd && ch != 0x1d) || (ch >= 0x7f && ch <= 0x9f)))
++        return NULL;
+     for (i = 0; i < request->data->count; ++i)
+     {
+         const struct fallback_mapping *mapping = &request->data->mappings[i];
+@@ -2319,23 +2323,187 @@
+ 
+     return hr;
+ }
++
++/* justify classes：每个字能撑多少、收多少、谁先谁后。数照字号算，种类照文字的公开属性（DWRITE_SCRIPT_PROPERTIES）。 */
++enum justify_class
++{
++    JUSTIFY_NONE,
++    JUSTIFY_MARK,
++    JUSTIFY_LETTER,
++    JUSTIFY_BLOCK,
++    JUSTIFY_BLANK,
++    JUSTIFY_FIXED_BLANK,
++    JUSTIFY_WIDE_BLANK,
++};
+ 
++static enum justify_class get_justify_class(UINT32 ch)
++{
++    /* 照这个字自己的文字种类：汉字中间的顿号算字母那一类。 */
++    unsigned int script = get_char_script(ch);
++    const DWRITE_SCRIPT_PROPERTIES *props = &dwritescripts_properties[script].props;
++
++    if ((ch >= 0x9 && ch <= 0xd) || ch == 0x20 || ch == 0x85 || ch == 0xa0 || ch == 0x1680 || ch == 0x2028
++            || ch == 0x2029 || ch == 0x202f || ch == 0x205f) return JUSTIFY_BLANK;
++    if (ch >= 0x2000 && ch <= 0x200a) return JUSTIFY_FIXED_BLANK;
++    if (ch == 0x3000) return JUSTIFY_WIDE_BLANK;
++    if ((ch >= 0x200b && ch <= 0x200f) || script == Script_Inherited) return JUSTIFY_MARK;
++    /* 数字在哪种文字里都算字母那一类 */
++    if (get_table_entry_32(wine_linebreak_table, ch) == b_NU) return JUSTIFY_LETTER;
++    if (!props->isDiscreteWriting || props->isCursiveWriting || props->isConnectedWriting) return JUSTIFY_NONE;
++    if (props->isBlockWriting || props->isDistributedWithinCluster) return JUSTIFY_BLOCK;
++    return JUSTIFY_LETTER;
++}
++
++HRESULT get_justification_opportunities(IDWriteFontFace *face, float em, UINT32 length, UINT32 glyph_count,
++        const WCHAR *text, const UINT16 *clustermap, const DWRITE_SHAPING_GLYPH_PROPERTIES *props,
++        DWRITE_JUSTIFICATION_OPPORTUNITY *jo)
++{
++    static const UINT32 blank = ' ';
++    float space = em / 4.0f;
++    DWRITE_GLYPH_METRICS gm;
++    DWRITE_FONT_METRICS fm;
++    UINT32 i, next, g, end;
++    UINT16 glyph = 0;
++
++    if (SUCCEEDED(IDWriteFontFace_GetGlyphIndices(face, &blank, 1, &glyph)) && glyph
++            && SUCCEEDED(IDWriteFontFace_GetDesignGlyphMetrics(face, &glyph, 1, &gm, FALSE)))
++    {
++        IDWriteFontFace_GetMetrics(face, &fm);
++        space = min(space, gm.advanceWidth * em / fm.designUnitsPerEm / 2.0f);
++    }
++
++    memset(jo, 0, glyph_count * sizeof(*jo));
++    for (i = 0; i < length; i = next)
++    {
++        UINT32 ch = text[i];
++        enum justify_class class;
++
++        if (IS_HIGH_SURROGATE(text[i]) && i + 1 < length && IS_LOW_SURROGATE(text[i + 1]))
++            ch = 0x10000 + ((ch - 0xd800) << 10) + text[i + 1] - 0xdc00;
++        for (next = i + 1; next < length && clustermap[next] == clustermap[i]; ++next) {}
++        g = clustermap[i];
++        end = next < length ? clustermap[next] : glyph_count;
++        if (g >= glyph_count || end > glyph_count || g >= end) continue;
++
++        class = get_justify_class(ch);
++        if (props && props[g].isZeroWidthSpace) class = JUSTIFY_MARK;
++        for (; g < end; ++g)
++        {
++            DWRITE_JUSTIFICATION_OPPORTUNITY *o = &jo[g];
++
++            if (class == JUSTIFY_MARK) continue;
++            o->applyToTrailingEdge = g + 1 == end;
++            if (class == JUSTIFY_FIXED_BLANK) continue;
++            if (class == JUSTIFY_BLANK || class == JUSTIFY_WIDE_BLANK)
++            {
++                o->compressionMaximum = space;
++                o->compressionPriority = 2;
++                if (class == JUSTIFY_WIDE_BLANK) continue;
++                o->expansionMaximum = em / 2.0f;
++                o->expansionPriority = 2;
++                o->allowResidualExpansion = TRUE;
++                continue;
++            }
++            /* 泰文那一类一个字簇里的字形也能拉开。 */
++            if (dwritescripts_properties[get_char_script(ch)].props.isDistributedWithinCluster)
++                o->applyToLeadingEdge = o->applyToTrailingEdge = TRUE;
++            else o->applyToLeadingEdge = g == clustermap[i];
++            if (class == JUSTIFY_NONE) continue;
++            o->expansionMaximum = em / (class == JUSTIFY_BLOCK ? 4.0f : 8.0f);
++            o->expansionPriority = class == JUSTIFY_BLOCK ? 2 : 3;
++            o->allowResidualExpansion = class == JUSTIFY_BLOCK;
++            o->compressionMaximum = em / 32.0f;
++            o->compressionPriority = 2;
++        }
++    }
++    return S_OK;
++}
++
++/* justify spread、least：照先后一批一批撑，同一批按各自能撑的多少分；分到的不够它的起码就不撑，留给下一批。
++   都撑满了还有剩的，给允许再撑的每条边平分。收也一样，收到头为止（允许再收的平分）。 */
++HRESULT justify_glyph_advances(float extra, UINT32 count, const DWRITE_JUSTIFICATION_OPPORTUNITY *jo, const float *advances,
++        const DWRITE_GLYPH_OFFSET *offsets, float *out_advances, DWRITE_GLYPH_OFFSET *out_offsets)
++{
++    BOOL expand = extra > 0.0f;
++    unsigned int priority, highest = 0;
++    float left = fabsf(extra), *grow;
++    UINT32 i;
++
++    if (!(grow = calloc(count, sizeof(*grow)))) return E_OUTOFMEMORY;
++    for (i = 0; i < count; ++i) highest = max(highest, expand ? jo[i].expansionPriority : jo[i].compressionPriority);
++
++    for (priority = 1; priority <= highest && left > 0.0f; ++priority)
++    {
++        unsigned int endless = 0;
++        float room = 0.0f, used = 0.0f, scale;
++
++        for (i = 0; i < count; ++i)
++        {
++            float most = expand ? jo[i].expansionMaximum : jo[i].compressionMaximum;
++            unsigned int edges = jo[i].applyToLeadingEdge + jo[i].applyToTrailingEdge;
++            if ((expand ? jo[i].expansionPriority : jo[i].compressionPriority) != priority) continue;
++            if (isinf(most) || most > FLT_MAX / 4) endless += edges;
++            else room += most * edges;
++        }
++        scale = endless ? left / endless : room > 0.0f ? min(1.0f, left / room) : 0.0f;
++        for (i = 0; i < count; ++i)
++        {
++            float most = expand ? jo[i].expansionMaximum : jo[i].compressionMaximum, share;
++            if ((expand ? jo[i].expansionPriority : jo[i].compressionPriority) != priority) continue;
++            if (isinf(most) || most > FLT_MAX / 4) share = scale;
++            else share = endless ? 0.0f : most * scale;
++            if (expand && share < jo[i].expansionMinimum) continue;
++            grow[i] = share;
++            used += share * (jo[i].applyToLeadingEdge + jo[i].applyToTrailingEdge);
++        }
++        left = max(0.0f, left - used);
++    }
++    if (left > 0.001f)
++    {
++        unsigned int edges = 0;
++        for (i = 0; i < count; ++i)
++            if (expand ? jo[i].allowResidualExpansion : jo[i].allowResidualCompression)
++                edges += jo[i].applyToLeadingEdge + jo[i].applyToTrailingEdge;
++        for (i = 0; i < count; ++i)
++            if (edges && (expand ? jo[i].allowResidualExpansion : jo[i].allowResidualCompression)) grow[i] += left / edges;
++    }
++    for (i = 0; i < count; ++i)
++    {
++        float by = expand ? grow[i] : -grow[i];
++        out_offsets[i] = offsets[i];
++        if (jo[i].applyToLeadingEdge) out_offsets[i].advanceOffset += by;
++        out_advances[i] = advances[i] + by * (jo[i].applyToLeadingEdge + jo[i].applyToTrailingEdge);
++    }
++    free(grow);
++    return S_OK;
++}
++
+ static HRESULT WINAPI dwritetextanalyzer1_GetJustificationOpportunities(IDWriteTextAnalyzer2 *iface,
+     IDWriteFontFace *face, FLOAT font_em_size, DWRITE_SCRIPT_ANALYSIS sa, UINT32 length, UINT32 glyph_count,
+     const WCHAR *text, const UINT16 *clustermap, const DWRITE_SHAPING_GLYPH_PROPERTIES *prop, DWRITE_JUSTIFICATION_OPPORTUNITY *jo)
+ {
+-    FIXME("(%p %.2f %u %u %u %s %p %p %p): stub\n", face, font_em_size, sa.script, length, glyph_count,
+-        debugstr_wn(text, length), clustermap, prop, jo);
+-    return E_NOTIMPL;
++    TRACE("%p, %p, %.8e, %u, %u, %u, %s, %p, %p, %p.\n", iface, face, font_em_size, sa.script, length, glyph_count,
++            debugstr_wn(text, length), clustermap, prop, jo);
++
++    if (!face || !text || !clustermap || !prop || !jo) return E_INVALIDARG;
++
++    return get_justification_opportunities(face, font_em_size, length, glyph_count, text, clustermap, prop, jo);
+ }
+ 
+ static HRESULT WINAPI dwritetextanalyzer1_JustifyGlyphAdvances(IDWriteTextAnalyzer2 *iface,
+     FLOAT width, UINT32 glyph_count, const DWRITE_JUSTIFICATION_OPPORTUNITY *jo, const FLOAT *advances,
+     const DWRITE_GLYPH_OFFSET *offsets, FLOAT *justifiedadvances, DWRITE_GLYPH_OFFSET *justifiedoffsets)
+ {
+-    FIXME("(%.2f %u %p %p %p %p %p): stub\n", width, glyph_count, jo, advances, offsets, justifiedadvances,
+-        justifiedoffsets);
+-    return E_NOTIMPL;
++    float natural = 0.0f;
++    UINT32 i;
++
++    TRACE("%p, %.8e, %u, %p, %p, %p, %p, %p.\n", iface, width, glyph_count, jo, advances, offsets, justifiedadvances,
++            justifiedoffsets);
++
++    if (width < 0.0f || !jo || !advances || !offsets || !justifiedadvances || !justifiedoffsets) return E_INVALIDARG;
++
++    for (i = 0; i < glyph_count; ++i) natural += advances[i];
++    return justify_glyph_advances(width - natural, glyph_count, jo, advances, offsets, justifiedadvances, justifiedoffsets);
+ }
+ 
+ static HRESULT WINAPI dwritetextanalyzer1_GetJustifiedGlyphs(IDWriteTextAnalyzer2 *iface,
+@@ -2345,10 +2513,19 @@
+     const DWRITE_SHAPING_GLYPH_PROPERTIES *prop, UINT32 *actual_count, UINT16 *modified_clustermap,
+     UINT16 *modified_indices, FLOAT *modified_advances, DWRITE_GLYPH_OFFSET *modified_offsets)
+ {
+-    FIXME("(%p %.2f %u %u %u %u %p %p %p %p %p %p %p %p %p %p %p): stub\n", face, font_em_size, sa.script,
+-        length, glyph_count, max_glyphcount, clustermap, indices, advances, justifiedadvances, justifiedoffsets,
+-        prop, actual_count, modified_clustermap, modified_indices, modified_advances, modified_offsets);
+-    return E_NOTIMPL;
++    TRACE("%p, %p, %.8e, %u, %u, %u, %u.\n", iface, face, font_em_size, sa.script, length, glyph_count, max_glyphcount);
++
++    /* 阿拉伯文要插拉长线，这里还不插：撑开的地方空着，别的文字不用加字形。 */
++    if (sa.script <= Script_LastId && dwritescripts_properties[sa.script].props.isCursiveWriting)
++        FIXME("Kashidas are not added.\n");
++
++    *actual_count = glyph_count;
++    if (max_glyphcount < glyph_count) return E_NOT_SUFFICIENT_BUFFER;
++    if (modified_clustermap) memcpy(modified_clustermap, clustermap, length * sizeof(*clustermap));
++    memcpy(modified_indices, indices, glyph_count * sizeof(*indices));
++    memcpy(modified_advances, justifiedadvances, glyph_count * sizeof(*justifiedadvances));
++    memcpy(modified_offsets, justifiedoffsets, glyph_count * sizeof(*justifiedoffsets));
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI dwritetextanalyzer2_GetGlyphOrientationTransform(IDWriteTextAnalyzer2 *iface,
+@@ -2987,6 +3164,8 @@
+     TRACE("%p, %p, %u, %u, %p, %s, %u, %u, %u, %p, %p, %p.\n", iface, source, position, length,
+         basecollection, debugstr_w(basefamily), weight, style, stretch, mapped_length, ret_font, scale);
+ 
++    /* justify map：没给字体集，正文的字体名就不算数。 */
++    if (!basecollection) basefamily = NULL;
+     return fallback_map(fallback, source, position, length, basecollection, basefamily, &look, mapped_length, ret_font, scale);
+ }
+ 
+--- a/dlls/dwrite/dwrite_private.h
++++ b/dlls/dwrite/dwrite_private.h
+@@ -336,6 +336,11 @@
+         IDWriteFontCollection **collection);
+ extern HRESULT get_eudc_fontcollection(IDWriteFactory7 *factory, IDWriteFontCollection3 **collection);
+ extern IDWriteTextAnalyzer2 *get_text_analyzer(void);
++extern HRESULT get_justification_opportunities(IDWriteFontFace *face, float em, UINT32 length,
++        UINT32 glyph_count, const WCHAR *text, const UINT16 *clustermap, const DWRITE_SHAPING_GLYPH_PROPERTIES *props,
++        DWRITE_JUSTIFICATION_OPPORTUNITY *jo);
++extern HRESULT justify_glyph_advances(float extra, UINT32 count, const DWRITE_JUSTIFICATION_OPPORTUNITY *jo,
++        const float *advances, const DWRITE_GLYPH_OFFSET *offsets, float *out_advances, DWRITE_GLYPH_OFFSET *out_offsets);
+ extern HRESULT create_font_file(IDWriteFontFileLoader *loader, const void *reference_key, UINT32 key_size, IDWriteFontFile **font_file);
+ extern void    init_local_fontfile_loader(void);
+ extern IDWriteFontFileLoader *get_local_fontfile_loader(void);
+--- a/dlls/dwrite/layout.c
++++ b/dlls/dwrite/layout.c
+@@ -142,6 +142,8 @@
+     UINT16 *clustermap;
+     FLOAT  *advances;
+     DWRITE_GLYPH_OFFSET *offsets;
++    FLOAT *plain_advances; /* 两端对齐摊开以前的，没摊开过就是空 */
++    DWRITE_GLYPH_OFFSET *plain_offsets;
+     UINT32 glyphcount; /* actual glyph count after shaping, not necessarily the same as reported to Draw() */
+ };
+ 
+@@ -217,6 +219,7 @@
+     RECOMPUTE_MINIMAL_WIDTH       = 1 << 1,
+     RECOMPUTE_LINES               = 1 << 2,
+     RECOMPUTE_OVERHANGS           = 1 << 3,
++    RECOMPUTE_HIT_CELLS           = 1 << 4,
+     RECOMPUTE_LINES_AND_OVERHANGS = RECOMPUTE_LINES | RECOMPUTE_OVERHANGS,
+     RECOMPUTE_EVERYTHING          = 0xffff
+ };
+@@ -255,6 +258,10 @@
+     struct list underlines;
+     struct list strikethrough;
+     USHORT recompute;
++
++    /* 点在哪个字上，照字的先后一格一格记着，见 layout_get_hit_cells() */
++    struct hit_cell *hit_cells;
++    UINT32 hit_cell_count;
+ 
+     DWRITE_LINE_BREAKPOINT *nominal_breakpoints;
+     DWRITE_LINE_BREAKPOINT *actual_breakpoints;
+@@ -351,6 +358,8 @@
+             free(cur->u.regular.glyphs);
+             free(cur->u.regular.clustermap);
+             free(cur->u.regular.advances);
++            free(cur->u.regular.plain_advances);
++            free(cur->u.regular.plain_offsets);
+             free(cur->u.regular.offsets);
+         }
+         free(cur);
+@@ -855,17 +864,12 @@
+         if (r->kind == LAYOUT_RUN_INLINE)
+             continue;
+ 
+-        /* For textual runs use both custom and system fallback. For non-visual ones only use the system fallback,
+-           and no hard-coded names in assumption that support for missing control characters could be easily
+-           added to bundled fonts. */
++        /* For textual runs use both custom and system fallback. justify lines：看不见的字（换行、零宽那些）一律用正文自己的字体，
++           行高不会因为它们变。 */
+ 
+         if (run->sa.shapes == DWRITE_SCRIPT_SHAPES_NO_VISUAL)
+         {
+-            if (FAILED(hr = layout_map_run_characters(layout, r, system_fallback, &remaining)))
+-            {
+-                WARN("Failed to map fonts for non-visual run, hr %#lx.\n", hr);
+-                break;
+-            }
++            remaining = r;
+         }
+         else
+         {
+@@ -1421,6 +1425,71 @@
+     }
+     else
+         IDWriteFontFace_GetMetrics(erun->run->u.regular.run.fontFace, metrics);
++}
++
++/* hittest mixed、rtl：一行里的各段照 UAX #9 的 L2 重排。段里的字本来就照自己的方向画。 */
++struct line_item
++{
++    struct layout_effective_run *run;
++    struct layout_effective_inline *object;
++    unsigned int level;
++    float width;
++};
++
++static void layout_order_line(struct dwrite_textlayout *layout, UINT32 line)
++{
++    unsigned int base = layout->format.readingdir == DWRITE_READING_DIRECTION_RIGHT_TO_LEFT;
++    unsigned int count = 0, i, j, k, high = 0, low = ~0u;
++    struct layout_effective_inline *in;
++    struct layout_effective_run *run;
++    struct line_item *items, item;
++    BOOL mixed = FALSE;
++    float x, total = 0.0f;
++
++    LIST_FOR_EACH_ENTRY(run, &layout->eruns, struct layout_effective_run, entry)
++        if (run->line == line) { ++count; mixed |= run->run->u.regular.run.bidiLevel != base; }
++    LIST_FOR_EACH_ENTRY(in, &layout->inlineobjects, struct layout_effective_inline, entry) if (in->line == line) ++count;
++    if (!mixed || count < 2 || !(items = calloc(count, sizeof(*items)))) return;
++
++    /* 两张表各自照先后，合到一起看这时的位置：还没重排，离行头越远越靠后。 */
++    i = 0;
++    LIST_FOR_EACH_ENTRY(run, &layout->eruns, struct layout_effective_run, entry)
++        if (run->line == line) items[i++] = (struct line_item){run, NULL, run->run->u.regular.run.bidiLevel, run->width};
++    LIST_FOR_EACH_ENTRY(in, &layout->inlineobjects, struct layout_effective_inline, entry)
++    {
++        float at;
++        if (in->line != line) continue;
++        at = in->origin.x;
++        for (j = i; j; --j)
++        {
++            float other = items[j - 1].run ? items[j - 1].run->origin.x - (is_run_rtl(items[j - 1].run) ? items[j - 1].width : 0.0f)
++                    : items[j - 1].object->origin.x;
++            if (base ? other >= at : other <= at) break;
++            items[j] = items[j - 1];
++        }
++        items[j] = (struct line_item){NULL, in, base, in->width};
++        ++i;
++    }
++    for (i = 0; i < count; ++i)
++    {
++        high = max(high, items[i].level);
++        if (items[i].level & 1) low = min(low, items[i].level);
++        total += items[i].width;
++    }
++    for (; high && high >= low; --high)
++        for (i = 0; i < count; i = j + 1)
++        {
++            for (j = i; j < count && items[j].level >= high; ++j) {}
++            for (k = 0; k < (j - i) / 2; ++k) { item = items[i + k]; items[i + k] = items[j - 1 - k]; items[j - 1 - k] = item; }
++        }
++    x = base ? layout->metrics.layoutWidth - total : 0.0f;
++    for (i = 0; i < count; ++i)
++    {
++        if (items[i].run) items[i].run->origin.x = is_run_rtl(items[i].run) ? x + items[i].width : x;
++        else items[i].object->origin.x = x;
++        x += items[i].width;
++    }
++    free(items);
+ }
+ 
+ /* Effective run is built from consecutive clusters of a single nominal run, 'first_cluster' is 0 based cluster index,
+@@ -1699,7 +1768,7 @@
+         inrun = layout_get_next_inline_run(layout, inrun);
+     }
+ 
+-    layout->metrics.left = is_rtl ? layout->metrics.layoutWidth - layout->metrics.width : 0.0f;
++    layout->metrics.left = is_rtl ? layout->metrics.layoutWidth - layout->metrics.widthIncludingTrailingWhitespace : 0.0f;
+ }
+ 
+ static void layout_apply_trailing_alignment(struct dwrite_textlayout *layout)
+@@ -1785,6 +1854,7 @@
+     switch (layout->format.textalignment)
+     {
+     case DWRITE_TEXT_ALIGNMENT_LEADING:
++    case DWRITE_TEXT_ALIGNMENT_JUSTIFIED: /* 字距在分行的时候摊开，layout_justify_line() */
+         layout_apply_leading_alignment(layout);
+         break;
+     case DWRITE_TEXT_ALIGNMENT_TRAILING:
+@@ -1793,9 +1863,6 @@
+     case DWRITE_TEXT_ALIGNMENT_CENTER:
+         layout_apply_centered_alignment(layout);
+         break;
+-    case DWRITE_TEXT_ALIGNMENT_JUSTIFIED:
+-        FIXME("alignment %d not implemented\n", layout->format.textalignment);
+-        break;
+     default:
+         ;
+     }
+@@ -1994,6 +2061,151 @@
+     return layout_set_line_metrics(layout, &metrics);
+ }
+ 
++/* 字距改过以后，这一段从 cluster 起的字簇宽度重算。 */
++static void layout_set_cluster_widths(struct dwrite_textlayout *layout, UINT32 cluster)
++{
++    const struct layout_run *r = layout->clusters[cluster].run;
++    const struct regular_layout_run *run = &r->u.regular;
++
++    for (; cluster < layout->cluster_count && layout->clusters[cluster].run == r; ++cluster)
++    {
++        UINT32 stop = layout->clusters[cluster].position + layout->clustermetrics[cluster].length;
++        UINT32 g = run->clustermap[layout->clusters[cluster].position];
++        UINT32 end = stop < run->descr.stringLength ? run->clustermap[stop] : run->glyphcount;
++        float width = 0.0f;
++        for (; g < end; ++g) width += run->advances[g];
++        layout->clustermetrics[cluster].width = width;
++    }
++}
++
++static BOOL is_tab_cluster(const struct dwrite_textlayout *layout, UINT32 cluster)
++{
++    const struct layout_cluster *c = &layout->clusters[cluster];
++
++    return c->run->kind != LAYOUT_RUN_INLINE && layout->str[c->run->start_position + c->position] == '\t';
++}
++
++/* justify lines：制表符一直撑到下一个停靠位，正好停在位子上就到再下一个。 */
++static void layout_set_tab_width(struct dwrite_textlayout *layout, UINT32 cluster, float width)
++{
++    struct regular_layout_run *run = &((struct layout_run *)layout->clusters[cluster].run)->u.regular;
++    float stop = layout->format.tabstop, tab = (floorf(width / stop + 0.0001f) + 1.0f) * stop - width;
++    UINT32 position = layout->clusters[cluster].position;
++
++    if (run->glyphcount > run->clustermap[position]) run->advances[run->clustermap[position]] = tab;
++    layout->clustermetrics[cluster].width = tab;
++}
++
++/* 一行两端对齐：只动这一行的字距，原来的留着，下次分行以前还回去。justify layout */
++static void layout_restore_advances(struct dwrite_textlayout *layout)
++{
++    struct layout_run *r;
++    UINT32 cluster;
++
++    LIST_FOR_EACH_ENTRY(r, &layout->runs, struct layout_run, entry)
++    {
++        struct regular_layout_run *run = &r->u.regular;
++
++        if (r->kind == LAYOUT_RUN_INLINE || !run->plain_advances) continue;
++        memcpy(run->advances, run->plain_advances, run->glyphcount * sizeof(*run->advances));
++        memcpy(run->offsets, run->plain_offsets, run->glyphcount * sizeof(*run->offsets));
++        for (cluster = 0; cluster < layout->cluster_count && layout->clusters[cluster].run != r; ++cluster) {}
++        if (cluster < layout->cluster_count) layout_set_cluster_widths(layout, cluster);
++        free(run->plain_advances);
++        free(run->plain_offsets);
++        run->plain_advances = NULL;
++        run->plain_offsets = NULL;
++    }
++}
++
++static void layout_justify_line(struct dwrite_textlayout *layout, UINT32 first, UINT32 last)
++{
++    const DWRITE_CLUSTER_METRICS *metrics = layout->clustermetrics;
++    DWRITE_JUSTIFICATION_OPPORTUNITY *jo = NULL;
++    DWRITE_GLYPH_OFFSET *offsets = NULL;
++    float *advances = NULL, extra;
++    UINT32 cluster, end, count = 0, n, capacity = 0, g0, g1;
++
++    /* 最后一行、自己换行的一行不摊开。 */
++    if (last + 1 >= layout->cluster_count || metrics[last].isNewline) return;
++    while (last > first && metrics[last].isWhitespace && !is_tab_cluster(layout, last)) --last;
++    extra = layout->metrics.layoutWidth - get_cluster_range_width(layout, first, last + 1);
++    if (!(extra > 0.0f)) return;
++    /* 制表符定好的位置不动，只摊它后面的。 */
++    for (cluster = last; cluster > first; --cluster)
++        if (is_tab_cluster(layout, cluster)) { first = cluster + 1; break; }
++
++    for (cluster = first; cluster <= last; cluster = end)
++    {
++        const struct layout_run *r = layout->clusters[cluster].run;
++        for (end = cluster + 1; end <= last && layout->clusters[end].run == r; ++end) {}
++        if (r->kind != LAYOUT_RUN_INLINE) capacity += r->u.regular.glyphcount;
++    }
++    if (!capacity) return;
++    jo = calloc(capacity, sizeof(*jo));
++    advances = calloc(capacity, sizeof(*advances));
++    offsets = calloc(capacity, sizeof(*offsets));
++    if (!jo || !advances || !offsets) goto done;
++
++    /* 两遍：先把这一行的字形拢到一起算，再写回各段。 */
++    for (n = 0; n < 2; ++n)
++    {
++        count = 0;
++        for (cluster = first; cluster <= last; cluster = end)
++        {
++            struct layout_run *r = (struct layout_run *)layout->clusters[cluster].run;
++            struct regular_layout_run *run = &r->u.regular;
++            UINT32 stop;
++
++            for (end = cluster + 1; end <= last && layout->clusters[end].run == r; ++end) {}
++            if (r->kind == LAYOUT_RUN_INLINE || !run->glyphcount) continue;
++            g0 = run->clustermap[layout->clusters[cluster].position];
++            stop = layout->clusters[end - 1].position + metrics[end - 1].length;
++            g1 = stop < run->descr.stringLength ? run->clustermap[stop] : run->glyphcount;
++            if (g1 <= g0) continue;
++            if (!n)
++            {
++                DWRITE_JUSTIFICATION_OPPORTUNITY *all = calloc(run->glyphcount, sizeof(*all));
++                if (!all) goto done;
++                get_justification_opportunities(run->run.fontFace, run->run.fontEmSize, run->descr.stringLength,
++                        run->glyphcount, run->descr.string, run->clustermap, NULL, all);
++                memcpy(jo + count, all + g0, (g1 - g0) * sizeof(*jo));
++                free(all);
++                memcpy(advances + count, run->advances + g0, (g1 - g0) * sizeof(*advances));
++                memcpy(offsets + count, run->offsets + g0, (g1 - g0) * sizeof(*offsets));
++            }
++            else
++            {
++                if (!run->plain_advances)
++                {
++                    float *plain = malloc(run->glyphcount * sizeof(*plain));
++                    DWRITE_GLYPH_OFFSET *plain_offsets = malloc(run->glyphcount * sizeof(*plain_offsets));
++                    if (!plain || !plain_offsets) { free(plain); free(plain_offsets); goto done; }
++                    memcpy(plain, run->advances, run->glyphcount * sizeof(*plain));
++                    memcpy(plain_offsets, run->offsets, run->glyphcount * sizeof(*plain_offsets));
++                    run->plain_advances = plain;
++                    run->plain_offsets = plain_offsets;
++                }
++                memcpy(run->advances + g0, advances + count, (g1 - g0) * sizeof(*advances));
++                memcpy(run->offsets + g0, offsets + count, (g1 - g0) * sizeof(*offsets));
++                layout_set_cluster_widths(layout, cluster);
++            }
++            count += g1 - g0;
++        }
++        if (!n)
++        {
++            if (!count) goto done;
++            jo[0].applyToLeadingEdge = FALSE;
++            jo[count - 1].applyToTrailingEdge = FALSE;
++            if (FAILED(justify_glyph_advances(extra, count, jo, advances, offsets, advances, offsets))) goto done;
++        }
++    }
++done:
++    free(jo);
++    free(advances);
++    free(offsets);
++}
++
+ static void layout_add_line(struct dwrite_textlayout *layout, UINT32 first_cluster, UINT32 last_cluster,
+         UINT32 *textpos)
+ {
+@@ -2017,7 +2229,7 @@
+ 
+         /* This also filters out clusters added from inline objects, those are never
+            treated as a white space. */
+-        if (!cluster->isWhitespace)
++        if (!cluster->isWhitespace || is_tab_cluster(layout, index))
+             break;
+ 
+         /* Every isNewline cluster is also isWhitespace, but not every
+@@ -2039,16 +2251,20 @@
+ 
+     /* Ignore trailing whitespaces */
+     while (last_cluster > first_cluster) {
+-        if (!layout->clustermetrics[last_cluster].isWhitespace)
++        if (!layout->clustermetrics[last_cluster].isWhitespace || is_tab_cluster(layout, last_cluster))
+             break;
+ 
+         last_cluster--;
+     }
+ 
+     /* Does not include trailing space width */
+-    if (!layout->clustermetrics[last_cluster].isWhitespace)
++    if (!layout->clustermetrics[last_cluster].isWhitespace || is_tab_cluster(layout, last_cluster))
+         width = get_cluster_range_width(layout, first_cluster, last_cluster + 1);
+ 
++    /* 摊开到正好这么宽，加起来的零头不算超出。 */
++    if (layout->format.textalignment == DWRITE_TEXT_ALIGNMENT_JUSTIFIED && width > layout->metrics.layoutWidth
++            && width < layout->metrics.layoutWidth + 0.01f) width = layout->metrics.layoutWidth;
++
+     /* Append trimming run if necessary */
+     if (width > layout->metrics.layoutWidth && layout->format.trimmingsign != NULL &&
+             layout->format.trimming.granularity != DWRITE_TRIMMING_GRANULARITY_NONE) {
+@@ -2148,6 +2364,7 @@
+     layout->metrics.widthIncludingTrailingWhitespace = max(width + trailingspacewidth,
+         layout->metrics.widthIncludingTrailingWhitespace);
+ 
++    layout_order_line(layout, line);
+     metrics.height = descent + metrics.baseline;
+     metrics.isTrimmed = append_trimming_run || width > layout->metrics.layoutWidth;
+     layout_set_line_metrics(layout, &metrics);
+@@ -2213,11 +2430,13 @@
+     if (!(layout->recompute & RECOMPUTE_LINES))
+         return S_OK;
+ 
++    layout->recompute |= RECOMPUTE_HIT_CELLS;
+     free_layout_eruns(layout);
+ 
+     hr = layout_compute(layout);
+     if (FAILED(hr))
+         return hr;
++    layout_restore_advances(layout);
+ 
+     layout->metrics.lineCount = 0;
+     memset(&metrics, 0, sizeof(metrics));
+@@ -2231,7 +2450,10 @@
+     for (i = 0, start = 0, width = 0.0f, textpos = 0; i < layout->cluster_count; i++) {
+         BOOL overflow = FALSE;
+ 
++        last_breaking_point = ~0u;
+         while (i < layout->cluster_count && !layout->clustermetrics[i].isNewline) {
++            if (is_tab_cluster(layout, i)) layout_set_tab_width(layout, i, width);
++
+             /* Check for overflow */
+             overflow = ((width + layout->clustermetrics[i].width > layout->metrics.layoutWidth) &&
+                     (layout->format.wrapping != DWRITE_WORD_WRAPPING_NO_WRAP));
+@@ -2252,6 +2474,11 @@
+                 i = last_breaking_point;
+                 last_breaking_point = ~0u;
+             }
++            else if (i > start && (layout->format.wrapping == DWRITE_WORD_WRAPPING_WRAP
++                    || layout->format.wrapping == DWRITE_WORD_WRAPPING_EMERGENCY_BREAK)) {
++                /* justify layout 的 long：一个词比一行还长，就从装不下的那个字断开。 */
++                --i;
++            }
+             else {
+                 /* Otherwise proceed forward to next newline or breaking point */
+                 for (; i < layout->cluster_count; i++)
+@@ -2261,6 +2488,7 @@
+         }
+         i = min(i, layout->cluster_count - 1);
+ 
++        if (layout->format.textalignment == DWRITE_TEXT_ALIGNMENT_JUSTIFIED) layout_justify_line(layout, start, i);
+         layout_add_line(layout, start, i, &textpos);
+         start = i + 1;
+         width = 0.0f;
+@@ -2269,7 +2497,7 @@
+     if (FAILED(hr = layout_set_dummy_line_metrics(layout)))
+         return hr;
+ 
+-    layout->metrics.left = is_rtl ? layout->metrics.layoutWidth - layout->metrics.width : 0.0f;
++    layout->metrics.left = is_rtl ? layout->metrics.layoutWidth - layout->metrics.widthIncludingTrailingWhitespace : 0.0f;
+     layout->metrics.top = 0.0f;
+     layout->metrics.maxBidiReorderingDepth = 1; /* FIXME */
+ 
+@@ -3037,6 +3265,7 @@
+         free(layout->actual_breakpoints);
+         free(layout->clustermetrics);
+         free(layout->clusters);
++        free(layout->hit_cells);
+         free(layout->lines);
+         free(layout->str);
+         free(layout);
+@@ -3978,7 +4207,7 @@
+ 
+     TRACE("%p, %p, %u, %p.\n", iface, metrics, max_count, count);
+ 
+-    hr = layout_compute(layout);
++    hr = layout_compute_effective_runs(layout) /* 制表符和两端对齐的宽分好行才有 */;
+     if (FAILED(hr))
+         return hr;
+ 
+@@ -4008,6 +4237,12 @@
+     hr = layout_compute(layout);
+     if (FAILED(hr))
+         return hr;
++
++    if (layout->format.textalignment == DWRITE_TEXT_ALIGNMENT_JUSTIFIED)
++    {
++        layout_restore_advances(layout);
++        layout->recompute |= RECOMPUTE_LINES;
++    }
+ 
+     /* Find widest word without emergency breaking between clusters, trailing whitespaces
+        preceding breaking point do not contribute to word width. */
+@@ -4045,32 +4280,329 @@
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI dwritetextlayout_HitTestPoint(IDWriteTextLayout4 *iface,
+-    FLOAT pointX, FLOAT pointY, BOOL* is_trailinghit, BOOL* is_inside, DWRITE_HIT_TEST_METRICS *metrics)
++/* hittest：一行一行、照显示的先后，每个字簇一格。末了总有一格长度是 0 的，代表全文结束的地方。 */
++struct hit_cell
+ {
+-    FIXME("%p, %.8e, %.8e, %p, %p, %p): stub\n", iface, pointX, pointY, is_trailinghit, is_inside, metrics);
++    DWRITE_HIT_TEST_METRICS metrics;
++    UINT32 line;
++    BOOL object;
++};
+ 
+-    return E_NOTIMPL;
++static float hit_erun_left(const struct layout_effective_run *run)
++{
++    return run->origin.x + run->align_dx - (is_run_rtl(run) ? run->width : 0.0f);
+ }
+ 
+-static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *iface,
+-        UINT32 textPosition, BOOL is_trailinghit, FLOAT *pointX, FLOAT *pointY, DWRITE_HIT_TEST_METRICS *metrics)
++static float hit_line_top(const struct dwrite_textlayout *layout, UINT32 line)
+ {
+-    FIXME("%p, %u, %d, %p, %p, %p): stub\n", iface, textPosition, is_trailinghit, pointX, pointY, metrics);
+-
+-    return E_NOTIMPL;
++    float top = layout->metrics.top;
++    while (line--) top += layout->lines[line].metrics.height;
++    return top;
+ }
+ 
+-static HRESULT WINAPI dwritetextlayout_HitTestTextRange(IDWriteTextLayout4 *iface,
+-    UINT32 textPosition, UINT32 textLength, FLOAT originX, FLOAT originY,
+-    DWRITE_HIT_TEST_METRICS *metrics, UINT32 max_metricscount, UINT32* actual_metricscount)
++static HRESULT layout_get_hit_cells(struct dwrite_textlayout *layout)
+ {
+-    FIXME("%p, %u, %u, %f, %f, %p, %u, %p): stub\n", iface, textPosition, textLength, originX, originY, metrics,
+-        max_metricscount, actual_metricscount);
++    BOOL base = layout->format.readingdir == DWRITE_READING_DIRECTION_RIGHT_TO_LEFT;
++    UINT32 cluster = 0, line, pos = 0, n = 0;
++    struct list *from = &layout->eruns;
++    struct layout_effective_inline *in;
++    struct layout_effective_run *run;
++    struct hit_cell *cells, *c, *last;
++    float top = 0.0f;
++    HRESULT hr;
+ 
+-    return E_NOTIMPL;
++    if (FAILED(hr = layout_compute_effective_runs(layout))) return hr;
++    if (!(layout->recompute & RECOMPUTE_HIT_CELLS)) return S_OK;
++    if (!(cells = calloc(layout->cluster_count + 1, sizeof(*cells)))) return E_OUTOFMEMORY;
++
++    for (line = 0; line < layout->metrics.lineCount; ++line)
++    {
++        const struct layout_effective_run *current = NULL;
++        UINT32 end = pos + layout->lines[line].metrics.length;
++        float left = 0.0f, right = 0.0f, before = 0.0f, baseline, x;
++        BOOL any = FALSE, trimmed = FALSE;
++
++        top = hit_line_top(layout, line);
++        baseline = top + layout->lines[line].metrics.baseline;
++        /* 各段照行的先后排着，from 是这一行以前的最后一段。 */
++        LIST_FOR_EACH_ENTRY(run, from, struct layout_effective_run, entry)
++        {
++            if (&run->entry == &layout->eruns || run->line > line) break;
++            x = hit_erun_left(run);
++            left = any ? min(left, x) : x; right = any ? max(right, x + run->width) : x + run->width; any = TRUE;
++        }
++        LIST_FOR_EACH_ENTRY(in, &layout->inlineobjects, struct layout_effective_inline, entry)
++        {
++            if (in->line != line) continue;
++            x = in->origin.x + in->align_dx;
++            left = any ? min(left, x) : x; right = any ? max(right, x + in->width) : x + in->width; any = TRUE;
++        }
++
++        while (cluster < layout->cluster_count && pos < end)
++        {
++            const struct layout_run *nominal = layout->clusters[cluster].run;
++            float width = layout->clustermetrics[cluster].width;
++            UINT32 length = layout->clustermetrics[cluster].length, level = base;
++
++            c = &cells[n++];
++            c->line = line;
++            c->metrics.textPosition = pos;
++            c->metrics.length = length;
++            c->metrics.width = width;
++            c->metrics.top = baseline - nominal->baseline;
++            c->metrics.height = nominal->height;
++            c->metrics.isText = TRUE;
++
++            if (nominal->kind == LAYOUT_RUN_INLINE)
++            {
++                c->object = TRUE;
++                c->metrics.isText = FALSE;
++                LIST_FOR_EACH_ENTRY(in, &layout->inlineobjects, struct layout_effective_inline, entry)
++                    if (in->line == line && in->object == nominal->u.object.object) break;
++                if (&in->entry != &layout->inlineobjects) { c->metrics.left = in->origin.x + in->align_dx; goto next; }
++            }
++            else
++            {
++                UINT32 at = layout->clusters[cluster].position;
++                BOOL found = FALSE;
++                LIST_FOR_EACH_ENTRY(run, from, struct layout_effective_run, entry)
++                {
++                    if (&run->entry == &layout->eruns || run->line > line) break;
++                    if ((found = run->run == nominal && at >= run->start && at < run->start + run->length)) break;
++                }
++                if (found)
++                {
++                    /* 这一段里排在它前面的字有多宽。 */
++                    before = run == current ? before + layout->clustermetrics[cluster - 1].width : 0.0f;
++                    current = run;
++                    level = nominal->u.regular.run.bidiLevel;
++                    c->metrics.left = hit_erun_left(run) + (is_run_rtl(run) ? run->width - before - width : before);
++                    goto next;
++                }
++            }
++
++            /* 不在任何一段里的：省略号顶替的，或者行尾的空白。 */
++            LIST_FOR_EACH_ENTRY(in, &layout->inlineobjects, struct layout_effective_inline, entry)
++                if (in->line == line && in->object == layout->format.trimmingsign && layout->lines[line].metrics.isTrimmed)
++                {
++                    DWRITE_INLINE_OBJECT_METRICS sign = {0};
++                    IDWriteInlineObject_GetMetrics(in->object, &sign);
++                    c->metrics.isText = FALSE;
++                    c->object = TRUE;
++                    c->metrics.isTrimmed = trimmed = TRUE;
++                    c->metrics.left = in->origin.x + in->align_dx;
++                    c->metrics.width = in->width;
++                    c->metrics.top = baseline - sign.baseline;
++                    c->metrics.height = sign.height;
++                    while (cluster + 1 < layout->cluster_count && pos + c->metrics.length < end)
++                        c->metrics.length += layout->clustermetrics[++cluster].length;
++                    length = c->metrics.length;
++                    break;
++                }
++            if (!trimmed)
++            {
++                if (base) { left -= width; c->metrics.left = left; }
++                else { c->metrics.left = right; right += width; }
++            }
++next:
++            c->metrics.bidiLevel = level;
++            pos += length;
++            ++cluster;
++        }
++        pos = end;
++        while (from->next != &layout->eruns && LIST_ENTRY(from->next, struct layout_effective_run, entry)->line <= line)
++            from = from->next;
++
++        if (line + 1 < layout->metrics.lineCount) continue;
++        /* 全文结束的地方：挨着最后一格靠后的那条边；最后一行是空的就在行头。 */
++        last = n ? &cells[n - 1] : NULL;
++        c = &cells[n++];
++        c->line = line;
++        c->metrics.textPosition = layout->len;
++        c->metrics.isText = TRUE;
++        if (last && last->line == line)
++        {
++            c->metrics.top = last->metrics.isTrimmed ? top : last->metrics.top;
++            c->metrics.height = last->metrics.isTrimmed ? layout->lines[line].metrics.height : last->metrics.height;
++            c->metrics.bidiLevel = last->metrics.bidiLevel;
++            c->metrics.isTrimmed = last->metrics.isTrimmed;
++            c->metrics.left = last->metrics.left + (last->metrics.bidiLevel & 1 ? 0.0f : last->metrics.width);
++        }
++        else
++        {
++            float room = layout->metrics.layoutWidth;
++            DWRITE_TEXT_ALIGNMENT align = layout->format.textalignment;
++            c->metrics.top = top;
++            c->metrics.height = layout->lines[line].metrics.height;
++            c->metrics.bidiLevel = base;
++            c->metrics.left = align == DWRITE_TEXT_ALIGNMENT_CENTER ? room / 2.0f
++                    : (align == DWRITE_TEXT_ALIGNMENT_TRAILING) != base ? room : 0.0f;
++        }
++    }
++    free(layout->hit_cells);
++    layout->hit_cells = cells;
++    layout->hit_cell_count = n;
++    layout->recompute &= ~RECOMPUTE_HIT_CELLS;
++    return S_OK;
+ }
+ 
++static const struct hit_cell *hit_cell_at(const struct dwrite_textlayout *layout, UINT32 pos)
++{
++    UINT32 low = 0, high = layout->hit_cell_count - 1;
++
++    while (low < high)
++    {
++        UINT32 middle = (low + high) / 2;
++        const struct hit_cell *c = &layout->hit_cells[middle];
++
++        if (pos < c->metrics.textPosition + c->metrics.length) high = middle;
++        else low = middle + 1;
++    }
++    return &layout->hit_cells[low];
++}
++
++static HRESULT WINAPI dwritetextlayout_HitTestPoint(IDWriteTextLayout4 *iface,
++    FLOAT x, FLOAT y, BOOL *trailing, BOOL *inside, DWRITE_HIT_TEST_METRICS *metrics)
++{
++    struct dwrite_textlayout *layout = impl_from_IDWriteTextLayout4(iface);
++    const struct hit_cell *best = NULL;
++    float top, height = 0.0f;
++    UINT32 line, i;
++    HRESULT hr;
++
++    TRACE("%p, %.8e, %.8e, %p, %p, %p.\n", iface, x, y, trailing, inside, metrics);
++
++    if (SUCCEEDED(hr = layout_get_hit_cells(layout)))
++    {
++        for (line = 0, top = layout->metrics.top; line < layout->metrics.lineCount; ++line)
++        {
++            height = layout->lines[line].metrics.height;
++            if (y < top + height || line + 1 == layout->metrics.lineCount) break;
++            top += height;
++        }
++        *inside = FALSE;
++        for (i = 0; i < layout->hit_cell_count; ++i)
++        {
++            const struct hit_cell *c = &layout->hit_cells[i];
++            if (c->line != line) continue;
++            if (x >= c->metrics.left && x < c->metrics.left + c->metrics.width)
++            {
++                best = c;
++                *inside = y >= c->metrics.top && y < c->metrics.top + c->metrics.height;
++                break;
++            }
++            if (!c->metrics.length && best) continue;
++            if (!best || (x < c->metrics.left ? c->metrics.left < best->metrics.left : c->metrics.left > best->metrics.left)) best = c;
++        }
++        if (!best) best = &layout->hit_cells[layout->hit_cell_count - 1];
++        *metrics = best->metrics;
++        *trailing = best->metrics.width > 0.0f && (x >= best->metrics.left + best->metrics.width / 2.0f) != (best->metrics.bidiLevel & 1);
++    }
++    return hr;
++}
++
++static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *iface,
++        UINT32 position, BOOL trailing, FLOAT *x, FLOAT *y, DWRITE_HIT_TEST_METRICS *metrics)
++{
++    struct dwrite_textlayout *layout = impl_from_IDWriteTextLayout4(iface);
++    HRESULT hr;
++
++    TRACE("%p, %u, %d, %p, %p, %p.\n", iface, position, trailing, x, y, metrics);
++
++    if (SUCCEEDED(hr = layout_get_hit_cells(layout)))
++    {
++        const struct hit_cell *c = hit_cell_at(layout, position);
++
++        *metrics = c->metrics;
++        /* hittest trimmed：按点问答的是省略号自己的框，按位置问答的是那一行的字。 */
++        if (c->metrics.isTrimmed)
++        {
++            metrics->isText = TRUE;
++            metrics->top = hit_line_top(layout, c->line);
++            metrics->height = layout->lines[c->line].metrics.height;
++        }
++        *x = metrics->left + ((trailing != 0) != (metrics->bidiLevel & 1) ? metrics->width : 0.0f);
++        *y = metrics->top;
++    }
++    return hr;
++}
++
++static HRESULT WINAPI dwritetextlayout_HitTestTextRange(IDWriteTextLayout4 *iface,
++    UINT32 position, UINT32 length, FLOAT origin_x, FLOAT origin_y,
++    DWRITE_HIT_TEST_METRICS *metrics, UINT32 max_count, UINT32 *count)
++{
++    struct dwrite_textlayout *layout = impl_from_IDWriteTextLayout4(iface);
++    const struct hit_cell *first, *c, *prev = NULL;
++    DWRITE_HIT_TEST_METRICS *m = NULL, *blocks;
++    UINT32 end, n = 0;
++    HRESULT hr;
++
++    TRACE("%p, %u, %u, %.8e, %.8e, %p, %u, %p.\n", iface, position, length, origin_x, origin_y, metrics, max_count, count);
++
++    *count = 0;
++    if (FAILED(hr = layout_get_hit_cells(layout))) return hr;
++    if (!(blocks = calloc(layout->hit_cell_count + layout->metrics.lineCount, sizeof(*blocks)))) return E_OUTOFMEMORY;
++
++    end = length > ~position ? ~0u : position + length;
++    first = hit_cell_at(layout, position);
++    for (c = first; c < layout->hit_cells + layout->hit_cell_count && (c == first || c->metrics.textPosition < end); ++c)
++    {
++        BOOL whole = c->metrics.length <= end - min(end, c->metrics.textPosition);
++
++        /* hittest marks：只盖住一半的字簇不算；头一个就是这样的，答它靠前的那条边。 */
++        if (c != first && (!c->metrics.length || (!whole && !c->metrics.isTrimmed))) break;
++        /* 同一行、同一个方向、都是字的并成一块。高是整行的。 */
++        if (prev && prev->line == c->line && !prev->object && !c->object && prev->metrics.bidiLevel == c->metrics.bidiLevel
++                && prev->metrics.isTrimmed == c->metrics.isTrimmed)
++        {
++            m->length += c->metrics.length;
++            m->left = min(m->left, c->metrics.left + origin_x);
++            m->width += c->metrics.width;
++        }
++        else
++        {
++            m = &blocks[n++];
++            *m = c->metrics;
++            m->left += origin_x;
++            m->top = hit_line_top(layout, c->line) + origin_y;
++            m->height = layout->lines[c->line].metrics.height;
++            if (c->metrics.isTrimmed && (length || position > c->metrics.textPosition))
++            {
++                /* hittest trimmed：省略号一块，被它顶替的字紧跟着一块，没有宽。从被顶替的字中间开始就只有后一块。 */
++                m->isTrimmed = FALSE;
++                m->length = 0;
++                if (position <= c->metrics.textPosition)
++                {
++                    m = &blocks[n++];
++                    *m = m[-1];
++                }
++                m->isText = m->isTrimmed = TRUE;
++                if (!(c->metrics.bidiLevel & 1)) m->left += m->width;
++                m->width = 0.0f;
++                m->length = whole ? c->metrics.length : 0;
++            }
++            else if (!whole && length)
++            {
++                if (m->bidiLevel & 1) m->left += m->width;
++                m->width = 0.0f;
++                m->length = 0;
++            }
++        }
++        prev = c;
++    }
++    if (!length && n)
++    {
++        if (m->bidiLevel & 1) m->left += m->width;
++        m->width = 0.0f;
++        m->length = 0;
++    }
++    *count = n;
++    if (max_count < n) hr = E_NOT_SUFFICIENT_BUFFER;
++    else memcpy(metrics, blocks, n * sizeof(*metrics));
++    free(blocks);
++    return hr;
++}
++
+ static HRESULT WINAPI dwritetextlayout1_SetPairKerning(IDWriteTextLayout4 *iface, BOOL is_pairkerning_enabled,
+         DWRITE_TEXT_RANGE range)
+ {
+@@ -4268,7 +4800,7 @@
+             layout_set_line_positions(layout);
+         }
+ 
+-        layout->recompute |= RECOMPUTE_OVERHANGS;
++        layout->recompute |= RECOMPUTE_OVERHANGS | RECOMPUTE_HIT_CELLS;
+     }
+ 
+     return S_OK;
+@@ -4488,7 +5020,7 @@
+         DWRITE_TEXT_ALIGNMENT alignment)
+ {
+     struct dwrite_textlayout *layout = impl_from_IDWriteTextFormat3(iface);
+-    BOOL changed;
++    BOOL justified = layout->format.textalignment == DWRITE_TEXT_ALIGNMENT_JUSTIFIED, changed;
+     HRESULT hr;
+ 
+     TRACE("%p, %d.\n", iface, alignment);
+@@ -4499,10 +5031,13 @@
+ 
+     if (changed)
+     {
++        /* 两端对齐改的是字距，要重新分行。 */
++        if (justified || alignment == DWRITE_TEXT_ALIGNMENT_JUSTIFIED)
++            layout->recompute |= RECOMPUTE_LINES;
+         /* if layout is not ready there's nothing to align */
+         if (!(layout->recompute & RECOMPUTE_LINES))
+             layout_apply_text_alignment(layout);
+-        layout->recompute |= RECOMPUTE_OVERHANGS;
++        layout->recompute |= RECOMPUTE_OVERHANGS | RECOMPUTE_HIT_CELLS;
+     }
+ 
+     return S_OK;
+@@ -4526,7 +5061,7 @@
+         /* if layout is not ready there's nothing to align */
+         if (!(layout->recompute & RECOMPUTE_LINES))
+             layout_apply_par_alignment(layout);
+-        layout->recompute |= RECOMPUTE_OVERHANGS;
++        layout->recompute |= RECOMPUTE_OVERHANGS | RECOMPUTE_HIT_CELLS;
+     }
+ 
+     return S_OK;

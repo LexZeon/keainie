@@ -1,0 +1,250 @@
+From: Keainie contributors
+Subject: [PATCH] dcomp：画布自己说的摆法，挂在合成句柄那一头的画布只换画面也要重画
+
+合成用的画布可以只取左上角一块、转直角、缩放平移，DXMT 把这三样随画面交过来，这里照着摆（twenty/compswap.cpp 的 show）。
+界面引擎把内容挂在合成句柄的那一头，窗口这头只引用句柄：那一头的画布以后只 Present、谁也不再 Commit，窗口也要跟着变。
+以前只看窗口直接挂着的，动画页就只有第一帧（twenty/dcchain.cpp）。关掉了的句柄答 E_HANDLE。
+给窗口开的那张翻页画布不再写「预乘透明」：真 Windows 对普通窗口不给，DXMT 0027 起也照拒。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dcomp/device.c
++++ b/dlls/dcomp/device.c
+@@ -628,19 +628,9 @@
+ void WINAPI __wine_dcomp_present(IDXGISwapChain1 *chain)
+ {
+     struct target *t;
+-    unsigned int i;
+     scene_lock();
+     for (t = targets; t; t = t->next)
+-    {
+-        if (!t->plan || t->device->dirty) continue;
+-        for (i = 0; i < t->plan->count; ++i)
+-        {
+-            struct image *image = t->plan->ops[i].image;
+-            if (!image || !image->swap || image->data != chain) continue;
+-            schedule(t->device);
+-            break;
+-        }
+-    }
++        if (t->hwnd && t->plan && !t->device->dirty && scene_shows(t->plan,chain)) schedule(t->device);
+     scene_unlock();
+ }
+ 
+@@ -740,7 +730,9 @@
+ {
+     struct binding *b;
+     GUID id;
++    DWORD flags;
+     *out = NULL;
++    if (h && !GetHandleInformation(h,&flags)) return E_HANDLE;   /* 问真机：关掉了的句柄 */
+     if (!surface_id(h,&id)) return E_INVALIDARG;
+     scene_lock();
+     for (b = bindings; b && !IsEqualGUID(&b->id,&id); b = b->next) {}
+--- a/dlls/dcomp/render.c
++++ b/dlls/dcomp/render.c
+@@ -34,8 +34,8 @@
+     desc.BufferCount = 2;
+     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+     desc.Scaling = DXGI_SCALING_STRETCH;
+-    desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+-    /* 与底座 macdrv 的约定。只在建图层的线程上识别，不影响窗口自己的交换链。 */
++    /* 给窗口开的翻页画布不收「预乘透明」（compswap.cpp）；透不透明看下面那个约定，不看这里。
++     * 与底座 macdrv 的约定。只在建图层的线程上识别，不影响窗口自己的交换链。 */
+     if (!SetPropW(t->hwnd,slot,ULongToHandle(GetCurrentThreadId())))
+     {
+         IDXGIFactory2_Release(factory);
+@@ -172,9 +172,46 @@
+     return hr;
+ }
+ 
++/* DXMT 的合成画布把「取多大一块、转几度、缩放平移」随画面交过来（考题 twenty/compswap.cpp 的 show）：
++ * 左上角那一块先拉满整张，再转，再缩放平移。没带就是平常的画面，答 FALSE。
++ * out 把画面上的点搬到画布自己的坐标，part 是要取的那一块。 */
++static D2D1_MATRIX_3X2_F multiply(const D2D1_MATRIX_3X2_F *a, const D2D1_MATRIX_3X2_F *b)
++{
++    return (D2D1_MATRIX_3X2_F){._11 = a->_11*b->_11+a->_12*b->_21, ._12 = a->_11*b->_12+a->_12*b->_22,
++            ._21 = a->_21*b->_11+a->_22*b->_21, ._22 = a->_21*b->_12+a->_22*b->_22,
++            ._31 = a->_31*b->_11+a->_32*b->_21+b->_31, ._32 = a->_31*b->_12+a->_32*b->_22+b->_32};
++}
++
++struct shape { UINT width, height, rotation; D2D1_MATRIX_3X2_F matrix; };
++static BOOL image_shape(IDXGISurface *src, D2D1_MATRIX_3X2_F *out, D2D1_RECT_F *part)
++{
++    static const GUID name = {0xc39214f5,0x160c,0x4f65,{0x9c,0x10,0x53,0xe9,0x32,0xf1,0xbf,0x51}};
++    struct shape s;
++    DXGI_SURFACE_DESC size;
++    UINT bytes = sizeof(s);
++    float w, h, x, y;
++    D2D1_MATRIX_3X2_F turn = {0};
++    if (FAILED(IDXGISurface_GetPrivateData(src,&name,&bytes,&s)) || bytes != sizeof(s)
++            || FAILED(IDXGISurface_GetDesc(src,&size))) return FALSE;
++    w = size.Width, h = size.Height;
++    *part = (D2D1_RECT_F){0,0,s.width,s.height};
++    x = s.width ? w / s.width : 0, y = s.height ? h / s.height : 0;
++    switch (s.rotation)
++    {
++    case DXGI_MODE_ROTATION_ROTATE90: turn._12 = -x; turn._21 = y; turn._32 = w; break;
++    case DXGI_MODE_ROTATION_ROTATE180: turn._11 = -x; turn._22 = -y; turn._31 = w; turn._32 = h; break;
++    case DXGI_MODE_ROTATION_ROTATE270: turn._12 = x; turn._21 = -y; turn._31 = h; break;
++    default: turn._11 = x; turn._22 = y; break;
++    }
++    *out = multiply(&turn,&s.matrix);
++    return TRUE;
++}
++
+ /* Learn：3D transform effect。把画刷的像素坐标先变到目标矩形再做透视。
+- * 使用底座已有的逆投影采样，普通 DrawBitmap 的末参在当前 D2D 里还不起作用。 */
+-static HRESULT project_bitmap(ID2D1DeviceContext *dc, const struct paint *c, ID2D1Bitmap1 *bitmap)
++ * 使用底座已有的逆投影采样，普通 DrawBitmap 的末参在当前 D2D 里还不起作用。
++ * place、part：画布自己说的摆法，没有就给空 */
++static HRESULT project_bitmap(ID2D1DeviceContext *dc, const struct paint *c, ID2D1Bitmap1 *bitmap,
++        const D2D1_MATRIX_3X2_F *place, const D2D1_RECT_F *part)
+ {
+     ID2D1Effect *effect;
+     ID2D1Image *output;
+@@ -197,8 +234,29 @@
+             m[j] *= (bounds[2]-bounds[0])/size.width;
+             m[4+j] *= (bounds[3]-bounds[1])/size.height;
+         }
++        if (FAILED(hr = mask(dc,box,c->world,&clip))) return hr;
++    }
++    else if (place)
++    {
++        /* 转的都是直角，那一块摆好以后还是横平竖直的 */
++        float x0 = place->_31, y0 = place->_32, x1 = part->right*place->_11+part->bottom*place->_21+x0,
++                y1 = part->right*place->_12+part->bottom*place->_22+y0;
++        float box[12] = {min(x0,x1),min(y0,y1),max(x0,x1),max(y0,y1)};
++        if (box[0] >= box[2] || box[1] >= box[3]) return S_OK;
+         if (FAILED(hr = mask(dc,box,c->world,&clip))) return hr;
+     }
++    if (place)
++    {
++        float was[16];
++        unsigned int j;
++        memcpy(was,m,sizeof(was));
++        for (j = 0; j < 4; ++j)
++        {
++            m[j] = place->_11*was[j]+place->_12*was[4+j];
++            m[4+j] = place->_21*was[j]+place->_22*was[4+j];
++            m[12+j] = place->_31*was[j]+place->_32*was[4+j]+was[12+j];
++        }
++    }
+     if (SUCCEEDED(hr = ID2D1DeviceContext_CreateEffect(dc,&CLSID_D2D13DTransform,&effect)))
+     {
+         ID2D1Effect_SetInput(effect,0,(ID2D1Image *)bitmap,TRUE);
+@@ -274,12 +332,15 @@
+     IDXGISurface *src;
+     ID2D1Bitmap1 *bitmap;
+     D2D1_BITMAP_PROPERTIES1 props = {0};
++    D2D1_MATRIX_3X2_F place, was;
++    D2D1_RECT_F part;
++    BOOL placed = FALSE;
+     HRESULT hr;
+     if (image->hwnd)
+     {
+         hr = window_bitmap(dc,image->hwnd,&bitmap);
+         if (hr != S_OK) return hr;
+-        if (command->perspective) hr = project_bitmap(dc,command,bitmap);
++        if (command->perspective) hr = project_bitmap(dc,command,bitmap,NULL,NULL);
+         else ID2D1DeviceContext_DrawBitmap(dc,(ID2D1Bitmap *)bitmap,NULL,command->fade,D2D1_INTERPOLATION_MODE_LINEAR,NULL,NULL);
+         ID2D1Bitmap1_Release(bitmap);
+         return hr;
+@@ -292,6 +353,7 @@
+         hr = IDXGISwapChain1_GetBuffer(chain,0,&frame,(void **)&src);
+         if (hr == S_FALSE) return S_OK;
+         if (hr == E_NOINTERFACE) hr = IDXGISwapChain1_GetBuffer(chain,0,&IID_IDXGISurface,(void **)&src);
++        placed = SUCCEEDED(hr) && image_shape(src,&place,&part);
+     }
+     else hr = IUnknown_QueryInterface((IUnknown *)image->data,&IID_IDXGISurface,(void **)&src);
+     if (FAILED(hr)) return hr;
+@@ -299,7 +361,15 @@
+     props.dpiX = props.dpiY = 96;
+     hr = texture_bitmap(dc,gpu,src,&props,&bitmap);
+     if (FAILED(hr)) { IDXGISurface_Release(src); return hr; }
+-    if (command->perspective) hr = project_bitmap(dc,command,bitmap);
++    if (placed && !command->perspective)
++    {
++        /* 平面上的摆法并进画布的变换里；下面照取的那一块画 */
++        D2D1_MATRIX_3X2_F now;
++        ID2D1DeviceContext_GetTransform(dc,&was);
++        now = multiply(&place,&was);
++        if (!command->fill.width) ID2D1DeviceContext_SetTransform(dc,&now);
++    }
++    if (command->perspective) hr = project_bitmap(dc,command,bitmap,placed ? &place : NULL,&part);
+     else if (command->fill.width)
+     {
+         D2D1_RECT_F dst, clip = {0,0,command->fill.width,command->fill.height};
+@@ -315,21 +385,31 @@
+         }
+         memcpy(&dst,bounds,sizeof(dst));
+         ID2D1DeviceContext_PushAxisAlignedClip(dc,&clip,D2D1_ANTIALIAS_MODE_ALIASED);
++        if (placed)
++        {
++            D2D1_MATRIX_3X2_F fit = {._11 = (bounds[2]-bounds[0])/size.Width, ._22 = (bounds[3]-bounds[1])/size.Height,
++                    ._31 = bounds[0], ._32 = bounds[1]};
++            fit = multiply(&place,&fit);
++            fit = multiply(&fit,&was);
++            ID2D1DeviceContext_SetTransform(dc,&fit);
++            dst = part;
++        }
+         ID2D1DeviceContext_DrawBitmap(dc,(ID2D1Bitmap *)bitmap,&dst,command->fade,
+-                command->nearest ? D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR : D2D1_INTERPOLATION_MODE_LINEAR,NULL,NULL);
++                command->nearest ? D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR : D2D1_INTERPOLATION_MODE_LINEAR,placed ? &part : NULL,NULL);
+         ID2D1DeviceContext_PopAxisAlignedClip(dc);
+     }
+     else if (command->mix == DCOMPOSITION_COMPOSITE_MODE_DESTINATION_INVERT)
+-        ID2D1DeviceContext_DrawImage(dc,(ID2D1Image *)bitmap,NULL,NULL,command->nearest ? D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR
++        ID2D1DeviceContext_DrawImage(dc,(ID2D1Image *)bitmap,NULL,placed ? &part : NULL,command->nearest ? D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR
+                 : D2D1_INTERPOLATION_MODE_LINEAR,D2D1_COMPOSITE_MODE_MASK_INVERT);
+     else
+     {
+         BOOL least = command->mix == DCOMPOSITION_COMPOSITE_MODE_MIN_BLEND;
+         if (least) ID2D1DeviceContext_SetPrimitiveBlend(dc,D2D1_PRIMITIVE_BLEND_MIN);
+-        ID2D1DeviceContext_DrawBitmap(dc,(ID2D1Bitmap *)bitmap,NULL,command->fade,
+-                command->nearest ? D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR : D2D1_INTERPOLATION_MODE_LINEAR,NULL,NULL);
++        ID2D1DeviceContext_DrawBitmap(dc,(ID2D1Bitmap *)bitmap,placed ? &part : NULL,command->fade,
++                command->nearest ? D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR : D2D1_INTERPOLATION_MODE_LINEAR,placed ? &part : NULL,NULL);
+         if (least) ID2D1DeviceContext_SetPrimitiveBlend(dc,D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
+     }
++    if (placed && !command->perspective) ID2D1DeviceContext_SetTransform(dc,&was);
+     IDXGISurface_Release(src);
+     ID2D1Bitmap1_Release(bitmap);
+     return hr;
+--- a/dlls/dcomp/scene.c
++++ b/dlls/dcomp/scene.c
+@@ -433,6 +433,25 @@
+     free(p);
+ }
+ 
++/* 画面里有没有这条画布。界面引擎把内容挂在合成句柄的那一头，窗口这头只引用它，要顺着找下去。在树锁内叫。 */
++int scene_shows(const struct plan *p, const void *chain)
++{
++    unsigned int i;
++    for (i = 0; p && i < p->count; ++i)
++    {
++        struct joint *j = p->ops[i].joint;
++        const struct image *image = p->ops[i].image;
++        int found;
++        if (image && image->swap && image->data == chain) return 1;
++        if (!j || j->busy) continue;
++        j->busy = 1;
++        found = scene_shows(j->plan, chain);
++        j->busy = 0;
++        if (found) return 1;
++    }
++    return 0;
++}
++
+ /* 画面里有没有用到这个句柄。一串套一串的也算，套成圈的只走一遍。 */
+ int scene_uses(const struct plan *p, const struct joint *joint)
+ {
+--- a/dlls/dcomp/scene.h
++++ b/dlls/dcomp/scene.h
+@@ -149,6 +149,7 @@
+ void plan_drop(struct plan *plan);
+ struct plan *scene_join(struct plan *plan);
+ int scene_uses(const struct plan *plan, const struct joint *joint);
++int scene_shows(const struct plan *plan, const void *chain);
+ void joint_drop(struct joint *joint);
+ struct sink *sink_new(void *handle);
+ void sink_drop(struct sink *sink);

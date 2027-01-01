@@ -1,0 +1,71 @@
+memory is: ras in out close agile weak marshal inspectable name 00000000 Windows.Storage.Streams.InMemoryRandomAccessStream
+new size 00000000 0 pos 00000000 0 read 00000000 1 write 00000000 1
+read empty 00000000 state 1 00000000 result 00000000 same [0/8 ]
+write 00000000 state 1 00000000 result 00000000 10
+after size 00000000 10 pos 00000000 10 read 00000000 1 write 00000000 1
+write again 00000000 state 1 00000000 result 00000000 3
+after size 00000000 13 pos 00000000 13 read 00000000 1 write 00000000 1
+read at end 00000000 state 1 00000000 result 00000000 same [0/8 ]
+seek 2 00000000  size 00000000 13 pos 00000000 2 read 00000000 1 write 00000000 1
+read 4 00000000 state 1 00000000 result 00000000 same [4/8 2345]
+after size 00000000 13 pos 00000000 6 read 00000000 1 write 00000000 1
+read partial 00000000 state 1 00000000 result 00000000 same [7/20 6789abc]
+after size 00000000 13 pos 00000000 13 read 00000000 1 write 00000000 1
+seek 0 00000000  size 00000000 13 pos 00000000 0 read 00000000 1 write 00000000 1
+read ahead 00000000 state 1 00000000 result 00000000 same [13/20 0123456789abc]
+read more than room 00000000 state 3 80070057 result 80070057 other no buffer
+read nothing 00000000 state 1 00000000 result 00000000 same [0/4 ]
+no buffer 80004003
+odd options 00000000 state 1 00000000 result 00000000 same [0/4 ]
+write no buffer 80004003
+write empty 00000000 state 1 00000000 result 00000000 0
+seek past 00000000  size 00000000 13 pos 00000000 20 read 00000000 1 write 00000000 1
+read past 00000000 state 1 00000000 result 00000000 same [0/4 ]
+after size 00000000 13 pos 00000000 20 read 00000000 1 write 00000000 1
+write past 00000000 state 1 00000000 result 00000000 1
+after size 00000000 21 pos 00000000 21 read 00000000 1 write 00000000 1
+seek 10 00000000  size 00000000 21 pos 00000000 10 read 00000000 1 write 00000000 1
+read gap 00000000 state 1 00000000 result 00000000 same [11/20 abc\00\00\00\00\00\00\00Z]
+smaller 00000000  size 00000000 5 pos 00000000 21 read 00000000 1 write 00000000 1
+read after 00000000 state 1 00000000 result 00000000 same [0/8 ]
+bigger 00000000  size 00000000 8 pos 00000000 21 read 00000000 1 write 00000000 1
+seek 0 00000000  size 00000000 8 pos 00000000 0 read 00000000 1 write 00000000 1
+read all 00000000 state 1 00000000 result 00000000 same [8/20 01234\00\00\00]
+seek huge 00000000  size 00000000 8 pos 00000000 0 read 00000000 1 write 00000000 1
+seek 3 00000000  size 00000000 8 pos 00000000 3 read 00000000 1 write 00000000 1
+input at 1: 00000000
+input is: in close agile weak marshal inspectable name 00000000 Windows.Storage.Streams.InputStreamOverStream
+read input 00000000 state 1 00000000 result 00000000 same [3/3 123]
+read input again 00000000 state 1 00000000 result 00000000 same [3/3 4\00\00]
+not moved size 00000000 8 pos 00000000 3 read 00000000 1 write 00000000 1
+input at 50: 00000000
+read there 00000000 state 1 00000000 result 00000000 same [0/3 ]
+output at 2: 00000000
+output is: out close agile weak marshal inspectable name 00000000 Windows.Storage.Streams.OutputStreamOverStream
+write output 00000000 state 1 00000000 result 00000000 2
+write output again 00000000 state 1 00000000 result 00000000 1
+flush output 00000000 state 1 00000000 result 00000000 1
+not moved size 00000000 8 pos 00000000 3 read 00000000 1 write 00000000 1
+output at 12: 00000000
+write there 00000000 state 1 00000000 result 00000000 1
+after size 00000000 13 pos 00000000 3 read 00000000 1 write 00000000 1
+seek 0 00000000  size 00000000 13 pos 00000000 0 read 00000000 1 write 00000000 1
+read all 00000000 state 1 00000000 result 00000000 same [13/20 01XYW\00\00\00\00\00\00\00!]
+flush 00000000 state 1 00000000 result 00000000 1
+seek 4 00000000  size 00000000 13 pos 00000000 4 read 00000000 1 write 00000000 1
+clone 00000000
+clone is: ras in out close agile weak marshal inspectable name 00000000 Windows.Storage.Streams.RandomAccessStreamOverStream
+clone size 00000000 13 pos 00000000 0 read 00000000 1 write 00000000 1
+write clone 00000000 state 1 00000000 result 00000000 2
+clone size 00000000 13 pos 00000000 2 read 00000000 1 write 00000000 1
+original size 00000000 13 pos 00000000 4 read 00000000 1 write 00000000 1
+seek 0 00000000  size 00000000 13 pos 00000000 0 read 00000000 1 write 00000000 1
+read original 00000000 state 1 00000000 result 00000000 same [13/20 ccXYW\00\00\00\00\00\00\00!]
+close 00000000 again 00000000
+closed size 80000013 0 pos 80000013 13 read 00000000 1 write 00000000 1
+read 80000013
+write 80000013
+flush 80000013
+seek 80000013 size 80000013 input 80000013 output 80000013 clone 80000013
+the clone size 00000000 13 pos 00000000 0 read 00000000 1 write 00000000 1
+read the clone 00000000 state 1 00000000 result 00000000 same [4/4 ccXY]

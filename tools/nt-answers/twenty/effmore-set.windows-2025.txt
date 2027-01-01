@@ -1,0 +1,853 @@
+blob no getter: 00000000 00000000
+  fine, new: 00000000 set(12 01)
+  fine, same: 00000000 set(12 00)
+  fine, untyped: 00000000 set(12 01)
+  fine, wrong type: 80070057
+  fine, longer: 00000000 set(16 01)
+  fine, nothing: 80070057
+  value not there, new: 00000000 set(12 01)
+  value not there, same: 00000000 set(12 00)
+  value not there, untyped: 00000000 set(12 01)
+  value not there, wrong type: 80070057
+  value not there, longer: 00000000 set(16 01)
+  value not there, nothing: 80070057
+  value fails, new: 00000000 set(12 01)
+  value fails, same: 00000000 set(12 00)
+  value fails, untyped: 00000000 set(12 01)
+  value fails, wrong type: 80070057
+  value fails, longer: 00000000 set(16 01)
+  value fails, nothing: 80070057
+  value not implemented, new: 00000000 set(12 01)
+  value not implemented, same: 00000000 set(12 00)
+  value not implemented, untyped: 00000000 set(12 01)
+  value not implemented, wrong type: 80070057
+  value not implemented, longer: 00000000 set(16 01)
+  value not implemented, nothing: 80070057
+  size fails, new: 00000000 set(12 01)
+  size fails, same: 00000000 set(12 00)
+  size fails, untyped: 00000000 set(12 01)
+  size fails, wrong type: 80070057
+  size fails, longer: 00000000 set(16 01)
+  size fails, nothing: 80070057
+  size says 0, new: 00000000 set(12 01)
+  size says 0, same: 00000000 set(12 00)
+  size says 0, untyped: 00000000 set(12 01)
+  size says 0, wrong type: 80070057
+  size says 0, longer: 00000000 set(16 01)
+  size says 0, nothing: 80070057
+  size says more, new: 00000000 set(12 01)
+  size says more, same: 00000000 set(12 00)
+  size says more, untyped: 00000000 set(12 01)
+  size says more, wrong type: 80070057
+  size says more, longer: 00000000 set(16 01)
+  size says more, nothing: 80070057
+  set fails, new: 80004004 set(12 01)
+  set fails, same: 80004004 set(12 00)
+  set fails, untyped: 80004004 set(12 01)
+  set fails, wrong type: 80070057
+  set fails, longer: 80004004 set(16 01)
+  set fails, nothing: 80070057
+  set false, new: 00000000 set(12 01)
+  set false, same: 00000000 set(12 00)
+  set false, untyped: 00000000 set(12 01)
+  set false, wrong type: 80070057
+  set false, longer: 00000000 set(16 01)
+  set false, nothing: 80070057
+  both false, new: 00000000 set(12 01)
+  both false, same: 00000000 set(12 00)
+  both false, untyped: 00000000 set(12 01)
+  both false, wrong type: 80070057
+  both false, longer: 00000000 set(16 01)
+  both false, nothing: 80070057
+  read, fine: 00000000 size 0 type 9
+  read, value not there: 00000000 size 0 type 9
+  read, value fails: 00000000 size 0 type 9
+  read, value not implemented: 00000000 size 0 type 9
+  read, size fails: 00000000 size 0 type 9
+  read, size says 0: 00000000 size 0 type 9
+  read, size says more: 00000000 size 0 type 9
+  read, set fails: 00000000 size 0 type 9
+  read, set false: 00000000 size 0 type 9
+  read, both false: 00000000 size 0 type 9
+blob: 00000000 00000000
+  fine, new: 00000000 get(null 0) get(data 12) set(12 01)
+  fine, same: 00000000 get(null 0) get(data 12)
+  fine, untyped: 00000000 get(null 0) get(data 12) set(12 01)
+  fine, wrong type: 80070057 get(null 0) get(data 12)
+  fine, longer: 00000000 get(null 0) get(data 12) set(16 01)
+  fine, nothing: 80070057
+  value not there, new: 00000000 get(null 0) get(data 12) set(12 01)
+  value not there, same: 00000000 get(null 0) get(data 12) set(12 00)
+  value not there, untyped: 00000000 get(null 0) get(data 12) set(12 01)
+  value not there, wrong type: 80070057 get(null 0) get(data 12)
+  value not there, longer: 00000000 get(null 0) get(data 12) set(16 01)
+  value not there, nothing: 80070057
+  value fails, new: 00000000 get(null 0) get(data 12) set(12 01)
+  value fails, same: 00000000 get(null 0) get(data 12) set(12 00)
+  value fails, untyped: 00000000 get(null 0) get(data 12) set(12 01)
+  value fails, wrong type: 80070057 get(null 0) get(data 12)
+  value fails, longer: 00000000 get(null 0) get(data 12) set(16 01)
+  value fails, nothing: 80070057
+  value not implemented, new: 00000000 get(null 0) get(data 12) set(12 01)
+  value not implemented, same: 00000000 get(null 0) get(data 12) set(12 00)
+  value not implemented, untyped: 00000000 get(null 0) get(data 12) set(12 01)
+  value not implemented, wrong type: 80070057 get(null 0) get(data 12)
+  value not implemented, longer: 00000000 get(null 0) get(data 12) set(16 01)
+  value not implemented, nothing: 80070057
+  size fails, new: 00000000 get(null 0) get(data 12) set(12 01)
+  size fails, same: 00000000 get(null 0) get(data 12) set(12 00)
+  size fails, untyped: 00000000 get(null 0) get(data 12) set(12 01)
+  size fails, wrong type: 80070057 get(null 0) get(data 12)
+  size fails, longer: 00000000 get(null 0) get(data 12) set(16 01)
+  size fails, nothing: 80070057
+  size says 0, new: 00000000 get(null 0) set(12 01)
+  size says 0, same: 00000000 get(null 0) set(12 00)
+  size says 0, untyped: 00000000 get(null 0) set(12 01)
+  size says 0, wrong type: 80070057 get(null 0)
+  size says 0, longer: 00000000 get(null 0) set(16 01)
+  size says 0, nothing: 80070057
+  size says more, new: 00000000 get(null 0) get(data 16) set(12 01)
+  size says more, same: 00000000 get(null 0) get(data 16) set(12 00)
+  size says more, untyped: 00000000 get(null 0) get(data 16) set(12 01)
+  size says more, wrong type: 80070057 get(null 0) get(data 16)
+  size says more, longer: 00000000 get(null 0) get(data 16) set(16 01)
+  size says more, nothing: 80070057
+  set fails, new: 80004004 get(null 0) get(data 12) set(12 01)
+  set fails, same: 00000000 get(null 0) get(data 12)
+  set fails, untyped: 80004004 get(null 0) get(data 12) set(12 01)
+  set fails, wrong type: 80070057 get(null 0) get(data 12)
+  set fails, longer: 80004004 get(null 0) get(data 12) set(16 01)
+  set fails, nothing: 80070057
+  set false, new: 00000000 get(null 0) get(data 12) set(12 01)
+  set false, same: 00000000 get(null 0) get(data 12)
+  set false, untyped: 00000000 get(null 0) get(data 12) set(12 01)
+  set false, wrong type: 80070057 get(null 0) get(data 12)
+  set false, longer: 00000000 get(null 0) get(data 12) set(16 01)
+  set false, nothing: 80070057
+  both false, new: 00000000 get(null 0) get(data 12) set(12 01)
+  both false, same: 00000000 get(null 0) get(data 12)
+  both false, untyped: 00000000 get(null 0) get(data 12) set(12 01)
+  both false, wrong type: 80070057 get(null 0) get(data 12)
+  both false, longer: 00000000 get(null 0) get(data 12) set(16 01)
+  both false, nothing: 80070057
+  read, fine: 00000000 get(data 12) size 12 get(null 0) type 9
+  read, value not there: 8007139f get(data 12) size 12 get(null 0) type 9
+  read, value fails: 80004005 get(data 12) size 12 get(null 0) type 9
+  read, value not implemented: 80004001 get(data 12) size 12 get(null 0) type 9
+  read, size fails: 8007139f get(data 12) size 12 get(null 0) type 9
+  read, size says 0: 00000000 get(data 12) size 0 get(null 0) type 9
+  read, size says more: 8007007a get(data 12) size 16 get(null 0) type 9
+  read, set fails: 00000000 get(data 12) size 12 get(null 0) type 9
+  read, set false: 00000000 get(data 12) size 12 get(null 0) type 9
+  read, both false: 00000000 get(data 12) size 12 get(null 0) type 9
+float no getter: 00000000 00000000
+  fine, new: 00000000
+  fine, same: 00000000
+  fine, untyped: 00000000
+  fine, wrong type: 80070057
+  fine, longer: 00000000 set(8 01)
+  fine, nothing: 80070057
+  value not there, new: 00000000
+  value not there, same: 00000000
+  value not there, untyped: 00000000
+  value not there, wrong type: 80070057
+  value not there, longer: 00000000 set(8 01)
+  value not there, nothing: 80070057
+  value fails, new: 00000000
+  value fails, same: 00000000
+  value fails, untyped: 00000000
+  value fails, wrong type: 80070057
+  value fails, longer: 00000000 set(8 01)
+  value fails, nothing: 80070057
+  value not implemented, new: 00000000
+  value not implemented, same: 00000000
+  value not implemented, untyped: 00000000
+  value not implemented, wrong type: 80070057
+  value not implemented, longer: 00000000 set(8 01)
+  value not implemented, nothing: 80070057
+  size fails, new: 00000000
+  size fails, same: 00000000
+  size fails, untyped: 00000000
+  size fails, wrong type: 80070057
+  size fails, longer: 00000000 set(8 01)
+  size fails, nothing: 80070057
+  size says 0, new: 00000000
+  size says 0, same: 00000000
+  size says 0, untyped: 00000000
+  size says 0, wrong type: 80070057
+  size says 0, longer: 00000000 set(8 01)
+  size says 0, nothing: 80070057
+  size says more, new: 00000000
+  size says more, same: 00000000
+  size says more, untyped: 00000000
+  size says more, wrong type: 80070057
+  size says more, longer: 00000000 set(8 01)
+  size says more, nothing: 80070057
+  set fails, new: 00000000
+  set fails, same: 00000000
+  set fails, untyped: 00000000
+  set fails, wrong type: 80070057
+  set fails, longer: 80004004 set(8 01)
+  set fails, nothing: 80070057
+  set false, new: 00000000
+  set false, same: 00000000
+  set false, untyped: 00000000
+  set false, wrong type: 80070057
+  set false, longer: 00000000 set(8 01)
+  set false, nothing: 80070057
+  both false, new: 00000000
+  both false, same: 00000000
+  both false, untyped: 00000000
+  both false, wrong type: 80070057
+  both false, longer: 00000000 set(8 01)
+  both false, nothing: 80070057
+  read, fine: 00000000 size 4 type 5
+  read, value not there: 00000000 size 4 type 5
+  read, value fails: 00000000 size 4 type 5
+  read, value not implemented: 00000000 size 4 type 5
+  read, size fails: 00000000 size 4 type 5
+  read, size says 0: 00000000 size 4 type 5
+  read, size says more: 00000000 size 4 type 5
+  read, set fails: 00000000 size 4 type 5
+  read, set false: 00000000 size 4 type 5
+  read, both false: 00000000 size 4 type 5
+float: 00000000 00000000
+  fine, new: 00000000 get(null 0) get(data 4)
+  fine, same: 00000000 get(null 0) get(data 4)
+  fine, untyped: 00000000 get(null 0) get(data 4)
+  fine, wrong type: 80070057 get(null 0) get(data 4)
+  fine, longer: 00000000 get(null 0) get(data 4) set(8 01)
+  fine, nothing: 80070057
+  value not there, new: 00000000 get(null 0) get(data 4) set(4 01)
+  value not there, same: 00000000 get(null 0) get(data 4) set(4 00)
+  value not there, untyped: 00000000 get(null 0) get(data 4) set(4 01)
+  value not there, wrong type: 80070057 get(null 0) get(data 4)
+  value not there, longer: 00000000 get(null 0) get(data 4) set(8 01)
+  value not there, nothing: 80070057
+  value fails, new: 00000000 get(null 0) get(data 4) set(4 01)
+  value fails, same: 00000000 get(null 0) get(data 4) set(4 00)
+  value fails, untyped: 00000000 get(null 0) get(data 4) set(4 01)
+  value fails, wrong type: 80070057 get(null 0) get(data 4)
+  value fails, longer: 00000000 get(null 0) get(data 4) set(8 01)
+  value fails, nothing: 80070057
+  value not implemented, new: 00000000 get(null 0) get(data 4) set(4 01)
+  value not implemented, same: 00000000 get(null 0) get(data 4) set(4 00)
+  value not implemented, untyped: 00000000 get(null 0) get(data 4) set(4 01)
+  value not implemented, wrong type: 80070057 get(null 0) get(data 4)
+  value not implemented, longer: 00000000 get(null 0) get(data 4) set(8 01)
+  value not implemented, nothing: 80070057
+  size fails, new: 00000000 get(null 0) get(data 4) set(4 01)
+  size fails, same: 00000000 get(null 0) get(data 4) set(4 00)
+  size fails, untyped: 00000000 get(null 0) get(data 4) set(4 01)
+  size fails, wrong type: 80070057 get(null 0) get(data 4)
+  size fails, longer: 00000000 get(null 0) get(data 4) set(8 01)
+  size fails, nothing: 80070057
+  size says 0, new: 00000000 get(null 0) set(4 01)
+  size says 0, same: 00000000 get(null 0) set(4 00)
+  size says 0, untyped: 00000000 get(null 0) set(4 01)
+  size says 0, wrong type: 80070057 get(null 0)
+  size says 0, longer: 00000000 get(null 0) set(8 01)
+  size says 0, nothing: 80070057
+  size says more, new: 00000000 get(null 0) set(4 01)
+  size says more, same: 00000000 get(null 0) set(4 00)
+  size says more, untyped: 00000000 get(null 0) set(4 01)
+  size says more, wrong type: 80070057 get(null 0)
+  size says more, longer: 00000000 get(null 0) set(8 01)
+  size says more, nothing: 80070057
+  set fails, new: 00000000 get(null 0) get(data 4)
+  set fails, same: 00000000 get(null 0) get(data 4)
+  set fails, untyped: 00000000 get(null 0) get(data 4)
+  set fails, wrong type: 80070057 get(null 0) get(data 4)
+  set fails, longer: 80004004 get(null 0) get(data 4) set(8 01)
+  set fails, nothing: 80070057
+  set false, new: 00000000 get(null 0) get(data 4)
+  set false, same: 00000000 get(null 0) get(data 4)
+  set false, untyped: 00000000 get(null 0) get(data 4)
+  set false, wrong type: 80070057 get(null 0) get(data 4)
+  set false, longer: 00000000 get(null 0) get(data 4) set(8 01)
+  set false, nothing: 80070057
+  both false, new: 00000000 get(null 0) get(data 4)
+  both false, same: 00000000 get(null 0) get(data 4)
+  both false, untyped: 00000000 get(null 0) get(data 4)
+  both false, wrong type: 80070057 get(null 0) get(data 4)
+  both false, longer: 00000000 get(null 0) get(data 4) set(8 01)
+  both false, nothing: 80070057
+  read, fine: 00000000 get(data 4) size 4 get(null 0) type 5
+  read, value not there: 8007139f get(data 4) size 4 get(null 0) type 5
+  read, value fails: 80004005 get(data 4) size 4 get(null 0) type 5
+  read, value not implemented: 80004001 get(data 4) size 4 get(null 0) type 5
+  read, size fails: 8007139f get(data 4) size 4 get(null 0) type 5
+  read, size says 0: 00000000 get(data 4) size 0 get(null 0) type 5
+  read, size says more: 8007007a get(data 4) size 8 get(null 0) type 5
+  read, set fails: 00000000 get(data 4) size 4 get(null 0) type 5
+  read, set false: 00000000 get(data 4) size 4 get(null 0) type 5
+  read, both false: 00000000 get(data 4) size 4 get(null 0) type 5
+vector4 no getter: 00000000 00000000
+  fine, new: 00000000
+  fine, same: 00000000
+  fine, untyped: 00000000
+  fine, wrong type: 80070057
+  fine, longer: 00000000 set(20 01)
+  fine, nothing: 80070057
+  value not there, new: 00000000
+  value not there, same: 00000000
+  value not there, untyped: 00000000
+  value not there, wrong type: 80070057
+  value not there, longer: 00000000 set(20 01)
+  value not there, nothing: 80070057
+  value fails, new: 00000000
+  value fails, same: 00000000
+  value fails, untyped: 00000000
+  value fails, wrong type: 80070057
+  value fails, longer: 00000000 set(20 01)
+  value fails, nothing: 80070057
+  value not implemented, new: 00000000
+  value not implemented, same: 00000000
+  value not implemented, untyped: 00000000
+  value not implemented, wrong type: 80070057
+  value not implemented, longer: 00000000 set(20 01)
+  value not implemented, nothing: 80070057
+  size fails, new: 00000000
+  size fails, same: 00000000
+  size fails, untyped: 00000000
+  size fails, wrong type: 80070057
+  size fails, longer: 00000000 set(20 01)
+  size fails, nothing: 80070057
+  size says 0, new: 00000000
+  size says 0, same: 00000000
+  size says 0, untyped: 00000000
+  size says 0, wrong type: 80070057
+  size says 0, longer: 00000000 set(20 01)
+  size says 0, nothing: 80070057
+  size says more, new: 00000000
+  size says more, same: 00000000
+  size says more, untyped: 00000000
+  size says more, wrong type: 80070057
+  size says more, longer: 00000000 set(20 01)
+  size says more, nothing: 80070057
+  set fails, new: 00000000
+  set fails, same: 00000000
+  set fails, untyped: 00000000
+  set fails, wrong type: 80070057
+  set fails, longer: 80004004 set(20 01)
+  set fails, nothing: 80070057
+  set false, new: 00000000
+  set false, same: 00000000
+  set false, untyped: 00000000
+  set false, wrong type: 80070057
+  set false, longer: 00000000 set(20 01)
+  set false, nothing: 80070057
+  both false, new: 00000000
+  both false, same: 00000000
+  both false, untyped: 00000000
+  both false, wrong type: 80070057
+  both false, longer: 00000000 set(20 01)
+  both false, nothing: 80070057
+  read, fine: 00000000 size 16 type 8
+  read, value not there: 00000000 size 16 type 8
+  read, value fails: 00000000 size 16 type 8
+  read, value not implemented: 00000000 size 16 type 8
+  read, size fails: 00000000 size 16 type 8
+  read, size says 0: 00000000 size 16 type 8
+  read, size says more: 00000000 size 16 type 8
+  read, set fails: 00000000 size 16 type 8
+  read, set false: 00000000 size 16 type 8
+  read, both false: 00000000 size 16 type 8
+vector4: 00000000 00000000
+  fine, new: 00000000 get(null 0) get(data 16)
+  fine, same: 00000000 get(null 0) get(data 16)
+  fine, untyped: 00000000 get(null 0) get(data 16)
+  fine, wrong type: 80070057 get(null 0) get(data 16)
+  fine, longer: 00000000 get(null 0) get(data 16) set(20 01)
+  fine, nothing: 80070057
+  value not there, new: 00000000 get(null 0) get(data 16) set(16 01)
+  value not there, same: 00000000 get(null 0) get(data 16) set(16 00)
+  value not there, untyped: 00000000 get(null 0) get(data 16) set(16 01)
+  value not there, wrong type: 80070057 get(null 0) get(data 16)
+  value not there, longer: 00000000 get(null 0) get(data 16) set(20 01)
+  value not there, nothing: 80070057
+  value fails, new: 00000000 get(null 0) get(data 16) set(16 01)
+  value fails, same: 00000000 get(null 0) get(data 16) set(16 00)
+  value fails, untyped: 00000000 get(null 0) get(data 16) set(16 01)
+  value fails, wrong type: 80070057 get(null 0) get(data 16)
+  value fails, longer: 00000000 get(null 0) get(data 16) set(20 01)
+  value fails, nothing: 80070057
+  value not implemented, new: 00000000 get(null 0) get(data 16) set(16 01)
+  value not implemented, same: 00000000 get(null 0) get(data 16) set(16 00)
+  value not implemented, untyped: 00000000 get(null 0) get(data 16) set(16 01)
+  value not implemented, wrong type: 80070057 get(null 0) get(data 16)
+  value not implemented, longer: 00000000 get(null 0) get(data 16) set(20 01)
+  value not implemented, nothing: 80070057
+  size fails, new: 00000000 get(null 0) get(data 16) set(16 01)
+  size fails, same: 00000000 get(null 0) get(data 16) set(16 00)
+  size fails, untyped: 00000000 get(null 0) get(data 16) set(16 01)
+  size fails, wrong type: 80070057 get(null 0) get(data 16)
+  size fails, longer: 00000000 get(null 0) get(data 16) set(20 01)
+  size fails, nothing: 80070057
+  size says 0, new: 00000000 get(null 0) set(16 01)
+  size says 0, same: 00000000 get(null 0) set(16 00)
+  size says 0, untyped: 00000000 get(null 0) set(16 01)
+  size says 0, wrong type: 80070057 get(null 0)
+  size says 0, longer: 00000000 get(null 0) set(20 01)
+  size says 0, nothing: 80070057
+  size says more, new: 00000000 get(null 0) set(16 01)
+  size says more, same: 00000000 get(null 0) set(16 00)
+  size says more, untyped: 00000000 get(null 0) set(16 01)
+  size says more, wrong type: 80070057 get(null 0)
+  size says more, longer: 00000000 get(null 0) set(20 01)
+  size says more, nothing: 80070057
+  set fails, new: 00000000 get(null 0) get(data 16)
+  set fails, same: 00000000 get(null 0) get(data 16)
+  set fails, untyped: 00000000 get(null 0) get(data 16)
+  set fails, wrong type: 80070057 get(null 0) get(data 16)
+  set fails, longer: 80004004 get(null 0) get(data 16) set(20 01)
+  set fails, nothing: 80070057
+  set false, new: 00000000 get(null 0) get(data 16)
+  set false, same: 00000000 get(null 0) get(data 16)
+  set false, untyped: 00000000 get(null 0) get(data 16)
+  set false, wrong type: 80070057 get(null 0) get(data 16)
+  set false, longer: 00000000 get(null 0) get(data 16) set(20 01)
+  set false, nothing: 80070057
+  both false, new: 00000000 get(null 0) get(data 16)
+  both false, same: 00000000 get(null 0) get(data 16)
+  both false, untyped: 00000000 get(null 0) get(data 16)
+  both false, wrong type: 80070057 get(null 0) get(data 16)
+  both false, longer: 00000000 get(null 0) get(data 16) set(20 01)
+  both false, nothing: 80070057
+  read, fine: 00000000 get(data 16) size 16 get(null 0) type 8
+  read, value not there: 8007139f get(data 16) size 16 get(null 0) type 8
+  read, value fails: 80004005 get(data 16) size 16 get(null 0) type 8
+  read, value not implemented: 80004001 get(data 16) size 16 get(null 0) type 8
+  read, size fails: 8007139f get(data 16) size 16 get(null 0) type 8
+  read, size says 0: 00000000 get(data 16) size 0 get(null 0) type 8
+  read, size says more: 8007007a get(data 16) size 20 get(null 0) type 8
+  read, set fails: 00000000 get(data 16) size 16 get(null 0) type 8
+  read, set false: 00000000 get(data 16) size 16 get(null 0) type 8
+  read, both false: 00000000 get(data 16) size 16 get(null 0) type 8
+string no getter: 00000000 00000000
+  fine, new: 00000000 set(8 78)
+  fine, same: 00000000 set(8 61)
+  fine, untyped: 00000000 set(8 78)
+  fine, wrong type: 80070057
+  fine, longer: 00000000 set(12 78)
+  fine, nothing: 80070057
+  value not there, new: 00000000 set(8 78)
+  value not there, same: 00000000 set(8 61)
+  value not there, untyped: 00000000 set(8 78)
+  value not there, wrong type: 80070057
+  value not there, longer: 00000000 set(12 78)
+  value not there, nothing: 80070057
+  value fails, new: 00000000 set(8 78)
+  value fails, same: 00000000 set(8 61)
+  value fails, untyped: 00000000 set(8 78)
+  value fails, wrong type: 80070057
+  value fails, longer: 00000000 set(12 78)
+  value fails, nothing: 80070057
+  value not implemented, new: 00000000 set(8 78)
+  value not implemented, same: 00000000 set(8 61)
+  value not implemented, untyped: 00000000 set(8 78)
+  value not implemented, wrong type: 80070057
+  value not implemented, longer: 00000000 set(12 78)
+  value not implemented, nothing: 80070057
+  size fails, new: 00000000 set(8 78)
+  size fails, same: 00000000 set(8 61)
+  size fails, untyped: 00000000 set(8 78)
+  size fails, wrong type: 80070057
+  size fails, longer: 00000000 set(12 78)
+  size fails, nothing: 80070057
+  size says 0, new: 00000000 set(8 78)
+  size says 0, same: 00000000 set(8 61)
+  size says 0, untyped: 00000000 set(8 78)
+  size says 0, wrong type: 80070057
+  size says 0, longer: 00000000 set(12 78)
+  size says 0, nothing: 80070057
+  size says more, new: 00000000 set(8 78)
+  size says more, same: 00000000 set(8 61)
+  size says more, untyped: 00000000 set(8 78)
+  size says more, wrong type: 80070057
+  size says more, longer: 00000000 set(12 78)
+  size says more, nothing: 80070057
+  set fails, new: 80004004 set(8 78)
+  set fails, same: 80004004 set(8 61)
+  set fails, untyped: 80004004 set(8 78)
+  set fails, wrong type: 80070057
+  set fails, longer: 80004004 set(12 78)
+  set fails, nothing: 80070057
+  set false, new: 00000000 set(8 78)
+  set false, same: 00000000 set(8 61)
+  set false, untyped: 00000000 set(8 78)
+  set false, wrong type: 80070057
+  set false, longer: 00000000 set(12 78)
+  set false, nothing: 80070057
+  both false, new: 00000000 set(8 78)
+  both false, same: 00000000 set(8 61)
+  both false, untyped: 00000000 set(8 78)
+  both false, wrong type: 80070057
+  both false, longer: 00000000 set(12 78)
+  both false, nothing: 80070057
+  read, fine: 00000000 size 2 type 1
+  read, value not there: 00000000 size 2 type 1
+  read, value fails: 00000000 size 2 type 1
+  read, value not implemented: 00000000 size 2 type 1
+  read, size fails: 00000000 size 2 type 1
+  read, size says 0: 00000000 size 2 type 1
+  read, size says more: 00000000 size 2 type 1
+  read, set fails: 00000000 size 2 type 1
+  read, set false: 00000000 size 2 type 1
+  read, both false: 00000000 size 2 type 1
+string: 00000000 00000000
+  fine, new: 00000000 get(null 0) get(data 8) set(8 78)
+  fine, same: 00000000 get(null 0) get(data 8)
+  fine, untyped: 00000000 get(null 0) get(data 8) set(8 78)
+  fine, wrong type: 80070057 get(null 0) get(data 8)
+  fine, longer: 00000000 get(null 0) get(data 8) set(12 78)
+  fine, nothing: 80070057
+  value not there, new: 00000000 get(null 0) get(data 8) set(8 78)
+  value not there, same: 00000000 get(null 0) get(data 8) set(8 61)
+  value not there, untyped: 00000000 get(null 0) get(data 8) set(8 78)
+  value not there, wrong type: 80070057 get(null 0) get(data 8)
+  value not there, longer: 00000000 get(null 0) get(data 8) set(12 78)
+  value not there, nothing: 80070057
+  value fails, new: 00000000 get(null 0) get(data 8) set(8 78)
+  value fails, same: 00000000 get(null 0) get(data 8) set(8 61)
+  value fails, untyped: 00000000 get(null 0) get(data 8) set(8 78)
+  value fails, wrong type: 80070057 get(null 0) get(data 8)
+  value fails, longer: 00000000 get(null 0) get(data 8) set(12 78)
+  value fails, nothing: 80070057
+  value not implemented, new: 00000000 get(null 0) get(data 8) set(8 78)
+  value not implemented, same: 00000000 get(null 0) get(data 8) set(8 61)
+  value not implemented, untyped: 00000000 get(null 0) get(data 8) set(8 78)
+  value not implemented, wrong type: 80070057 get(null 0) get(data 8)
+  value not implemented, longer: 00000000 get(null 0) get(data 8) set(12 78)
+  value not implemented, nothing: 80070057
+  size fails, new: 00000000 get(null 0) get(data 8) set(8 78)
+  size fails, same: 00000000 get(null 0) get(data 8) set(8 61)
+  size fails, untyped: 00000000 get(null 0) get(data 8) set(8 78)
+  size fails, wrong type: 80070057 get(null 0) get(data 8)
+  size fails, longer: 00000000 get(null 0) get(data 8) set(12 78)
+  size fails, nothing: 80070057
+  size says 0, new: 00000000 get(null 0) set(8 78)
+  size says 0, same: 00000000 get(null 0) set(8 61)
+  size says 0, untyped: 00000000 get(null 0) set(8 78)
+  size says 0, wrong type: 80070057 get(null 0)
+  size says 0, longer: 00000000 get(null 0) set(12 78)
+  size says 0, nothing: 80070057
+  size says more, new: 00000000 get(null 0) get(data 12) set(8 78)
+  size says more, same: 00000000 get(null 0) get(data 12) set(8 61)
+  size says more, untyped: 00000000 get(null 0) get(data 12) set(8 78)
+  size says more, wrong type: 80070057 get(null 0) get(data 12)
+  size says more, longer: 00000000 get(null 0) get(data 12) set(12 78)
+  size says more, nothing: 80070057
+  set fails, new: 80004004 get(null 0) get(data 8) set(8 78)
+  set fails, same: 00000000 get(null 0) get(data 8)
+  set fails, untyped: 80004004 get(null 0) get(data 8) set(8 78)
+  set fails, wrong type: 80070057 get(null 0) get(data 8)
+  set fails, longer: 80004004 get(null 0) get(data 8) set(12 78)
+  set fails, nothing: 80070057
+  set false, new: 00000000 get(null 0) get(data 8) set(8 78)
+  set false, same: 00000000 get(null 0) get(data 8)
+  set false, untyped: 00000000 get(null 0) get(data 8) set(8 78)
+  set false, wrong type: 80070057 get(null 0) get(data 8)
+  set false, longer: 00000000 get(null 0) get(data 8) set(12 78)
+  set false, nothing: 80070057
+  both false, new: 00000000 get(null 0) get(data 8) set(8 78)
+  both false, same: 00000000 get(null 0) get(data 8)
+  both false, untyped: 00000000 get(null 0) get(data 8) set(8 78)
+  both false, wrong type: 80070057 get(null 0) get(data 8)
+  both false, longer: 00000000 get(null 0) get(data 8) set(12 78)
+  both false, nothing: 80070057
+  read, fine: 00000000 get(data 8) size 8 get(null 0) type 1
+  read, value not there: 8007139f get(data 8) size 8 get(null 0) type 1
+  read, value fails: 80004005 get(data 8) size 8 get(null 0) type 1
+  read, value not implemented: 80004001 get(data 8) size 8 get(null 0) type 1
+  read, size fails: 8007139f get(data 8) size 8 get(null 0) type 1
+  read, size says 0: 00000000 get(data 8) size 0 get(null 0) type 1
+  read, size says more: 8007007a get(data 8) size 12 get(null 0) type 1
+  read, set fails: 00000000 get(data 8) size 8 get(null 0) type 1
+  read, set false: 00000000 get(data 8) size 8 get(null 0) type 1
+  read, both false: 00000000 get(data 8) size 8 get(null 0) type 1
+uint32 no getter: 00000000 00000000
+  fine, new: 00000000 set(4 01)
+  fine, same: 00000000
+  fine, untyped: 00000000 set(4 01)
+  fine, wrong type: 80070057
+  fine, longer: 00000000 set(8 01)
+  fine, nothing: 80070057
+  value not there, new: 00000000 set(4 01)
+  value not there, same: 00000000
+  value not there, untyped: 00000000 set(4 01)
+  value not there, wrong type: 80070057
+  value not there, longer: 00000000 set(8 01)
+  value not there, nothing: 80070057
+  value fails, new: 00000000 set(4 01)
+  value fails, same: 00000000
+  value fails, untyped: 00000000 set(4 01)
+  value fails, wrong type: 80070057
+  value fails, longer: 00000000 set(8 01)
+  value fails, nothing: 80070057
+  value not implemented, new: 00000000 set(4 01)
+  value not implemented, same: 00000000
+  value not implemented, untyped: 00000000 set(4 01)
+  value not implemented, wrong type: 80070057
+  value not implemented, longer: 00000000 set(8 01)
+  value not implemented, nothing: 80070057
+  size fails, new: 00000000 set(4 01)
+  size fails, same: 00000000
+  size fails, untyped: 00000000 set(4 01)
+  size fails, wrong type: 80070057
+  size fails, longer: 00000000 set(8 01)
+  size fails, nothing: 80070057
+  size says 0, new: 00000000 set(4 01)
+  size says 0, same: 00000000
+  size says 0, untyped: 00000000 set(4 01)
+  size says 0, wrong type: 80070057
+  size says 0, longer: 00000000 set(8 01)
+  size says 0, nothing: 80070057
+  size says more, new: 00000000 set(4 01)
+  size says more, same: 00000000
+  size says more, untyped: 00000000 set(4 01)
+  size says more, wrong type: 80070057
+  size says more, longer: 00000000 set(8 01)
+  size says more, nothing: 80070057
+  set fails, new: 80004004 set(4 01)
+  set fails, same: 00000000
+  set fails, untyped: 80004004 set(4 01)
+  set fails, wrong type: 80070057
+  set fails, longer: 80004004 set(8 01)
+  set fails, nothing: 80070057
+  set false, new: 00000000 set(4 01)
+  set false, same: 00000000
+  set false, untyped: 00000000 set(4 01)
+  set false, wrong type: 80070057
+  set false, longer: 00000000 set(8 01)
+  set false, nothing: 80070057
+  both false, new: 00000000 set(4 01)
+  both false, same: 00000000
+  both false, untyped: 00000000 set(4 01)
+  both false, wrong type: 80070057
+  both false, longer: 00000000 set(8 01)
+  both false, nothing: 80070057
+  read, fine: 00000000 size 4 type 3
+  read, value not there: 00000000 size 4 type 3
+  read, value fails: 00000000 size 4 type 3
+  read, value not implemented: 00000000 size 4 type 3
+  read, size fails: 00000000 size 4 type 3
+  read, size says 0: 00000000 size 4 type 3
+  read, size says more: 00000000 size 4 type 3
+  read, set fails: 00000000 size 4 type 3
+  read, set false: 00000000 size 4 type 3
+  read, both false: 00000000 size 4 type 3
+uint32: 00000000 00000000
+  fine, new: 00000000 get(null 0) get(data 4) set(4 01)
+  fine, same: 00000000 get(null 0) get(data 4)
+  fine, untyped: 00000000 get(null 0) get(data 4) set(4 01)
+  fine, wrong type: 80070057 get(null 0) get(data 4)
+  fine, longer: 00000000 get(null 0) get(data 4) set(8 01)
+  fine, nothing: 80070057
+  value not there, new: 00000000 get(null 0) get(data 4) set(4 01)
+  value not there, same: 00000000 get(null 0) get(data 4) set(4 00)
+  value not there, untyped: 00000000 get(null 0) get(data 4) set(4 01)
+  value not there, wrong type: 80070057 get(null 0) get(data 4)
+  value not there, longer: 00000000 get(null 0) get(data 4) set(8 01)
+  value not there, nothing: 80070057
+  value fails, new: 00000000 get(null 0) get(data 4) set(4 01)
+  value fails, same: 00000000 get(null 0) get(data 4) set(4 00)
+  value fails, untyped: 00000000 get(null 0) get(data 4) set(4 01)
+  value fails, wrong type: 80070057 get(null 0) get(data 4)
+  value fails, longer: 00000000 get(null 0) get(data 4) set(8 01)
+  value fails, nothing: 80070057
+  value not implemented, new: 00000000 get(null 0) get(data 4) set(4 01)
+  value not implemented, same: 00000000 get(null 0) get(data 4) set(4 00)
+  value not implemented, untyped: 00000000 get(null 0) get(data 4) set(4 01)
+  value not implemented, wrong type: 80070057 get(null 0) get(data 4)
+  value not implemented, longer: 00000000 get(null 0) get(data 4) set(8 01)
+  value not implemented, nothing: 80070057
+  size fails, new: 00000000 get(null 0) get(data 4) set(4 01)
+  size fails, same: 00000000 get(null 0) get(data 4) set(4 00)
+  size fails, untyped: 00000000 get(null 0) get(data 4) set(4 01)
+  size fails, wrong type: 80070057 get(null 0) get(data 4)
+  size fails, longer: 00000000 get(null 0) get(data 4) set(8 01)
+  size fails, nothing: 80070057
+  size says 0, new: 00000000 get(null 0) set(4 01)
+  size says 0, same: 00000000 get(null 0) set(4 00)
+  size says 0, untyped: 00000000 get(null 0) set(4 01)
+  size says 0, wrong type: 80070057 get(null 0)
+  size says 0, longer: 00000000 get(null 0) set(8 01)
+  size says 0, nothing: 80070057
+  size says more, new: 00000000 get(null 0) set(4 01)
+  size says more, same: 00000000 get(null 0) set(4 00)
+  size says more, untyped: 00000000 get(null 0) set(4 01)
+  size says more, wrong type: 80070057 get(null 0)
+  size says more, longer: 00000000 get(null 0) set(8 01)
+  size says more, nothing: 80070057
+  set fails, new: 80004004 get(null 0) get(data 4) set(4 01)
+  set fails, same: 00000000 get(null 0) get(data 4)
+  set fails, untyped: 80004004 get(null 0) get(data 4) set(4 01)
+  set fails, wrong type: 80070057 get(null 0) get(data 4)
+  set fails, longer: 80004004 get(null 0) get(data 4) set(8 01)
+  set fails, nothing: 80070057
+  set false, new: 00000000 get(null 0) get(data 4) set(4 01)
+  set false, same: 00000000 get(null 0) get(data 4)
+  set false, untyped: 00000000 get(null 0) get(data 4) set(4 01)
+  set false, wrong type: 80070057 get(null 0) get(data 4)
+  set false, longer: 00000000 get(null 0) get(data 4) set(8 01)
+  set false, nothing: 80070057
+  both false, new: 00000000 get(null 0) get(data 4) set(4 01)
+  both false, same: 00000000 get(null 0) get(data 4)
+  both false, untyped: 00000000 get(null 0) get(data 4) set(4 01)
+  both false, wrong type: 80070057 get(null 0) get(data 4)
+  both false, longer: 00000000 get(null 0) get(data 4) set(8 01)
+  both false, nothing: 80070057
+  read, fine: 00000000 get(data 4) size 4 get(null 0) type 3
+  read, value not there: 8007139f get(data 4) size 4 get(null 0) type 3
+  read, value fails: 80004005 get(data 4) size 4 get(null 0) type 3
+  read, value not implemented: 80004001 get(data 4) size 4 get(null 0) type 3
+  read, size fails: 8007139f get(data 4) size 4 get(null 0) type 3
+  read, size says 0: 00000000 get(data 4) size 0 get(null 0) type 3
+  read, size says more: 8007007a get(data 4) size 8 get(null 0) type 3
+  read, set fails: 00000000 get(data 4) size 4 get(null 0) type 3
+  read, set false: 00000000 get(data 4) size 4 get(null 0) type 3
+  read, both false: 00000000 get(data 4) size 4 get(null 0) type 3
+bool no getter: 00000000 00000000
+  fine, new: 00000000 set(4 01)
+  fine, same: 00000000
+  fine, untyped: 00000000 set(4 01)
+  fine, wrong type: 80070057
+  fine, longer: 00000000 set(8 01)
+  fine, nothing: 80070057
+  value not there, new: 00000000 set(4 01)
+  value not there, same: 00000000
+  value not there, untyped: 00000000 set(4 01)
+  value not there, wrong type: 80070057
+  value not there, longer: 00000000 set(8 01)
+  value not there, nothing: 80070057
+  value fails, new: 00000000 set(4 01)
+  value fails, same: 00000000
+  value fails, untyped: 00000000 set(4 01)
+  value fails, wrong type: 80070057
+  value fails, longer: 00000000 set(8 01)
+  value fails, nothing: 80070057
+  value not implemented, new: 00000000 set(4 01)
+  value not implemented, same: 00000000
+  value not implemented, untyped: 00000000 set(4 01)
+  value not implemented, wrong type: 80070057
+  value not implemented, longer: 00000000 set(8 01)
+  value not implemented, nothing: 80070057
+  size fails, new: 00000000 set(4 01)
+  size fails, same: 00000000
+  size fails, untyped: 00000000 set(4 01)
+  size fails, wrong type: 80070057
+  size fails, longer: 00000000 set(8 01)
+  size fails, nothing: 80070057
+  size says 0, new: 00000000 set(4 01)
+  size says 0, same: 00000000
+  size says 0, untyped: 00000000 set(4 01)
+  size says 0, wrong type: 80070057
+  size says 0, longer: 00000000 set(8 01)
+  size says 0, nothing: 80070057
+  size says more, new: 00000000 set(4 01)
+  size says more, same: 00000000
+  size says more, untyped: 00000000 set(4 01)
+  size says more, wrong type: 80070057
+  size says more, longer: 00000000 set(8 01)
+  size says more, nothing: 80070057
+  set fails, new: 80004004 set(4 01)
+  set fails, same: 00000000
+  set fails, untyped: 80004004 set(4 01)
+  set fails, wrong type: 80070057
+  set fails, longer: 80004004 set(8 01)
+  set fails, nothing: 80070057
+  set false, new: 00000000 set(4 01)
+  set false, same: 00000000
+  set false, untyped: 00000000 set(4 01)
+  set false, wrong type: 80070057
+  set false, longer: 00000000 set(8 01)
+  set false, nothing: 80070057
+  both false, new: 00000000 set(4 01)
+  both false, same: 00000000
+  both false, untyped: 00000000 set(4 01)
+  both false, wrong type: 80070057
+  both false, longer: 00000000 set(8 01)
+  both false, nothing: 80070057
+  read, fine: 00000000 size 4 type 2
+  read, value not there: 00000000 size 4 type 2
+  read, value fails: 00000000 size 4 type 2
+  read, value not implemented: 00000000 size 4 type 2
+  read, size fails: 00000000 size 4 type 2
+  read, size says 0: 00000000 size 4 type 2
+  read, size says more: 00000000 size 4 type 2
+  read, set fails: 00000000 size 4 type 2
+  read, set false: 00000000 size 4 type 2
+  read, both false: 00000000 size 4 type 2
+bool: 00000000 00000000
+  fine, new: 00000000 get(null 0) get(data 4) set(4 01)
+  fine, same: 00000000 get(null 0) get(data 4)
+  fine, untyped: 00000000 get(null 0) get(data 4) set(4 01)
+  fine, wrong type: 80070057 get(null 0) get(data 4)
+  fine, longer: 00000000 get(null 0) get(data 4) set(8 01)
+  fine, nothing: 80070057
+  value not there, new: 00000000 get(null 0) get(data 4) set(4 01)
+  value not there, same: 00000000 get(null 0) get(data 4) set(4 00)
+  value not there, untyped: 00000000 get(null 0) get(data 4) set(4 01)
+  value not there, wrong type: 80070057 get(null 0) get(data 4)
+  value not there, longer: 00000000 get(null 0) get(data 4) set(8 01)
+  value not there, nothing: 80070057
+  value fails, new: 00000000 get(null 0) get(data 4) set(4 01)
+  value fails, same: 00000000 get(null 0) get(data 4) set(4 00)
+  value fails, untyped: 00000000 get(null 0) get(data 4) set(4 01)
+  value fails, wrong type: 80070057 get(null 0) get(data 4)
+  value fails, longer: 00000000 get(null 0) get(data 4) set(8 01)
+  value fails, nothing: 80070057
+  value not implemented, new: 00000000 get(null 0) get(data 4) set(4 01)
+  value not implemented, same: 00000000 get(null 0) get(data 4) set(4 00)
+  value not implemented, untyped: 00000000 get(null 0) get(data 4) set(4 01)
+  value not implemented, wrong type: 80070057 get(null 0) get(data 4)
+  value not implemented, longer: 00000000 get(null 0) get(data 4) set(8 01)
+  value not implemented, nothing: 80070057
+  size fails, new: 00000000 get(null 0) get(data 4) set(4 01)
+  size fails, same: 00000000 get(null 0) get(data 4) set(4 00)
+  size fails, untyped: 00000000 get(null 0) get(data 4) set(4 01)
+  size fails, wrong type: 80070057 get(null 0) get(data 4)
+  size fails, longer: 00000000 get(null 0) get(data 4) set(8 01)
+  size fails, nothing: 80070057
+  size says 0, new: 00000000 get(null 0) set(4 01)
+  size says 0, same: 00000000 get(null 0) set(4 00)
+  size says 0, untyped: 00000000 get(null 0) set(4 01)
+  size says 0, wrong type: 80070057 get(null 0)
+  size says 0, longer: 00000000 get(null 0) set(8 01)
+  size says 0, nothing: 80070057
+  size says more, new: 00000000 get(null 0) set(4 01)
+  size says more, same: 00000000 get(null 0) set(4 00)
+  size says more, untyped: 00000000 get(null 0) set(4 01)
+  size says more, wrong type: 80070057 get(null 0)
+  size says more, longer: 00000000 get(null 0) set(8 01)
+  size says more, nothing: 80070057
+  set fails, new: 80004004 get(null 0) get(data 4) set(4 01)
+  set fails, same: 00000000 get(null 0) get(data 4)
+  set fails, untyped: 80004004 get(null 0) get(data 4) set(4 01)
+  set fails, wrong type: 80070057 get(null 0) get(data 4)
+  set fails, longer: 80004004 get(null 0) get(data 4) set(8 01)
+  set fails, nothing: 80070057
+  set false, new: 00000000 get(null 0) get(data 4) set(4 01)
+  set false, same: 00000000 get(null 0) get(data 4)
+  set false, untyped: 00000000 get(null 0) get(data 4) set(4 01)
+  set false, wrong type: 80070057 get(null 0) get(data 4)
+  set false, longer: 00000000 get(null 0) get(data 4) set(8 01)
+  set false, nothing: 80070057
+  both false, new: 00000000 get(null 0) get(data 4) set(4 01)
+  both false, same: 00000000 get(null 0) get(data 4)
+  both false, untyped: 00000000 get(null 0) get(data 4) set(4 01)
+  both false, wrong type: 80070057 get(null 0) get(data 4)
+  both false, longer: 00000000 get(null 0) get(data 4) set(8 01)
+  both false, nothing: 80070057
+  read, fine: 00000000 get(data 4) size 4 get(null 0) type 2
+  read, value not there: 8007139f get(data 4) size 4 get(null 0) type 2
+  read, value fails: 80004005 get(data 4) size 4 get(null 0) type 2
+  read, value not implemented: 80004001 get(data 4) size 4 get(null 0) type 2
+  read, size fails: 8007139f get(data 4) size 4 get(null 0) type 2
+  read, size says 0: 00000000 get(data 4) size 0 get(null 0) type 2
+  read, size says more: 8007007a get(data 4) size 8 get(null 0) type 2
+  read, set fails: 00000000 get(data 4) size 4 get(null 0) type 2
+  read, set false: 00000000 get(data 4) size 4 get(null 0) type 2
+  read, both false: 00000000 get(data 4) size 4 get(null 0) type 2
+done

@@ -1,0 +1,26 @@
+stat with name 00000000 -
+read 00000000 2 [01]
+read closed 00000000 2 [23]
+seek closed 00000000 1
+end closed 00000000 10
+read closed 00000001 0 []
+write closed 00000000 1
+closed stat 00000000 type 2 size 11 mode 2 locks 0 bits 0 clsid 0 name no time no at 00000000 11
+back again 00000000 other
+round trip 00000000 same stat 00000000 type 2 size 3 mode 0 locks 0 bits 0 clsid 0 name no time no at 00000000 0
+write where it says read only 00000000 1
+fill 00000000 state 1 00000000 result 00000000 9
+read only stat 00000000 type 2 size 9 mode 0 locks 0 bits 0 clsid 0 name no time no at 00000000 0
+read 00000000 4 [file]
+write 80030005 0
+set size 80030005
+read only stat 00000000 type 2 size 9 mode 0 locks 0 bits 0 clsid 0 name no time no at 00000000 4
+write string 00000000 empty 00000000 null 00000000 03 00 61 00 60 4f 7a 00 00 00 00 00
+read string 00000000 got 3
+read string 00000000 got 0
+read string 00000000 got 0
+read string 80004005 null
+read a short string 80004005 null
+copy 3 00000000 stat 00000000 type 2 size 3 mode 0 locks 0 bits 0 clsid 0 name no time no at 00000000 3
+copy 3 more 80004005 stat 00000000 type 2 size 4 mode 0 locks 0 bits 0 clsid 0 name no time no at 00000000 4
+copy none 00000000

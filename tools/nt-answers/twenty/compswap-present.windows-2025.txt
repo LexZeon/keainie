@@ -1,0 +1,51 @@
+effect 3 buffers 2 first [0 0]
+present 1 00000000 slow 0 count 1 index 0 holds 0 40
+present 2 00000000 slow 0 count 2 index 0 holds 40 80
+present 3 00000000 slow 0 count 3 index 0 holds 80 120
+present 4 00000000 slow 0 count 4 index 0 holds 120 160
+present 5 00000000 slow 0 count 5 index 0 holds 160 200
+effect 3 buffers 3 first [0 0]
+present 1 00000000 slow 0 count 1 index 0 holds 0 0 40
+present 2 00000000 slow 0 count 2 index 0 holds 0 40 80
+present 3 00000000 slow 0 count 3 index 0 holds 40 80 120
+present 4 00000000 slow 0 count 4 index 0 holds 80 120 160
+present 5 00000000 slow 0 count 5 index 0 holds 120 160 200
+effect 4 buffers 2 first [0 -1]
+present 1 00000000 slow 0 count 1 index 0
+present 2 00000000 slow 0 count 2 index 0
+present 3 00000000 slow 0 count 3 index 0
+present 4 00000000 slow 0 count 4 index 0
+present 5 00000000 slow 0 count 5 index 0
+effect 4 buffers 3 first [0 -1]
+present 1 00000000 slow 0 count 1 index 0
+present 2 00000000 slow 0 count 2 index 0
+present 3 00000000 slow 0 count 3 index 0
+present 4 00000000 slow 0 count 4 index 0
+present 5 00000000 slow 0 count 5 index 0
+interval 0 00000000 slow 0 count 1
+interval 1 00000000 slow 0 count 2
+interval 2 00000000 slow 0 count 3
+interval 4 00000000 slow 0 count 4
+interval 5 887a0001 slow 0 count 4
+flag 1 00000000 slow 0 count 4
+flag 2 00000000 slow 0 count 5
+flag 4 00000000 slow 0 count 6
+flag 8 887a000a slow 0 count 6
+flag 10 887a0001 slow 0 count 6
+flag 20 887a0001 slow 0 count 6
+flag 40 887a0001 slow 0 count 6
+flag 80 887a0001 slow 0 count 6
+flag 100 00000000 slow 0 count 7
+flag 200 887a0001 slow 0 count 7
+flag 400 887a0001 slow 0 count 7
+tearing with interval 887a0001
+test interval 5 887a0001
+params empty 00000000
+dirty 00000000
+dirty outside 887a0001
+dirty empty 887a0001
+dirty backwards 887a0001
+scroll 887a0001
+scroll no dirty 887a0001
+scroll outside 887a0001
+count 9

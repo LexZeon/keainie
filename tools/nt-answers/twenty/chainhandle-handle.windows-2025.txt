@@ -1,0 +1,14 @@
+handle 00000000
+handle mine 00000000 same 0
+handle back 00000000 1 refs 3
+upper 00000000
+handle first 00000000 given 1 own 0 alive 1 refs +0
+upper 00000000
+handle second 00000000 same 1
+handle flags 0
+handle surface 00000000 1
+upper 00000000
+handle again 00000000 alive 0
+handle surface 80070006 0
+handle left 0 alive 0
+handle mine still alive 1

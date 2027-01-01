@@ -1,0 +1,48 @@
+flags 0
+same 00000000 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 0
+bigger 00000000 desc 00000000 100x80 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 0
+three 00000000 desc 00000000 100x80 fmt 87 stereo 0 ms 1/0 use 20 n 3 scale 0 fx 3 alpha 3 flags 0
+one 80070057 desc 00000000 100x80 fmt 87 stereo 0 ms 1/0 use 20 n 3 scale 0 fx 3 alpha 3 flags 0
+seventeen 80070057 desc 00000000 100x80 fmt 87 stereo 0 ms 1/0 use 20 n 3 scale 0 fx 3 alpha 3 flags 0
+rgba 00000000 desc 00000000 50x40 fmt 28 stereo 0 ms 1/0 use 20 n 3 scale 0 fx 3 alpha 3 flags 0
+srgb 80070057 desc 00000000 50x40 fmt 28 stereo 0 ms 1/0 use 20 n 3 scale 0 fx 3 alpha 3 flags 0
+float 00000000 desc 00000000 50x40 fmt 10 stereo 0 ms 1/0 use 20 n 3 scale 0 fx 3 alpha 3 flags 0
+bad format 80070057 desc 00000000 50x40 fmt 10 stereo 0 ms 1/0 use 20 n 3 scale 0 fx 3 alpha 3 flags 0
+no width 00000000 desc 00000000 64x48 fmt 10 stereo 0 ms 1/0 use 20 n 3 scale 0 fx 3 alpha 3 flags 0
+no height 00000000 desc 00000000 64x48 fmt 10 stereo 0 ms 1/0 use 20 n 3 scale 0 fx 3 alpha 3 flags 0
+wide 00000000 desc 00000000 16385x1 fmt 10 stereo 0 ms 1/0 use 20 n 3 scale 0 fx 3 alpha 3 flags 0
+waitable 80070057 desc 00000000 16385x1 fmt 10 stereo 0 ms 1/0 use 20 n 3 scale 0 fx 3 alpha 3 flags 0
+tearing 80070057 desc 00000000 16385x1 fmt 10 stereo 0 ms 1/0 use 20 n 3 scale 0 fx 3 alpha 3 flags 0
+gdi 80070057 desc 00000000 50x40 fmt 10 stereo 0 ms 1/0 use 20 n 3 scale 0 fx 3 alpha 3 flags 4
+mode switch 00000000 desc 00000000 50x40 fmt 10 stereo 0 ms 1/0 use 20 n 3 scale 0 fx 3 alpha 3 flags 2
+back 00000000 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 0
+held 887a0001 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 0
+let go 00000000 desc 00000000 30x30 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 0
+source 20x20 after resize 00000000 40x40
+matrix after resize 00000000 2
+resize1 887a0001 desc 00000000 44x44 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 0
+resize1 nulls 887a0001 desc 00000000 44x44 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 0
+flags 40
+same 80070057 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 40
+bigger 80070057 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 40
+three 80070057 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 40
+one 80070057 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 40
+seventeen 80070057 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 40
+rgba 80070057 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 40
+srgb 80070057 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 40
+float 80070057 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 40
+bad format 80070057 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 40
+no width 80070057 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 40
+no height 80070057 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 40
+wide 80070057 desc 00000000 64x48 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 40
+waitable 00000000 desc 00000000 50x40 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 40
+tearing 80070057 desc 00000000 50x40 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 40
+gdi 80070057 desc 00000000 50x40 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 40
+mode switch 80070057 desc 00000000 50x40 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 40
+back 80070057 desc 00000000 50x40 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 40
+held 887a0001 desc 00000000 50x40 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 40
+let go 00000000 desc 00000000 30x30 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 40
+source 20x20 after resize 00000000 40x40
+matrix after resize 00000000 2
+resize1 887a0001 desc 00000000 44x44 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 40
+resize1 nulls 887a0001 desc 00000000 44x44 fmt 87 stereo 0 ms 1/0 use 20 n 2 scale 0 fx 3 alpha 3 flags 40

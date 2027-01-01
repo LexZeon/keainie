@@ -1852,3 +1852,143 @@ twenty/kidstay.c	twenty/kidstay.windows-2025.txt	11	-lcomctl32 -luser32 -lgdi32
 twenty/kidstay.c	twenty/kidstay.windows-2025.txt	11	-m32 -lcomctl32 -luser32 -lgdi32	
 twenty/kidfirst.c	twenty/kidfirst.windows-2025.txt	9	-lcomctl32 -luser32 -lgdi32	
 twenty/kidfirst.c	twenty/kidfirst.windows-2025.txt	9	-m32 -lcomctl32 -luser32 -lgdi32	
+twenty/wstreams.c	twenty/wstreams.windows-2025.txt	71	-lole32 -luuid	
+twenty/wstreams.c	twenty/wstreams.windows-2025.txt	71	-m32 -lole32 -luuid	
+twenty/wstreams.c	twenty/wstreams-over.windows-2025.txt	38	-lole32 -luuid	over
+twenty/wstreams.c	twenty/wstreams-over.windows-2025.txt	38	-m32 -lole32 -luuid	over
+twenty/wstreams.c	twenty/wstreams-under.windows-2025.txt	78	-lole32 -luuid	under
+twenty/wstreams.c	twenty/wstreams-under.windows-2025.txt	78	-m32 -lole32 -luuid	under
+twenty/wstreams.c	twenty/wstreams-file.windows-2025.txt	81	-lole32 -luuid	file
+twenty/wstreams.c	twenty/wstreams-file.windows-2025.txt	81	-m32 -lole32 -luuid	file
+twenty/wstreams.c	twenty/wstreams-reader.windows-2025.txt	35	-lole32 -luuid	reader
+twenty/wstreams.c	twenty/wstreams-reader.windows-2025.txt	35	-m32 -lole32 -luuid	reader
+twenty/wstreams.c	twenty/wstreams-writer.windows-2025.txt	17	-lole32 -luuid	writer
+twenty/wstreams.c	twenty/wstreams-writer.windows-2025.txt	17	-m32 -lole32 -luuid	writer
+twenty/wstreams.c	twenty/wstreams-copy.windows-2025.txt	20	-lole32 -luuid	copy
+twenty/wstreams.c	twenty/wstreams-copy.windows-2025.txt	20	-m32 -lole32 -luuid	copy
+twenty/wstreams.c	twenty/wstreams-own.windows-2025.txt	105	-lole32 -luuid	own
+twenty/wstreams.c	twenty/wstreams-own.windows-2025.txt	105	-m32 -lole32 -luuid	own
+twenty/wstreams.c	twenty/wstreams-ref.windows-2025.txt	22	-lole32 -luuid	ref
+twenty/wstreams.c	twenty/wstreams-ref.windows-2025.txt	22	-m32 -lole32 -luuid	ref
+twenty/wstreams.c	twenty/wstreams-store.windows-2025.txt	14	-lole32 -luuid	store
+twenty/wstreams.c	twenty/wstreams-store.windows-2025.txt	14	-m32 -lole32 -luuid	store
+twenty/wstreams.c	twenty/wstreams-strings.windows-2025.txt	28	-lole32 -luuid	strings
+twenty/wstreams.c	twenty/wstreams-strings.windows-2025.txt	28	-m32 -lole32 -luuid	strings
+twenty/wstreams.c	twenty/wstreams-grow.windows-2025.txt	10	-lole32 -luuid	grow
+twenty/wstreams.c	twenty/wstreams-grow.windows-2025.txt	10	-m32 -lole32 -luuid	grow
+twenty/wstreams.c	twenty/wstreams-more.windows-2025.txt	26	-lole32 -luuid	more
+twenty/wstreams.c	twenty/wstreams-more.windows-2025.txt	26	-m32 -lole32 -luuid	more
+twenty/wstreams.c	twenty/wstreams-foreign.windows-2025.txt	59	-lole32 -luuid	foreign
+twenty/wstreams.c	twenty/wstreams-foreign.windows-2025.txt	59	-m32 -lole32 -luuid	foreign
+twenty/compswap.cpp	twenty/compswap-who.windows-2025.txt	15	-ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	who
+twenty/compswap.cpp	twenty/compswap-who.windows-2025.txt	15	-m32 -ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	who
+twenty/compswap.cpp	twenty/compswap-wwho.windows-2025.txt	15	-ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	wwho
+twenty/compswap.cpp	twenty/compswap-wwho.windows-2025.txt	15	-m32 -ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	wwho
+twenty/compswap.cpp	twenty/compswap-make.windows-2025.txt	65	-ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	make
+twenty/compswap.cpp	twenty/compswap-make.windows-2025.txt	65	-m32 -ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	make
+twenty/compswap.cpp	twenty/compswap-wmake.windows-2025.txt	60	-ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	wmake
+twenty/compswap.cpp	twenty/compswap-wmake.windows-2025.txt	60	-m32 -ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	wmake
+twenty/compswap.cpp	twenty/compswap-ask.windows-2025.txt	68	-ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	ask
+twenty/compswap.cpp	twenty/compswap-ask.windows-2025.txt	68	-m32 -ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	ask
+twenty/compswap.cpp	twenty/compswap-wask.windows-2025.txt	64	-ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	wask
+twenty/compswap.cpp	twenty/compswap-wask.windows-2025.txt	64	-m32 -ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	wask
+twenty/compswap.cpp	twenty/compswap-set.windows-2025.txt	94	-ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	set
+twenty/compswap.cpp	twenty/compswap-set.windows-2025.txt	94	-m32 -ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	set
+twenty/compswap.cpp	twenty/compswap-wset.windows-2025.txt	94	-ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	wset
+twenty/compswap.cpp	twenty/compswap-wset.windows-2025.txt	94	-m32 -ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	wset
+twenty/compswap.cpp	twenty/compswap-size.windows-2025.txt	42	-ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	size
+twenty/compswap.cpp	twenty/compswap-size.windows-2025.txt	42	-m32 -ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	size
+twenty/compswap.cpp	twenty/compswap-wsize.windows-2025.txt	40	-ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	wsize
+twenty/compswap.cpp	twenty/compswap-wsize.windows-2025.txt	40	-m32 -ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	wsize
+twenty/compswap.cpp	twenty/compswap-present.windows-2025.txt	37	-ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	present
+twenty/compswap.cpp	twenty/compswap-present.windows-2025.txt	37	-m32 -ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	present
+twenty/compswap.cpp	twenty/compswap-wpresent.windows-2025.txt	27	-ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	wpresent
+twenty/compswap.cpp	twenty/compswap-wpresent.windows-2025.txt	27	-m32 -ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	wpresent
+twenty/compswap.cpp	twenty/compswap-wait.windows-2025.txt	27	-ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	wait
+twenty/compswap.cpp	twenty/compswap-wait.windows-2025.txt	27	-m32 -ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	wait
+twenty/compswap.cpp	twenty/compswap-wwait.windows-2025.txt	27	-ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	wwait
+twenty/compswap.cpp	twenty/compswap-wwait.windows-2025.txt	27	-m32 -ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	wwait
+twenty/compswap.cpp	twenty/compswap-show.windows-2025.txt	124	-ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	show
+twenty/compswap.cpp	twenty/compswap-show.windows-2025.txt	124	-m32 -ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	show
+twenty/compswap.cpp	twenty/compswap-colour.windows-2025.txt	8	-ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	colour
+twenty/compswap.cpp	twenty/compswap-colour.windows-2025.txt	8	-m32 -ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	colour
+twenty/compswap.cpp	twenty/compswap-wcolour.windows-2025.txt	8	-ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	wcolour
+twenty/compswap.cpp	twenty/compswap-wcolour.windows-2025.txt	8	-m32 -ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	wcolour
+twenty/compswap.cpp	twenty/compswap-part.windows-2025.txt	240	-ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	part
+twenty/compswap.cpp	twenty/compswap-part.windows-2025.txt	240	-m32 -ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	part
+twenty/chainhandle.cpp	twenty/chainhandle-bare.windows-2025.txt	13	-ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	bare
+twenty/chainhandle.cpp	twenty/chainhandle-bare.windows-2025.txt	13	-m32 -ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	bare
+twenty/chainhandle.cpp	twenty/chainhandle-waitable.windows-2025.txt	13	-ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	waitable
+twenty/chainhandle.cpp	twenty/chainhandle-waitable.windows-2025.txt	13	-m32 -ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	waitable
+twenty/chainhandle.cpp	twenty/chainhandle-window.windows-2025.txt	5	-ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	window
+twenty/chainhandle.cpp	twenty/chainhandle-window.windows-2025.txt	5	-m32 -ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	window
+twenty/chainhandle.cpp	twenty/chainhandle-handle.windows-2025.txt	14	-ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	handle
+twenty/chainhandle.cpp	twenty/chainhandle-handle.windows-2025.txt	14	-m32 -ld3d11 -ldxgi -lole32 -ldxguid -ldcomp -lgdi32	handle
+twenty/bigpath.cpp	twenty/bigpath-chart-335.windows-2025.txt	17	-ld2d1 -ld3d11 -lole32 -ldxguid -luuid	chart 335
+twenty/bigpath.cpp	twenty/bigpath-chart-335.windows-2025.txt	17	-m32 -ld2d1 -ld3d11 -lole32 -ldxguid -luuid	chart 335
+twenty/bigpath.cpp	twenty/bigpath-chart-1000.windows-2025.txt	18	-ld2d1 -ld3d11 -lole32 -ldxguid -luuid	chart 1000
+twenty/bigpath.cpp	twenty/bigpath-chart-1000.windows-2025.txt	18	-m32 -ld2d1 -ld3d11 -lole32 -ldxguid -luuid	chart 1000
+twenty/bigpath.cpp	twenty/bigpath-chart-4000.windows-2025.txt	18	-ld2d1 -ld3d11 -lole32 -ldxguid -luuid	chart 4000
+twenty/bigpath.cpp	twenty/bigpath-chart-4000.windows-2025.txt	18	-m32 -ld2d1 -ld3d11 -lole32 -ldxguid -luuid	chart 4000
+twenty/bigpath.cpp	twenty/bigpath-star-60.windows-2025.txt	18	-ld2d1 -ld3d11 -lole32 -ldxguid -luuid	star 60
+twenty/bigpath.cpp	twenty/bigpath-star-60.windows-2025.txt	18	-m32 -ld2d1 -ld3d11 -lole32 -ldxguid -luuid	star 60
+twenty/bigpath.cpp	twenty/bigpath-star-200.windows-2025.txt	18	-ld2d1 -ld3d11 -lole32 -ldxguid -luuid	star 200
+twenty/bigpath.cpp	twenty/bigpath-star-200.windows-2025.txt	18	-m32 -ld2d1 -ld3d11 -lole32 -ldxguid -luuid	star 200
+twenty/bigpath.cpp	twenty/bigpath-star-200-1.windows-2025.txt	18	-ld2d1 -ld3d11 -lole32 -ldxguid -luuid	star 200 1
+twenty/bigpath.cpp	twenty/bigpath-star-200-1.windows-2025.txt	18	-m32 -ld2d1 -ld3d11 -lole32 -ldxguid -luuid	star 200 1
+twenty/bigpath.cpp	twenty/bigpath-star-1000.windows-2025.txt	17	-ld2d1 -ld3d11 -lole32 -ldxguid -luuid	star 1000
+twenty/bigpath.cpp	twenty/bigpath-star-1000.windows-2025.txt	17	-m32 -ld2d1 -ld3d11 -lole32 -ldxguid -luuid	star 1000
+twenty/bigpath.cpp	twenty/bigpath-wave-300.windows-2025.txt	17	-ld2d1 -ld3d11 -lole32 -ldxguid -luuid	wave 300
+twenty/bigpath.cpp	twenty/bigpath-wave-300.windows-2025.txt	17	-m32 -ld2d1 -ld3d11 -lole32 -ldxguid -luuid	wave 300
+twenty/bigpath.cpp	twenty/bigpath-wave-2000.windows-2025.txt	17	-ld2d1 -ld3d11 -lole32 -ldxguid -luuid	wave 2000
+twenty/bigpath.cpp	twenty/bigpath-wave-2000.windows-2025.txt	17	-m32 -ld2d1 -ld3d11 -lole32 -ldxguid -luuid	wave 2000
+twenty/bigpath.cpp	twenty/bigpath-comb-3000.windows-2025.txt	18	-ld2d1 -ld3d11 -lole32 -ldxguid -luuid	comb 3000
+twenty/bigpath.cpp	twenty/bigpath-comb-3000.windows-2025.txt	18	-m32 -ld2d1 -ld3d11 -lole32 -ldxguid -luuid	comb 3000
+twenty/dcchain.cpp	twenty/dcchain.windows-2025.txt	2	-ld3d11 -ldxgi -ldcomp -lole32 -lgdi32 -luser32 -ldxguid -luuid	
+twenty/dcchain.cpp	twenty/dcchain.windows-2025.txt	2	-m32 -ld3d11 -ldxgi -ldcomp -lole32 -lgdi32 -luser32 -ldxguid -luuid	
+twenty/listalone.cpp	twenty/listalone.windows-2025.txt	203	-ld3d11 -ld2d1 -lole32 -ldxguid -luuid	
+twenty/listalone.cpp	twenty/listalone.windows-2025.txt	203	-m32 -ld3d11 -ld2d1 -lole32 -ldxguid -luuid	
+twenty/hittest.cpp	twenty/hittest-point.windows-2025.txt	1039	-ldwrite -lole32 -luuid	point
+twenty/hittest.cpp	twenty/hittest-point.windows-2025.txt	1039	-m32 -ldwrite -lole32 -luuid	point
+twenty/hittest.cpp	twenty/hittest-pos.windows-2025.txt	431	-ldwrite -lole32 -luuid	pos
+twenty/hittest.cpp	twenty/hittest-pos.windows-2025.txt	431	-m32 -ldwrite -lole32 -luuid	pos
+twenty/hittest.cpp	twenty/hittest-range.windows-2025.txt	1001	-ldwrite -lole32 -luuid	range
+twenty/hittest.cpp	twenty/hittest-range.windows-2025.txt	1001	-m32 -ldwrite -lole32 -luuid	range
+twenty/hittest.cpp	twenty/hittest-edge.windows-2025.txt	180	-ldwrite -lole32 -luuid	edge
+twenty/hittest.cpp	twenty/hittest-edge.windows-2025.txt	180	-m32 -ldwrite -lole32 -luuid	edge
+twenty/justify.cpp	twenty/justify-map.windows-2025.txt	641	-ldwrite -lole32 -luuid	map
+twenty/justify.cpp	twenty/justify-map.windows-2025.txt	641	-m32 -ldwrite -lole32 -luuid	map
+twenty/justify.cpp	twenty/justify-lines.windows-2025.txt	139	-ldwrite -lole32 -luuid	lines
+twenty/justify.cpp	twenty/justify-lines.windows-2025.txt	139	-m32 -ldwrite -lole32 -luuid	lines
+twenty/justify.cpp	twenty/justify-chances.windows-2025.txt	79	-ldwrite -lole32 -luuid	chances
+twenty/justify.cpp	twenty/justify-chances.windows-2025.txt	79	-m32 -ldwrite -lole32 -luuid	chances
+twenty/justify.cpp	twenty/justify-spread.windows-2025.txt	65	-ldwrite -lole32 -luuid	spread
+twenty/justify.cpp	twenty/justify-spread.windows-2025.txt	64	-m32 -ldwrite -lole32 -luuid	spread
+twenty/justify.cpp	twenty/justify-layout.windows-2025.txt	93	-ldwrite -lole32 -luuid	layout
+twenty/justify.cpp	twenty/justify-layout.windows-2025.txt	93	-m32 -ldwrite -lole32 -luuid	layout
+twenty/justify.cpp	twenty/justify-classes.windows-2025.txt	660	-ldwrite -lole32 -luuid	classes
+twenty/justify.cpp	twenty/justify-classes.windows-2025.txt	660	-m32 -ldwrite -lole32 -luuid	classes
+twenty/justify.cpp	twenty/justify-least.windows-2025.txt	15	-ldwrite -lole32 -luuid	least
+twenty/justify.cpp	twenty/justify-least.windows-2025.txt	15	-m32 -ldwrite -lole32 -luuid	least
+twenty/effmore.cpp	twenty/effmore-filter.windows-2025.txt	82	-ld2d1 -ld3d11 -lole32 -ldxguid -luuid -luser32	filter
+twenty/effmore.cpp	twenty/effmore-filter.windows-2025.txt	82	-m32 -ld2d1 -ld3d11 -lole32 -ldxguid -luuid -luser32	filter
+twenty/effmore.cpp	twenty/effmore-set.windows-2025.txt	853	-ld2d1 -ld3d11 -lole32 -ldxguid -luuid -luser32	set
+twenty/effmore.cpp	twenty/effmore-set.windows-2025.txt	853	-m32 -ld2d1 -ld3d11 -lole32 -ldxguid -luuid -luser32	set
+twenty/effmore.cpp	twenty/effmore-near.windows-2025.txt	667	-ld2d1 -ld3d11 -lole32 -ldxguid -luuid -luser32	near
+twenty/effmore.cpp	twenty/effmore-near.windows-2025.txt	667	-m32 -ld2d1 -ld3d11 -lole32 -ldxguid -luuid -luser32	near
+twenty/effmore.cpp	twenty/effmore-big.windows-2025.txt	561	-ld2d1 -ld3d11 -lole32 -ldxguid -luuid -luser32	big
+twenty/effmore.cpp	twenty/effmore-big.windows-2025.txt	551	-m32 -ld2d1 -ld3d11 -lole32 -ldxguid -luuid -luser32	big
+twenty/effmore.cpp	twenty/effmore-little.windows-2025.txt	457	-ld2d1 -ld3d11 -lole32 -ldxguid -luuid -luser32	little
+twenty/effmore.cpp	twenty/effmore-little.windows-2025.txt	453	-m32 -ld2d1 -ld3d11 -lole32 -ldxguid -luuid -luser32	little
+twenty/effmore.cpp	twenty/effmore-down.windows-2025.txt	574	-ld2d1 -ld3d11 -lole32 -ldxguid -luuid -luser32	down
+twenty/effmore.cpp	twenty/effmore-down.windows-2025.txt	560	-m32 -ld2d1 -ld3d11 -lole32 -ldxguid -luuid -luser32	down
+twenty/effmore.cpp	twenty/effmore-close.windows-2025.txt	207	-ld2d1 -ld3d11 -lole32 -ldxguid -luuid -luser32	close
+twenty/effmore.cpp	twenty/effmore-close.windows-2025.txt	207	-m32 -ld2d1 -ld3d11 -lole32 -ldxguid -luuid -luser32	close
+twenty/effmore.cpp	twenty/effmore-spot.windows-2025.txt	384	-ld2d1 -ld3d11 -lole32 -ldxguid -luuid -luser32	spot
+twenty/effmore.cpp	twenty/effmore-spot.windows-2025.txt	384	-m32 -ld2d1 -ld3d11 -lole32 -ldxguid -luuid -luser32	spot
+twenty/effmore.cpp	twenty/effmore-rim.windows-2025.txt	188	-ld2d1 -ld3d11 -lole32 -ldxguid -luuid -luser32	rim
+twenty/effmore.cpp	twenty/effmore-rim.windows-2025.txt	188	-m32 -ld2d1 -ld3d11 -lole32 -ldxguid -luuid -luser32	rim
+twenty/effmore.cpp	twenty/effmore-frame.windows-2025.txt	2066	-ld2d1 -ld3d11 -lole32 -ldxguid -luuid -luser32	frame
+twenty/effmore.cpp	twenty/effmore-frame.windows-2025.txt	2066	-m32 -ld2d1 -ld3d11 -lole32 -ldxguid -luuid -luser32	frame
+twenty/effmore.cpp	twenty/effmore-corner.windows-2025.txt	839	-ld2d1 -ld3d11 -lole32 -ldxguid -luuid -luser32	corner
+twenty/effmore.cpp	twenty/effmore-corner.windows-2025.txt	839	-m32 -ld2d1 -ld3d11 -lole32 -ldxguid -luuid -luser32	corner
