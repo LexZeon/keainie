@@ -1,0 +1,132 @@
+device 00000000 object "Windows.Graphics.DirectX.Direct3D11.IDirect3DDevice"
+  iid a37624ab
+  iid 00000038
+  iid 30d5a829
+again the same 0
+trim 00000000
+  get db6f6ddb 00000000 object
+  get 54ec77fa 00000000 object
+  get 2411e7e1 80004002 null
+  get c0bfa96c 80004002 null
+  get 00000000 00000000 object
+close 00000000 00000000 get 80000013 untouched trim 80000013
+device of nothing 80070057 untouched
+surface of nothing 80070057 untouched
+bgra 00000000
+  surface 00000000 object "Windows.Graphics.DirectX.Direct3D11.IDirect3DSurface" description 00000000 3x2 format 87 samples 1 0
+  copy 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.SoftwareBitmap"
+  00000000 format 87 alpha 1 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 0   00000000 format 87 alpha 0 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 1   00000000 format 87 alpha 1 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 2   00000000 format 87 alpha 2 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 3  status 3 code 80070057 results 80070057 null
+  again the same 0
+  get 6f15aaf2 00000000 object
+  get cafcb56c 00000000 object
+  get dc8e63f3 00000000 object
+  get 00000000 00000000 object
+  close 00000000 get 80000013 untouched description 80000013
+bgrx 00000000
+  surface 00000000 object "Windows.Graphics.DirectX.Direct3D11.IDirect3DSurface" description 00000000 3x2 format 88 samples 1 0
+  copy 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.SoftwareBitmap"
+  00000000 format 87 alpha 2 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 0   00000000 format 87 alpha 0 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 1   00000000 format 87 alpha 1 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 2   00000000 format 87 alpha 2 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 3  status 3 code 80070057 results 80070057 null
+bgra srgb 00000000
+  surface 00000000 object "Windows.Graphics.DirectX.Direct3D11.IDirect3DSurface" description 00000000 3x2 format 91 samples 1 0
+  copy 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.SoftwareBitmap"
+  00000000 format 87 alpha 1 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 0   00000000 format 87 alpha 0 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 1   00000000 format 87 alpha 1 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 2   00000000 format 87 alpha 2 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 3  status 3 code 80070057 results 80070057 null
+rgba 00000000
+  surface 00000000 object "Windows.Graphics.DirectX.Direct3D11.IDirect3DSurface" description 00000000 3x2 format 28 samples 1 0
+  copy 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.SoftwareBitmap"
+  00000000 format 30 alpha 1 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 0  status 3 code 80070057 results 80070057 null
+  alpha 1   00000000 format 30 alpha 1 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 2   00000000 format 30 alpha 2 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 3  status 3 code 80070057 results 80070057 null
+rgba16 00000000
+  surface 00000000 object "Windows.Graphics.DirectX.Direct3D11.IDirect3DSurface" description 00000000 3x2 format 11 samples 1 0
+  copy 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.SoftwareBitmap"
+  00000000 format 12 alpha 1 3x2 readonly 0 dpi 96 96 bytes 48 | 282f363d 444b5259 60676e75 7c838a91 989fa6ad b4bbc2c9 | 080f161d 242b3239 40474e55 5c636a71 787f868d 949ba2a9
+  alpha 0  status 3 code 80070057 results 80070057 null
+  alpha 1   00000000 format 12 alpha 1 3x2 readonly 0 dpi 96 96 bytes 48 | 282f363d 444b5259 60676e75 7c838a91 989fa6ad b4bbc2c9 | 080f161d 242b3239 40474e55 5c636a71 787f868d 949ba2a9
+  alpha 2   00000000 format 12 alpha 2 3x2 readonly 0 dpi 96 96 bytes 48 | 282f363d 444b5259 60676e75 7c838a91 989fa6ad b4bbc2c9 | 080f161d 242b3239 40474e55 5c636a71 787f868d 949ba2a9
+  alpha 3  status 3 code 80070057 results 80070057 null
+float16 00000000
+  surface 00000000 object "Windows.Graphics.DirectX.Direct3D11.IDirect3DSurface" description 00000000 3x2 format 10 samples 1 0
+  copy 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.SoftwareBitmap"
+  00000000 format 12 alpha 1 3x2 readonly 0 dpi 96 96 bytes 48 | 282f363d 444b5259 60676e75 7c838a91 989fa6ad b4bbc2c9 | 080f161d 242b3239 40474e55 5c636a71 787f868d 949ba2a9
+  alpha 0  status 3 code 80070057 results 80070057 null
+  alpha 1   00000000 format 12 alpha 1 3x2 readonly 0 dpi 96 96 bytes 48 | 282f363d 444b5259 60676e75 7c838a91 989fa6ad b4bbc2c9 | 080f161d 242b3239 40474e55 5c636a71 787f868d 949ba2a9
+  alpha 2   00000000 format 12 alpha 2 3x2 readonly 0 dpi 96 96 bytes 48 | 282f363d 444b5259 60676e75 7c838a91 989fa6ad b4bbc2c9 | 080f161d 242b3239 40474e55 5c636a71 787f868d 949ba2a9
+  alpha 3  status 3 code 80070057 results 80070057 null
+r8 00000000
+  surface 00000000 object "Windows.Graphics.DirectX.Direct3D11.IDirect3DSurface" description 00000000 3x2 format 61 samples 1 0
+  copy 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.SoftwareBitmap"
+  00000000 format 62 alpha 2 3x2 readonly 0 dpi 96 96 bytes 7 | 282f36 | 080f16
+  alpha 0  status 3 code 80070057 results 80070057 null
+  alpha 1  status 3 code 80070057 results 80070057 null
+  alpha 2   00000000 format 62 alpha 2 3x2 readonly 0 dpi 96 96 bytes 7 | 282f36 | 080f16
+  alpha 3  status 3 code 80070057 results 80070057 null
+r16 00000000
+  surface 00000000 object "Windows.Graphics.DirectX.Direct3D11.IDirect3DSurface" description 00000000 3x2 format 56 samples 1 0
+  copy 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.SoftwareBitmap"
+  00000000 format 57 alpha 2 3x2 readonly 0 dpi 96 96 bytes 14 | 282f363d 444b | 080f161d 242b
+  alpha 0  status 3 code 80070057 results 80070057 null
+  alpha 1  status 3 code 80070057 results 80070057 null
+  alpha 2   00000000 format 57 alpha 2 3x2 readonly 0 dpi 96 96 bytes 14 | 282f363d 444b | 080f161d 242b
+  alpha 3  status 3 code 80070057 results 80070057 null
+ten 00000000
+  surface 00000000 object "Windows.Graphics.DirectX.Direct3D11.IDirect3DSurface" description 00000000 3x2 format 24 samples 1 0
+  copy 80070057 null
+  alpha 0  status 3 code 80070057 results 80070057 null
+  alpha 1  status 3 code 80070057 results 80070057 null
+  alpha 2  status 3 code 80070057 results 80070057 null
+  alpha 3  status 3 code 80070057 results 80070057 null
+typeless 00000000
+  surface 00000000 object "Windows.Graphics.DirectX.Direct3D11.IDirect3DSurface" description 00000000 3x2 format 90 samples 1 0
+  copy 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.SoftwareBitmap"
+  00000000 format 87 alpha 1 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 0   00000000 format 87 alpha 0 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 1   00000000 format 87 alpha 1 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 2   00000000 format 87 alpha 2 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 3  status 3 code 80070057 results 80070057 null
+target 00000000
+  surface 00000000 object "Windows.Graphics.DirectX.Direct3D11.IDirect3DSurface" description 00000000 3x2 format 87 samples 1 0
+  copy 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.SoftwareBitmap"
+  00000000 format 87 alpha 1 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 0   00000000 format 87 alpha 0 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 1   00000000 format 87 alpha 1 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 2   00000000 format 87 alpha 2 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 3  status 3 code 80070057 results 80070057 null
+immutable 00000000
+  surface 00000000 object "Windows.Graphics.DirectX.Direct3D11.IDirect3DSurface" description 00000000 3x2 format 87 samples 1 0
+  copy 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.SoftwareBitmap"
+  00000000 format 87 alpha 1 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 0   00000000 format 87 alpha 0 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 1   00000000 format 87 alpha 1 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 2   00000000 format 87 alpha 2 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 3  status 3 code 80070057 results 80070057 null
+staging 00000000
+  surface 00000000 object "Windows.Graphics.DirectX.Direct3D11.IDirect3DSurface" description 00000000 3x2 format 87 samples 1 0
+  copy 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.SoftwareBitmap"
+  00000000 format 87 alpha 1 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 0   00000000 format 87 alpha 0 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 1   00000000 format 87 alpha 1 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 2   00000000 format 87 alpha 2 3x2 readonly 0 dpi 96 96 bytes 24 | 282f363d 444b5259 60676e75 | 080f161d 242b3239 40474e55
+  alpha 3  status 3 code 80070057 results 80070057 null
+multisampled 00000000
+  surface 00000000 object "Windows.Graphics.DirectX.Direct3D11.IDirect3DSurface" description 00000000 3x2 format 87 samples 4 0
+  copy 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.SoftwareBitmap"
+  00000000 format 87 alpha 1 3x2 readonly 0 dpi 96 96 bytes 24 | 00000000 00000000 00000000 | 00000000 00000000 00000000
+  alpha 0   00000000 format 87 alpha 0 3x2 readonly 0 dpi 96 96 bytes 24 | 00000000 00000000 00000000 | 00000000 00000000 00000000
+  alpha 1   00000000 format 87 alpha 1 3x2 readonly 0 dpi 96 96 bytes 24 | 00000000 00000000 00000000 | 00000000 00000000 00000000
+  alpha 2   00000000 format 87 alpha 2 3x2 readonly 0 dpi 96 96 bytes 24 | 00000000 00000000 00000000 | 00000000 00000000 00000000
+  alpha 3  status 3 code 80070057 results 80070057 null
+end

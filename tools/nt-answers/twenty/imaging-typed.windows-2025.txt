@@ -1,0 +1,8 @@
+type 5 00000000 object "Windows.Graphics.Imaging.BitmapTypedValue" same 0 type 5
+type 1 00000000 object "Windows.Graphics.Imaging.BitmapTypedValue" same 0 type 1
+type 12 80028ca0 null
+type 0 80004005 null
+type 99 8000ffff null
+nothing 80004003 null
+ "Windows.Graphics.Imaging.BitmapPropertySet"
+end

@@ -138,15 +138,49 @@ impl Grid {
         b
     }
     // 文档「Console Screen Buffers」：覆盖了双格字的一半，把另一半的占位也去掉。
+    /// 占两格的字被盖掉一半，另一半变成空格，颜色留着（conwide.c 的 paint）
     pub fn clear_pair(&mut self, i: usize) {
         let a = self.cells[i].attr;
-        if a & 256 != 0 && i + 1 < self.cells.len() {
-            self.cells[i + 1] = self.blank()
+        let other = match a & 768 {
+            256 => i + 1,
+            512 => i.wrapping_sub(1),
+            _ => return,
+        };
+        for i in [i, other] {
+            if i < self.cells.len() {
+                self.cells[i].scalar = 32;
+                self.cells[i].attr &= !768;
+            }
         }
-        if a & 512 != 0 && i > 0 {
-            self.cells[i - 1] = self.blank()
+    }
+    /// 只换颜色：字占几格的标记不归颜色管，给了也不算
+    fn paint_cell(&mut self, i: usize, attr: u16) {
+        let cell = &mut self.cells[i];
+        cell.attr = attr & !768 | cell.attr & 768;
+        cell.extra = Extra::default();
+    }
+    /// 文档「WriteConsoleOutputCharacter」「FillConsoleOutputCharacter」：只换字，颜色不动。
+    /// conwide.c：宽字占两格；这一行放不下的留一格空，写到下一行。
+    fn write_words(&mut self, mut at: usize, words: impl Iterator<Item = u16>) {
+        let width = usize::from(self.w);
+        for word in words {
+            let two = width > 1 && char::from_u32(word.into()).map_or(1, columns) == 2;
+            let gap = two && at % width == width - 1;
+            let parts: &[(u16, u16)] = match (two, gap) {
+                (false, _) => &[(word, 0)],
+                (_, false) => &[(word, 256), (word, 512)],
+                _ => &[(32, 0), (word, 256), (word, 512)],
+            };
+            // 盖掉的可能是别的宽字的一半，先都拆开再写
+            let end = (at + parts.len()).min(self.cells.len());
+            (at..end).for_each(|i| self.clear_pair(i));
+            for (i, &(word, mark)) in (at..end).zip(parts) {
+                let cell = &mut self.cells[i];
+                cell.scalar = word.into();
+                cell.attr |= mark;
+            }
+            at = end;
         }
-        self.cells[i].attr &= !768;
     }
     pub fn transfer(&mut self, code: u32, room: usize, b: &[u8]) -> Result<Vec<u8>, Status> {
         let (x, y, mode) = (number(b, 0)?, number(b, 4)?, number(b, 8)?);
@@ -165,18 +199,14 @@ impl Grid {
                 return Ok((n as u32).to_le_bytes().to_vec());
             }
             if n > 0 && mode == 0 {
-                for i in start..start + n {
-                    self.clear_pair(i)
-                }
+                self.write_words(start, std::iter::repeat_n(value as u16, n));
+                return Ok((n as u32).to_le_bytes().to_vec());
             }
             for i in start..start + n {
-                let cell = &mut self.cells[i];
-                if mode != 1 {
-                    cell.scalar = value & 65535
-                }
-                if mode != 0 {
-                    cell.attr = (value >> 16) as u16;
-                    cell.extra = Extra::default()
+                if mode == 1 {
+                    self.paint_cell(i, (value >> 16) as u16);
+                } else {
+                    self.cells[i] = Cell::plain(value as u16, (value >> 16) as u16);
                 }
             }
             return Ok((n as u32).to_le_bytes().to_vec());
@@ -219,25 +249,24 @@ impl Grid {
         } else {
             let len = ((if write { src.len() } else { room }) / 2).min(self.cells.len() - start);
             if write && mode == 0 {
-                for i in start..start + len {
-                    self.clear_pair(i)
-                }
+                self.write_words(start, wide(&src[..len * 2]).into_iter());
             }
             for i in 0..len {
                 if write {
-                    let c = &mut self.cells[start + i];
-                    let word = u16::from_le_bytes([src[i * 2], src[i * 2 + 1]]);
-                    if mode == 0 {
-                        c.scalar = word.into();
-                    } else {
-                        c.attr = word;
-                        c.extra = Extra::default();
+                    if mode == 1 {
+                        self.paint_cell(start + i, u16::from_le_bytes([src[i * 2], src[i * 2 + 1]]));
                     }
-                } else {
-                    let c = self.cells[start + i];
-                    let word = if mode == 0 { c.word() } else { c.attr };
-                    out.extend(word.to_le_bytes());
+                    continue;
                 }
+                // conwide.c：宽字只给一次。只够着它一半的，给一个空格。
+                let c = self.cells[start + i];
+                let word = match c.attr {
+                    a if mode == 1 => a,
+                    a if a & 512 != 0 && i != 0 => continue,
+                    a if a & 512 != 0 || a & 256 != 0 && i + 1 == len => 32,
+                    _ => c.word(),
+                };
+                out.extend(word.to_le_bytes());
             }
             if write {
                 out.extend((len as u32).to_le_bytes())

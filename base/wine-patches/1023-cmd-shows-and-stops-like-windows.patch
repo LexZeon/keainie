@@ -1,0 +1,4204 @@
+From: Keainie contributors
+Subject: [PATCH] cmd：显示命令、写错一行、找文件都照真 Windows 的样子
+
+从「Clink、ConEmu 这类终端里看不到提示符」查起，问了三台真 Windows（2022、2025，32 位）两千四百多行，整类照着改：
+- 提示符空着也写一次空串会让挂在 WriteConsole 上的终端以为提示符已经画完；cls 按屏幕缓冲的行乘列清，以前在大缓冲里转不完；往管道里清屏写一个换页。
+- 命令从管道喂进来时每一行都印出来；批处理里显示的命令重新写过：空格、转向、括号、if、for 各是什么样。
+- 命令写错时批处理每一层都停下，/c 退出 255；以前接着往下跑。「a |」后面空着、for 的括号空着以前会让 cmd 崩掉。
+- 「sort<a>b」不留空格、带引号的名字里有 > 都分得开；两个转向之间的空白不算命令的。
+- for /F 一回也没转算失败；ver 写四节版本号。
+- dir：卷、头、合计的样子，几个参数各列各的，/O 照先后几样一起排，/-N 老样子，写错的开关说清楚是哪个，夹不存在时只说找不到。
+- endlocal 整份换环境变量（Clink 新版就看 cmd 有没有用 SetEnvironmentStringsW），回到 setlocal 那时的文件夹，以前回错。
+- SetEnvironmentStringsW 照单全收，「=C:=…」那样的隐藏条目和重名都留；窄字那个以前少算一半内存、没带收尾的零。
+- 在控制台里打字能左右移动、翻历史以后（底座那边写的），GetConsoleHistoryInfo、SetConsoleHistoryInfo 也接上，以前一调就退；
+  占两格的字从屏幕读回来只给一次，读窄字时放不下就一个也不给。
+答案在 tools/nt-answers/twenty/echoing.c、listing.c、envwhole.c、lineedit.c、conwide.c。开头的版权横幅不学。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/kernelbase/console.c
++++ b/dlls/kernelbase/console.c
+@@ -792,6 +792,39 @@
+     FIXME( ": (%s) stub!\n", debugstr_w(unknown) );
+     SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+     return 0;
++}
++
++
++/******************************************************************
++ *	GetConsoleHistoryInfo   (kernelbase.@)
++ *
++ * The three settings follow cbSize in the order the console keeps them
++ * (documentation: CONSOLE_HISTORY_INFO).
++ */
++BOOL WINAPI GetConsoleHistoryInfo( CONSOLE_HISTORY_INFO *info )
++{
++    if (info->cbSize != sizeof(*info))
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    return console_ioctl( RtlGetCurrentPeb()->ProcessParameters->ConsoleHandle, IOCTL_CONDRV_GET_HISTORY_INFO,
++                          NULL, 0, &info->HistoryBufferSize, 3 * sizeof(DWORD), NULL );
++}
++
++
++/******************************************************************
++ *	SetConsoleHistoryInfo   (kernelbase.@)
++ */
++BOOL WINAPI SetConsoleHistoryInfo( CONSOLE_HISTORY_INFO *info )
++{
++    if (info->cbSize != sizeof(*info))
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    return console_ioctl( RtlGetCurrentPeb()->ProcessParameters->ConsoleHandle, IOCTL_CONDRV_SET_HISTORY_INFO,
++                          &info->HistoryBufferSize, 3 * sizeof(DWORD), NULL, 0, NULL );
+ }
+ 
+ 
+@@ -1327,8 +1360,9 @@
+     }
+     if ((ret = ReadConsoleOutputCharacterW( handle, wptr, length, coord, &read )))
+     {
+-        read = WideCharToMultiByte( GetConsoleOutputCP(), 0, wptr, read, buffer, length, NULL, NULL);
+-        *count = read;
++        /* All or nothing: text that does not fit gives no characters at all. */
++        if (WideCharToMultiByte( GetConsoleOutputCP(), 0, wptr, read, NULL, 0, NULL, NULL ) <= length)
++            *count = WideCharToMultiByte( GetConsoleOutputCP(), 0, wptr, read, buffer, length, NULL, NULL );
+     }
+     HeapFree( GetProcessHeap(), 0, wptr );
+     return ret;
+@@ -1359,6 +1393,8 @@
+     ret = console_ioctl( handle, IOCTL_CONDRV_READ_OUTPUT, &params, sizeof(params), buffer,
+                          length * sizeof(*buffer), count );
+     *count /= sizeof(*buffer);
++    /* A double-width character fills two cells and is returned once; the rest of the buffer is cleared. */
++    if (ret && *count < length) memset( buffer + *count, 0, (length - *count) * sizeof(*buffer) );
+     return ret;
+ }
+ 
+--- a/dlls/kernelbase/kernelbase.spec
++++ b/dlls/kernelbase/kernelbase.spec
+@@ -467,6 +467,7 @@
+ @ stdcall GetConsoleCursorInfo(long ptr)
+ @ stdcall GetConsoleDisplayMode(ptr)
+ @ stdcall GetConsoleFontSize(long long)
++@ stdcall GetConsoleHistoryInfo(ptr)
+ @ stdcall GetConsoleInputExeNameA(long ptr)
+ @ stdcall GetConsoleInputExeNameW(long ptr)
+ @ stdcall GetConsoleMode(long ptr)
+@@ -1456,6 +1457,7 @@
+ @ stdcall SetConsoleCursorInfo(long ptr)
+ @ stdcall SetConsoleCursorPosition(long long)
+ @ stdcall SetConsoleDisplayMode(long long ptr)
++@ stdcall SetConsoleHistoryInfo(ptr)
+ @ stdcall SetConsoleInputExeNameA(str)
+ @ stdcall SetConsoleInputExeNameW(wstr)
+ @ stdcall SetConsoleMode(long long)
+--- a/dlls/kernelbase/process.c
++++ b/dlls/kernelbase/process.c
+@@ -2021,13 +2021,14 @@
+ 
+     for (p = env; *p; p += strlen( p ) + 1);
+ 
+-    len = MultiByteToWideChar( CP_ACP, 0, env, p - env, NULL, 0 );
+-    if (!(envW = HeapAlloc( GetProcessHeap(), 0, len )))
++    /* with the null that ends the block */
++    len = MultiByteToWideChar( CP_ACP, 0, env, p - env + 1, NULL, 0 );
++    if (!(envW = HeapAlloc( GetProcessHeap(), 0, len * sizeof(WCHAR) )))
+     {
+         SetLastError( ERROR_NOT_ENOUGH_MEMORY );
+         return FALSE;
+     }
+-    MultiByteToWideChar( CP_ACP, 0, env, p - env, envW, len );
++    MultiByteToWideChar( CP_ACP, 0, env, p - env + 1, envW, len );
+     ret = SetEnvironmentStringsW( envW );
+     HeapFree( GetProcessHeap(), 0, envW );
+     return ret;
+@@ -2039,37 +2040,25 @@
+  */
+ BOOL WINAPI DECLSPEC_HOTPATCH SetEnvironmentStringsW( WCHAR *env )
+ {
+-    WCHAR *p;
+-    WCHAR *new_env;
+-    NTSTATUS status;
++    WCHAR *p, *new_env;
++    SIZE_T size;
+ 
++    /* the block is taken as it is, hidden entries such as "=C:=C:\\" and repeated names too */
+     for (p = env; *p; p += wcslen( p ) + 1)
+     {
+-        const WCHAR *eq = wcschr( p, '=' );
+-        if (!eq || eq == p)
+-        {
+-            SetLastError( ERROR_INVALID_PARAMETER );
+-            return FALSE;
+-        }
++        if (wcschr( p + 1, '=' )) continue;
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
+     }
+-
+-    if ((status = RtlCreateEnvironment( FALSE, &new_env )))
+-        return set_ntstatus( status );
+-
+-    for (p = env; *p; p += wcslen( p ) + 1)
++    if (p == env)
+     {
+-        const WCHAR *eq = wcschr( p, '=' );
+-        UNICODE_STRING var, value;
+-        var.Buffer = p;
+-        var.Length = (eq - p) * sizeof(WCHAR);
+-        RtlInitUnicodeString( &value, eq + 1 );
+-        if ((status = RtlSetEnvironmentVariable( &new_env, &var, &value )))
+-        {
+-            RtlDestroyEnvironment( new_env );
+-            return set_ntstatus( status );
+-        }
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
+     }
+ 
++    size = (p + 1 - env) * sizeof(WCHAR);
++    if (!(new_env = RtlAllocateHeap( GetProcessHeap(), 0, size ))) return set_ntstatus( STATUS_NO_MEMORY );
++    memcpy( new_env, env, size );
+     RtlSetCurrentEnvironment( new_env, NULL );
+     return TRUE;
+ }
+--- a/dlls/kernel32/kernel32.spec
++++ b/dlls/kernel32/kernel32.spec
+@@ -613,7 +613,7 @@
+ @ stdcall GetConsoleFontInfo(ptr long long ptr)
+ @ stdcall -import GetConsoleFontSize(long long)
+ @ stub GetConsoleHardwareState
+-# @ stub GetConsoleHistoryInfo
++@ stdcall -import GetConsoleHistoryInfo(ptr)
+ @ stdcall -import GetConsoleInputExeNameA(long ptr)
+ @ stdcall -import GetConsoleInputExeNameW(long ptr)
+ @ stdcall GetConsoleInputWaitHandle()
+@@ -1398,7 +1398,7 @@
+ @ stdcall -import SetComputerNameW(wstr)
+ @ stdcall -import SetConsoleActiveScreenBuffer(long)
+ @ stdcall -import SetConsoleCP(long)
+-# @ stub SetConsoleHistoryInfo
++@ stdcall -import SetConsoleHistoryInfo(ptr)
+ @ stub SetConsoleCommandHistoryMode
+ @ stdcall -import SetConsoleCtrlHandler(ptr long)
+ @ stub SetConsoleCursor
+--- a/include/wine/condrv.h
++++ b/include/wine/condrv.h
+@@ -46,6 +46,8 @@
+ #define IOCTL_CONDRV_GET_PROCESS_LIST      CTL_CODE(FILE_DEVICE_CONSOLE, 23, METHOD_BUFFERED, FILE_ANY_ACCESS)
+ #define IOCTL_CONDRV_READ_CONSOLE_CONTROL  CTL_CODE(FILE_DEVICE_CONSOLE, 24, METHOD_BUFFERED, FILE_READ_ACCESS)
+ #define IOCTL_CONDRV_GET_INPUT_COUNT       CTL_CODE(FILE_DEVICE_CONSOLE, 25, METHOD_BUFFERED, FILE_READ_ACCESS)
++#define IOCTL_CONDRV_GET_HISTORY_INFO      CTL_CODE(FILE_DEVICE_CONSOLE, 26, METHOD_BUFFERED, FILE_READ_ACCESS)
++#define IOCTL_CONDRV_SET_HISTORY_INFO      CTL_CODE(FILE_DEVICE_CONSOLE, 27, METHOD_BUFFERED, FILE_WRITE_ACCESS)
+ 
+ /* console output ioctls */
+ #define IOCTL_CONDRV_WRITE_CONSOLE         CTL_CODE(FILE_DEVICE_CONSOLE, 30, METHOD_BUFFERED, FILE_WRITE_ACCESS)
+--- a/programs/cmd/batch.c
++++ b/programs/cmd/batch.c
+@@ -31,7 +31,7 @@
+     CMD_NODE *node;
+ 
+     /* Work through the file line by line until an exit is called. */
+-    while ((rpl = WCMD_ReadAndParseLine(&node)) != RPL_EOF)
++    while (return_code != RETURN_CODE_BROKEN && (rpl = WCMD_ReadAndParseLine(&node)) != RPL_EOF)
+     {
+         switch (rpl)
+         {
+@@ -44,7 +44,8 @@
+             }
+             break;
+         case RPL_SYNTAXERROR:
+-            return_code = RETURN_CODE_SYNTAX_ERROR;
++            /* what was given with /c or /k fails alone */
++            return_code = context->batch_file ? RETURN_CODE_BROKEN : ERROR_INVALID_FUNCTION;
+             break;
+         }
+     }
+@@ -666,7 +667,7 @@
+     /* Run other program if no leading ':' */
+     else if (*start != ':')
+     {
+-        WCMD_call_command(start);
++        if (WCMD_call_command(start) == RETURN_CODE_BROKEN) return RETURN_CODE_BROKEN;
+         /* If the thing we try to run does not exist, call returns 1 */
+         if (errorlevel == RETURN_CODE_CANT_LAUNCH)
+             errorlevel = ERROR_INVALID_FUNCTION;
+@@ -688,10 +689,10 @@
+         lstrcpyW(param1, gotoLabel);
+         WCMD_goto();
+ 
+-        WCMD_batch_main_loop();
++        return_code = WCMD_batch_main_loop();
+ 
+         context = pop_batch_context(context);
+-        return_code = errorlevel;
++        if (return_code != RETURN_CODE_BROKEN) return_code = errorlevel;
+ 
+         /* Restore the for loop context */
+         WCMD_restore_for_loop_context();
+--- a/programs/cmd/builtins.c
++++ b/programs/cmd/builtins.c
+@@ -265,7 +265,7 @@
+       COORD topLeft;
+       DWORD screenSize, written;
+ 
+-      screenSize = consoleInfo.dwSize.X * (consoleInfo.dwSize.Y + 1);
++      screenSize = consoleInfo.dwSize.X * consoleInfo.dwSize.Y;
+ 
+       topLeft.X = 0;
+       topLeft.Y = 0;
+@@ -273,6 +273,7 @@
+       FillConsoleOutputAttribute(hStdOut, consoleInfo.wAttributes, screenSize, topLeft, &written);
+       SetConsoleCursorPosition(hStdOut, topLeft);
+   }
++  else WCMD_output_asis(L"\f"); /* to a file or a pipe */
+   return NO_ERROR;
+ }
+ 
+@@ -1632,7 +1633,7 @@
+              *WCMD_skip_leading_spaces(trimmed + 3) == L'\0')
+         echo_mode = FALSE;
+     else if (!trimmed[0] && !skipped)
+-        WCMD_output(WCMD_LoadMessage(WCMD_ECHOPROMPT), echo_mode ? L"ON" : L"OFF");
++        WCMD_output(WCMD_LoadMessage(WCMD_ECHOPROMPT), echo_mode ? L"on" : L"off");
+     else
+     {
+         WCMD_output_asis(args);
+@@ -2266,7 +2267,7 @@
+ {
+   WCHAR *env;
+   struct env_stack *env_copy;
+-  WCHAR cwd[MAX_PATH];
++  DWORD len;
+   BOOL newdelay;
+   int argno = 0;
+   WCHAR *argN = args;
+@@ -2303,9 +2304,10 @@
+     delayedsubst = newdelay;
+     saved_environment = env_copy;
+ 
+-    /* Save the current drive letter */
+-    GetCurrentDirectoryW(MAX_PATH, cwd);
+-    env_copy->u.cwd = cwd[0];
++    /* Save the current directory */
++    len = GetCurrentDirectoryW(0, NULL);
++    env_copy->u.cwd = xalloc((len + 1) * sizeof(WCHAR));
++    GetCurrentDirectoryW(len + 1, env_copy->u.cwd);
+   }
+   else
+     free(env_copy);
+@@ -2318,14 +2320,11 @@
+  * WCMD_endlocal
+  *
+  *  endlocal pops the environment off a stack
+- *  Note: When searching for '=', search from WCHAR position 1, to handle
+- *        special internal environment variables =C:, =D: etc
+  */
+ RETURN_CODE WCMD_endlocal(void)
+ {
+-  WCHAR *env, *old, *p;
++  WCHAR *env;
+   struct env_stack *temp;
+-  int len, n;
+ 
+   /* setlocal does nothing outside of batch programs */
+   if (!WCMD_is_in_context(NULL)) return NO_ERROR;
+@@ -2339,51 +2338,17 @@
+   temp = saved_environment;
+   saved_environment = temp->next;
+ 
+-  /* delete the current environment, totally */
+-  env = GetEnvironmentStringsW ();
+-  old = WCMD_dupenv (env);
+-  len = 0;
+-  while (old[len]) {
+-    n = lstrlenW(&old[len]) + 1;
+-    p = wcschr(&old[len] + 1, '=');
+-    if (p)
+-    {
+-      *p++ = 0;
+-      SetEnvironmentVariableW (&old[len], NULL);
+-    }
+-    len += n;
+-  }
+-  free(old);
+-  FreeEnvironmentStringsW (env);
+-
+-  /* restore old environment */
++  /* restore the old environment, all of it at once (programs that live in cmd, such as
++     Clink, watch SetEnvironmentStringsW to learn of it) */
+   env = temp->strings;
+-  len = 0;
+   delayedsubst = temp->delayedsubst;
+   WINE_TRACE("Delayed expansion now %d\n", delayedsubst);
+-  while (env[len]) {
+-    n = lstrlenW(&env[len]) + 1;
+-    p = wcschr(&env[len] + 1, '=');
+-    if (p)
+-    {
+-      *p++ = 0;
+-      SetEnvironmentVariableW (&env[len], p);
+-    }
+-    len += n;
+-  }
++  SetEnvironmentStringsW (env);
+ 
+-  /* Restore current drive letter */
+-  if (IsCharAlphaW(temp->u.cwd)) {
+-    WCHAR envvar[4];
+-    WCHAR cwd[MAX_PATH];
++  /* Restore the current directory. "=C:" can't tell, it may still be the one of the program that started cmd. */
++  SetCurrentDirectoryW(temp->u.cwd);
+ 
+-    wsprintfW(envvar, L"=%c:", temp->u.cwd);
+-    if (GetEnvironmentVariableW(envvar, cwd, MAX_PATH)) {
+-      WINE_TRACE("Resetting cwd to %s\n", wine_dbgstr_w(cwd));
+-      SetCurrentDirectoryW(cwd);
+-    }
+-  }
+-
++  free(temp->u.cwd);
+   free(env);
+   free(temp);
+   return NO_ERROR;
+@@ -4032,7 +3997,7 @@
+       DWORD screenSize;
+       DWORD color;
+ 
+-      screenSize = consoleInfo.dwSize.X * (consoleInfo.dwSize.Y + 1);
++      screenSize = consoleInfo.dwSize.X * consoleInfo.dwSize.Y;
+ 
+       /* Convert the color hex digits */
+       color = wcstoul(param1, NULL, 16);
+--- a/programs/cmd/cmd.rc
++++ b/programs/cmd/cmd.rc
+@@ -381,19 +381,19 @@
+   WCMD_CALLINSCRIPT, "Cannot call batch label outside of a batch script\n"
+   WCMD_ALL, "#msgctxt#All key#A"
+   WCMD_DELPROMPT, "Delete %1?"
+-  WCMD_ECHOPROMPT, "Echo is %1\n"
++  WCMD_ECHOPROMPT, "ECHO is %1.\n"
+   WCMD_VERIFYPROMPT, "Verify is %1\n"
+   WCMD_VERIFYERR, "Verify must be ON or OFF\n"
+   WCMD_ARGERR, "Parameter error\n"
+-  WCMD_VOLUMESERIALNO, "Volume Serial Number is %1!04x!-%2!04x!\n\n"
++  WCMD_VOLUMESERIALNO, " Volume Serial Number is %1!04X!-%2!04X!\n"
+   WCMD_VOLUMEPROMPT, "Volume label (11 characters, <Enter> for none)?"
+   WCMD_ANYKEY,"Press any key to continue... "
+   WCMD_CONSTITLE,"Wine Command Prompt"
+-  WCMD_VERSION,"Microsoft Windows %1!S!\n"
++  WCMD_VERSION,"Microsoft Windows [Version %1!S!]\n"
+   WCMD_MOREPROMPT, "More? "
+   WCMD_LINETOOLONG, "The input line is too long.\n"
+-  WCMD_VOLUMELABEL, "Volume in drive %1!c! is %2\n"
+-  WCMD_VOLUMENOLABEL, "Volume in drive %1!c! has no label.\n"
++  WCMD_VOLUMELABEL, " Volume in drive %1!c! is %2\n"
++  WCMD_VOLUMENOLABEL, " Volume in drive %1!c! has no label.\n"
+   WCMD_YESNO, " (Yes|No)"
+   WCMD_YESNOALL, " (Yes|No|All)"
+   WCMD_NO_COMMAND_FOUND, "Can't recognize '%1' as an internal or external command, or batch script.\n"
+--- a/programs/cmd/directory.c
++++ b/programs/cmd/directory.c
+@@ -43,19 +43,21 @@
+     Name,
+     Extension,
+     Size,
+-    Date
++    Date,
++    Group
+ } DISPLAYORDER;
+ 
+ #define MAX_DATETIME_FORMAT 80
+ 
+ static WCHAR date_format[MAX_DATETIME_FORMAT * 2];
+ static WCHAR time_format[MAX_DATETIME_FORMAT * 2];
+-static int file_total, dir_total, max_width;
++static int file_total, dir_total, last_dir_count, max_width;
+ static ULONGLONG byte_total;
+ static DISPLAYTIME dirTime;
+-static DISPLAYORDER dirOrder;
+-static BOOL orderReverse, orderGroupDirs, orderGroupDirsReverse, orderByCol;
+-static BOOL paged_mode, recurse, wide, bare, lower, shortname, usernames, separator;
++static struct { DISPLAYORDER by; BOOL reverse; } sort_keys[16]; /* what /O gave, the first one counts most */
++static unsigned num_sort_keys;
++static BOOL orderByCol;
++static BOOL paged_mode, recurse, wide, bare, lower, shortname, usernames, separator, oldformat;
+ static ULONG showattrs, attrsbits;
+ 
+ /*****************************************************************************
+@@ -86,6 +88,26 @@
+   return buff;
+ }
+ 
++static int compare_numbers(ULONG high_a, ULONG low_a, ULONG high_b, ULONG low_b)
++{
++    if (high_a != high_b) return high_a < high_b ? -1 : 1;
++    if (low_a != low_b) return low_a < low_b ? -1 : 1;
++    return 0;
++}
++
++static const FILETIME *shown_time(const WIN32_FIND_DATAW *fd)
++{
++    if (dirTime == Written) return &fd->ftLastWriteTime;
++    return dirTime == Access ? &fd->ftLastAccessTime : &fd->ftCreationTime;
++}
++
++/* "." and ".." have none */
++static const WCHAR *extension_of(const WCHAR *name)
++{
++    const WCHAR *dot = wcsrchr(name, '.');
++    return dot && dot[1] ? dot : L"";
++}
++
+ /*****************************************************************************
+  * WCMD_dir_sort
+  *
+@@ -93,97 +115,35 @@
+  */
+ static int __cdecl WCMD_dir_sort (const void *a, const void *b)
+ {
+-  const WIN32_FIND_DATAW *filea = (const WIN32_FIND_DATAW *)a;
+-  const WIN32_FIND_DATAW *fileb = (const WIN32_FIND_DATAW *)b;
+-  BOOL aDir = filea->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY;
+-  BOOL bDir = fileb->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY;
+-  int result = 0;
++    const WIN32_FIND_DATAW *filea = a, *fileb = b;
++    unsigned i;
++    int result = 0;
+ 
+-  if (orderGroupDirs && dirOrder == Unspecified) {
+-    /* Special case: If ordering groups and not sorting by other criteria, "." and ".." always go first. */
+-    if (aDir && !lstrcmpW(filea->cFileName, L".")) {
+-      result = -1;
+-    } else if (bDir && !lstrcmpW(fileb->cFileName, L".")) {
+-      result = 1;
+-    } else if (aDir && !lstrcmpW(filea->cFileName, L"..")) {
+-      result = -1;
+-    } else if (bDir && !lstrcmpW(fileb->cFileName, L"..")) {
+-      result = 1;
+-    }
+-
+-    if (result) {
+-      if (orderGroupDirsReverse) result = -result;
+-      return result;
+-    }
+-  }
+-
+-  /* If /OG or /O-G supplied, dirs go at the top or bottom, also sorted
+-     if requested sort order is by name.                                */
+-  if (orderGroupDirs && (aDir || bDir)) {
+-    if (aDir && bDir && dirOrder == Name) {
+-      result = lstrcmpiW(filea->cFileName, fileb->cFileName);
+-      if (orderReverse) result = -result;
+-    } else if (aDir) {
+-      result = -1;
++    for (i = 0; !result && i < num_sort_keys; i++)
++    {
++        switch (sort_keys[i].by)
++        {
++        case Name:
++            result = lstrcmpiW(filea->cFileName, fileb->cFileName);
++            break;
++        case Extension:
++            result = lstrcmpiW(extension_of(filea->cFileName), extension_of(fileb->cFileName));
++            break;
++        case Size:
++            result = compare_numbers(filea->nFileSizeHigh, filea->nFileSizeLow, fileb->nFileSizeHigh, fileb->nFileSizeLow);
++            break;
++        case Date:
++            result = CompareFileTime(shown_time(filea), shown_time(fileb));
++            break;
++        case Group: /* directories first */
++            result = !!(fileb->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) - !!(filea->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
++            break;
++        default:
++            break;
++        }
++        if (sort_keys[i].reverse) result = -result;
+     }
+-    else result = 1;
+-    if (orderGroupDirsReverse) result = -result;
+     return result;
+-
+-  /* Order by Name: */
+-  } else if (dirOrder == Name) {
+-    result = lstrcmpiW(filea->cFileName, fileb->cFileName);
+-
+-  /* Order by Size: */
+-  } else if (dirOrder == Size) {
+-    ULONG64 sizea = (((ULONG64)filea->nFileSizeHigh) << 32) + filea->nFileSizeLow;
+-    ULONG64 sizeb = (((ULONG64)fileb->nFileSizeHigh) << 32) + fileb->nFileSizeLow;
+-    if( sizea < sizeb ) result = -1;
+-    else if( sizea == sizeb ) result = 0;
+-    else result = 1;
+-
+-  /* Order by Date: (Takes into account which date (/T option) */
+-  } else if (dirOrder == Date) {
+-
+-    const FILETIME *ft;
+-    ULONG64 timea, timeb;
+-
+-    if (dirTime == Written) {
+-      ft = &filea->ftLastWriteTime;
+-      timea = (((ULONG64)ft->dwHighDateTime) << 32) + ft->dwLowDateTime;
+-      ft = &fileb->ftLastWriteTime;
+-      timeb = (((ULONG64)ft->dwHighDateTime) << 32) + ft->dwLowDateTime;
+-    } else if (dirTime == Access) {
+-      ft = &filea->ftLastAccessTime;
+-      timea = (((ULONG64)ft->dwHighDateTime) << 32) + ft->dwLowDateTime;
+-      ft = &fileb->ftLastAccessTime;
+-      timeb = (((ULONG64)ft->dwHighDateTime) << 32) + ft->dwLowDateTime;
+-    } else {
+-      ft = &filea->ftCreationTime;
+-      timea = (((ULONG64)ft->dwHighDateTime) << 32) + ft->dwLowDateTime;
+-      ft = &fileb->ftCreationTime;
+-      timeb = (((ULONG64)ft->dwHighDateTime) << 32) + ft->dwLowDateTime;
+-    }
+-    if( timea < timeb ) result = -1;
+-    else if( timea == timeb ) result = 0;
+-    else result = 1;
+-
+-  /* Order by Extension: (Takes into account which date (/T option) */
+-  } else if (dirOrder == Extension) {
+-      WCHAR drive[10];
+-      WCHAR dir[MAX_PATH];
+-      WCHAR fname[MAX_PATH];
+-      WCHAR extA[MAX_PATH];
+-      WCHAR extB[MAX_PATH];
+-
+-      /* Split into components */
+-      _wsplitpath(filea->cFileName, drive, dir, fname, extA);
+-      _wsplitpath(fileb->cFileName, drive, dir, fname, extB);
+-      result = lstrcmpiW(extA, extB);
+-  }
+-
+-  if (orderReverse) result = -result;
+-  return result;
+ }
+ 
+ /*****************************************************************************
+@@ -274,6 +234,18 @@
+ 
+     LocalFree(path);
+     CloseHandle(file);
++}
++
++/* 8 characters, a blank, and the 3 of the extension */
++static void output_short_name(const WIN32_FIND_DATAW *fd)
++{
++    const WCHAR *name = fd->cAlternateFileName[0] ? fd->cAlternateFileName : fd->cFileName;
++    const WCHAR *ext = name[0] == '.' ? NULL : wcsrchr(name, '.');
++    WCHAR base[9], extension[4];
++
++    lstrcpynW(base, name, ext ? min(ext - name + 1, ARRAY_SIZE(base)) : ARRAY_SIZE(base));
++    lstrcpynW(extension, ext ? ext + 1 : L"", ARRAY_SIZE(extension));
++    WCMD_output(L"%1!-8s! %2!-3s!", base, extension);
+ }
+ 
+ /*****************************************************************************
+@@ -297,22 +269,22 @@
+   ULARGE_INTEGER byte_count, file_size;
+   DIRECTORY_STACK *parms;
+   int concurrentDirs = 0;
+-  BOOL done_header = FALSE;
++  int listed = 0;
+   RETURN_CODE return_code = NO_ERROR;
+ 
+   dir_count = 0;
+   file_count = 0;
+-  entry_count = 0;
+   byte_count.QuadPart = 0;
+-  widest = 0;
+   cur_width = 0;
+ 
+-  /* Loop merging all the files from consecutive parms which relate to the
+-     same directory. Note issuing a directory header with no contents
++  /* Consecutive parms which relate to the same directory have a header each and
++     one line of totals together. Note issuing a directory header with no contents
+      mirrors what windows does                                            */
+   parms = inputparms;
+   fd = xalloc(sizeof(WIN32_FIND_DATAW));
+   while (parms && lstrcmpW(inputparms->dirName, parms->dirName) == 0) {
++    entry_count = 0;
++    widest = 0;
+ 
+     if ((lstrlenW(parms->dirName) + lstrlenW(parms->fileName) + 1) > ARRAY_SIZE(real_path)) {
+       WINE_TRACE("Path gets too long: %s %s\n", wine_dbgstr_w(parms->dirName), wine_dbgstr_w(parms->fileName));
+@@ -340,7 +312,6 @@
+         /* Keep running track of longest filename for wide output */
+         if (wide || orderByCol) {
+            int tmpLen = lstrlenW(fd[entry_count-1].cFileName) + 3;
+-           if (fd[entry_count-1].dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) tmpLen = tmpLen + 2;
+            if (tmpLen > widest) widest = tmpLen;
+         }
+ 
+@@ -355,22 +326,16 @@
+ 
+     /* Output the results */
+     if (!bare) {
+-       if (level != 0 && (entry_count > 0)) return_code = WCMD_output_asis(L"\r\n");
+-       if (!recurse || ((entry_count > 0) && done_header==FALSE)) {
+-           WCMD_output (L"Directory of %1\n\n", real_path);
+-           done_header = TRUE;
+-       }
++       if (!recurse || entry_count > 0) WCMD_output (L"\n Directory of %1\n\n", real_path);
+     }
+ 
+     /* Move to next parm */
+     parms = parms->next;
+-  }
++    listed += entry_count;
++    if (!entry_count) continue;
+ 
+-  /* Handle case where everything is filtered out */
+-  if (entry_count > 0) {
+-
+     /* Sort the list of files */
+-    qsort (fd, entry_count, sizeof(WIN32_FIND_DATAW), WCMD_dir_sort);
++    if (num_sort_keys) qsort (fd, entry_count, sizeof(WIN32_FIND_DATAW), WCMD_dir_sort);
+ 
+     /* Work out the number of columns */
+     WINE_TRACE("%d entries, maxwidth=%d, widest=%d\n", entry_count, max_width, widest);
+@@ -408,13 +373,7 @@
+           WCMD_getfileowner(string, username, ARRAY_SIZE(username));
+       }
+ 
+-      if (dirTime == Written) {
+-        FileTimeToLocalFileTime (&fd[i].ftLastWriteTime, &ft);
+-      } else if (dirTime == Access) {
+-        FileTimeToLocalFileTime (&fd[i].ftLastAccessTime, &ft);
+-      } else {
+-        FileTimeToLocalFileTime (&fd[i].ftCreationTime, &ft);
+-      }
++      FileTimeToLocalFileTime (shown_time(&fd[i]), &ft);
+       FileTimeToSystemTime (&ft, &st);
+       GetDateFormatW(LOCALE_USER_DEFAULT, 0, &st, date_format,
+                      datestring, ARRAY_SIZE(datestring));
+@@ -447,7 +406,10 @@
+       } else if (fd[i].dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+         dir_count++;
+ 
+-        if (!bare) {
++        if (!bare && oldformat) {
++           output_short_name(&fd[i]);
++           WCMD_output(L"  <DIR>             %1  %2", datestring, timestring);
++        } else if (!bare) {
+            if ((fd[i].dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+                     && (fd[i].dwReserved0 == IO_REPARSE_TAG_MOUNT_POINT))
+                 WCMD_output(L"%1  %2    <JUNCTION>     ", datestring, timestring);
+@@ -475,7 +437,10 @@
+         file_size.u.LowPart = fd[i].nFileSizeLow;
+         file_size.u.HighPart = fd[i].nFileSizeHigh;
+         byte_count.QuadPart += file_size.QuadPart;
+-        if (!bare) {
++        if (!bare && oldformat) {
++           output_short_name(&fd[i]);
++           WCMD_output(L"%3!19s! %1  %2", datestring, timestring, WCMD_filesize64(file_size.QuadPart));
++        } else if (!bare) {
+            if ((fd[i].dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+                     && (fd[i].dwReserved0 == IO_REPARSE_TAG_SYMLINK))
+                 WCMD_output(L"%1  %2    <SYMLINK>      ", datestring, timestring);
+@@ -503,25 +468,18 @@
+      }
+     }
+ 
++  }
++
++  /* Handle case where everything is filtered out */
++  if (listed > 0) {
+     if (!bare && return_code == NO_ERROR) {
+-       if (file_count == 1) {
+-         WCMD_output (L"       1 file %1!25s! bytes\n", WCMD_filesize64 (byte_count.QuadPart));
+-       }
+-       else {
+-         WCMD_output (L"%1!8d! files %2!24s! bytes\n", file_count, WCMD_filesize64 (byte_count.QuadPart));
+-       }
++       WCMD_output (L"%1!16d! File(s) %2!14s! bytes\n", file_count, WCMD_filesize64 (byte_count.QuadPart));
+     }
+     byte_total = byte_total + byte_count.QuadPart;
+     file_total = file_total + file_count;
+     dir_total = dir_total + dir_count;
+ 
+-    if (!bare && !recurse && return_code == NO_ERROR) {
+-       if (dir_count == 1) {
+-           WCMD_output (L"%1!8d! directory         ", 1);
+-       } else {
+-           WCMD_output (L"%1!8d! directories", dir_count);
+-       }
+-    }
++    last_dir_count = dir_count;
+   }
+   free(fd);
+ 
+@@ -589,8 +547,7 @@
+   /* Handle case where everything is filtered out */
+   if ((file_total + dir_total == 0) && (level == 0)) {
+     return_code = ERROR_FILE_NOT_FOUND;
+-    SetLastError (return_code);
+-    WCMD_print_error ();
++    WCMD_output_stderr (L"File Not Found\n");
+   }
+ 
+   *outputparms = parms;
+@@ -611,12 +568,9 @@
+                status, GetLastError());
+ 
+     if (!bare) {
+-      if (recurse) {
+-        WCMD_output (L"\n     Total files listed:\n%1!8d! files%2!25s! bytes\n", file_total, WCMD_filesize64 (byte_total));
+-        WCMD_output (L"%1!8d! directories %2!18s! bytes free\n\n", dir_total, WCMD_filesize64 (freebytes.QuadPart));
+-      } else {
+-        WCMD_output (L" %1!18s! bytes free\n\n", WCMD_filesize64 (freebytes.QuadPart));
+-      }
++      if (recurse)
++        WCMD_output (L"\n     Total Files Listed:\n%1!16d! File(s) %2!14s! bytes\n", file_total, WCMD_filesize64 (byte_total));
++      WCMD_output (L"%1!16d! Dir(s) %2!15s! bytes free\n", recurse ? dir_total : last_dir_count, WCMD_filesize64 (freebytes.QuadPart));
+     }
+ }
+ 
+@@ -769,11 +723,9 @@
+   usernames  = FALSE;
+   orderByCol = FALSE;
+   separator  = TRUE;
++  oldformat  = FALSE;
+   dirTime = Written;
+-  dirOrder = Unspecified;
+-  orderReverse = FALSE;
+-  orderGroupDirs = FALSE;
+-  orderGroupDirsReverse = FALSE;
++  num_sort_keys = 0;
+   showattrs  = 0;
+   attrsbits  = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
+ 
+@@ -816,6 +768,11 @@
+     case 'D': if (negate) orderByCol = !orderByCol;
+               else orderByCol = TRUE;
+               break;
++    case 'N': oldformat = negate;
++              break;
++    case '4': /* years have four digits anyway */
++    case 'R':
++              break;
+     case 'C': if (negate) separator = !separator;
+               else separator = TRUE;
+               break;
+@@ -838,39 +795,42 @@
+               break;
+     case 'O': /* Reset order state for each occurrence of /O, i.e. if DIRCMD contains /O and user
+                  also specified /O on the command line. */
+-              dirOrder = Unspecified;
+-              orderGroupDirs = FALSE;
+-              orderReverse = FALSE;
+-              orderGroupDirsReverse = FALSE;
++              num_sort_keys = 0;
+               p = p + 1;
+               if (*p==':') p++;  /* Skip optional : */
+               while (*p && *p != '/') {
++                BOOL reverse = FALSE;
++                DISPLAYORDER by;
++
+                 WINE_TRACE("Processing subparm '%c' (in %s)\n", *p, wine_dbgstr_w(quals));
+-                /* Options N,E,S,D are mutually-exclusive, first encountered takes precedence. */
++                if (*p == '-') {
++                  reverse = TRUE;
++                  p++;
++                }
+                 switch (*p) {
+-                case 'N': if (dirOrder == Unspecified) dirOrder = Name;       break;
+-                case 'E': if (dirOrder == Unspecified) dirOrder = Extension;  break;
+-                case 'S': if (dirOrder == Unspecified) dirOrder = Size;       break;
+-                case 'D': if (dirOrder == Unspecified) dirOrder = Date;       break;
+-                case '-': if (dirOrder == Unspecified) {
+-                            if (*(p+1)=='G') orderGroupDirsReverse=TRUE;
+-                            else if (*(p+1)=='N'||*(p+1)=='E'||*(p+1)=='S'||*(p+1)=='D') orderReverse = TRUE;
+-                          }
+-                          break;
+-                case 'G': orderGroupDirs = TRUE; break;
++                case 'N': by = Name;      break;
++                case 'E': by = Extension; break;
++                case 'S': by = Size;      break;
++                case 'D': by = Date;      break;
++                case 'G': by = Group;     break;
+                 default:
+                     SetLastError(return_code = ERROR_INVALID_PARAMETER);
+                     WCMD_print_error();
+                     goto exit;
+                 }
++                if (num_sort_keys < ARRAY_SIZE(sort_keys)) {
++                  sort_keys[num_sort_keys].by = by;
++                  sort_keys[num_sort_keys++].reverse = reverse;
++                }
+                 p++;
+               }
+               /* Handle default case of /O specified by itself, with no specific options.
+                  This is equivalent to /O:GN. */
+-              if (dirOrder == Unspecified && !orderGroupDirs) {
+-                orderGroupDirs = TRUE;
+-                orderGroupDirsReverse = FALSE;
+-                dirOrder = Name;
++              if (!num_sort_keys) {
++                sort_keys[0].by = Group;
++                sort_keys[1].by = Name;
++                sort_keys[0].reverse = sort_keys[1].reverse = FALSE;
++                num_sort_keys = 2;
+               }
+               p = p - 1; /* So when step on, move to '/' */
+               break;
+@@ -1032,6 +992,14 @@
+ 
+   while (thisEntry != NULL && return_code == NO_ERROR) {
+ 
++    /* Nothing at all is shown for a directory that isn't there */
++    status = GetFileAttributesW(thisEntry->dirName);
++    if (status == INVALID_FILE_ATTRIBUTES) {
++      SetLastError(return_code = ERROR_FILE_NOT_FOUND);
++      WCMD_print_error();
++      goto exit;
++    }
++
+     /* Output disk free (trailer) and volume information (header) if the drive
+        letter changes */
+     if (lastDrive != towupper(thisEntry->dirName[0])) {
+@@ -1059,8 +1027,6 @@
+            goto exit;
+          }
+       }
+-    } else {
+-      if (!bare) WCMD_output_asis (L"\n\n");
+     }
+ 
+     prevEntry = thisEntry;
+--- a/programs/cmd/wcmd.h
++++ b/programs/cmd/wcmd.h
+@@ -105,6 +105,7 @@
+             int num_lines_to_skip;
+             const WCHAR *delims;
+             const WCHAR *tokens;
++            const WCHAR *options; /* as written, to show the command */
+         };
+     };
+ } CMD_FOR_CONTROL;
+@@ -113,6 +114,7 @@
+ {
+     CMD_OPERATOR      op;            /* operator */
+     BOOL              do_echo;
++    BOOL              on_lines;      /* CMD_CONCAT, CMD_BLOCK: written over several lines */
+     CMD_REDIRECTION  *redirects;     /* Redirections */
+     union
+     {
+@@ -156,10 +158,11 @@
+ #define RETURN_CODE_ABORTED              (-999999) /* generated for exit /b so that all loops (and al.) are exited*/
+ #define RETURN_CODE_GOTO                 (-999998) /* generated when changing file position (and break from if/for instructions) */
+ #define RETURN_CODE_EXITED               (-999997) /* generated when batch file terminates because child has terminated */
++#define RETURN_CODE_BROKEN               (-999996) /* a line of a batch file can't be parsed: every batch file ends, as does what called them */
+ /* to test if one shall break from instruction within a batch file */
+ static inline BOOL WCMD_is_break(RETURN_CODE return_code)
+ {
+-    return return_code == RETURN_CODE_ABORTED || return_code == RETURN_CODE_GOTO;
++    return return_code == RETURN_CODE_ABORTED || return_code == RETURN_CODE_GOTO || return_code == RETURN_CODE_BROKEN;
+ }
+ 
+ BOOL WCMD_print_volume_information(const WCHAR *);
+@@ -307,7 +310,7 @@
+     union
+     {
+         int     stackdepth;   /* Only used for pushd and popd */
+-        WCHAR   cwd;          /* Only used for set/endlocal   */
++        WCHAR *cwd;     /* setlocal: the directory to go back to */
+     } u;
+     WCHAR *strings;
+     BOOL delayedsubst;        /* Is delayed substitution in effect */
+--- a/programs/cmd/wcmdmain.c
++++ b/programs/cmd/wcmdmain.c
+@@ -67,6 +67,9 @@
+ /* input handling */
+ static HANDLE console_input;
+ BOOL echo_mode = TRUE;
++/* /q: commands are never shown, whatever ECHO says. ECHO itself stays on, and so does the prompt. */
++static BOOL initial_command_broken; /* what /c or /k gave could not be parsed */
++static BOOL quiet_mode;
+ 
+ /* Variables pertaining to paging */
+ static BOOL paged_mode;
+@@ -357,16 +360,19 @@
+ 
+         len = lstrlenW(inputBuffer);
+ 
+-        /* Update current input display in console */
+-        set_cursor_visible(hOutput, FALSE);
+-        SetConsoleCursorPosition(hOutput, startConsoleInfo.dwCursorPosition);
++        /* Update current input display in console. Nothing may be written between the prompt and
++         * the first read: line editors loaded into cmd tell the prompt by what was written last. */
++        if (len || maxLen) {
++            set_cursor_visible(hOutput, FALSE);
++            SetConsoleCursorPosition(hOutput, startConsoleInfo.dwCursorPosition);
+ 
+-        WriteConsoleW(hOutput, inputBuffer, len, &numWritten, NULL);
+-        if (maxLen > len) {
+-            clear_console_characters(hOutput, maxLen - len, lastConsoleInfo.dwSize.X); /* width at time of last console update */
++            if (len) WriteConsoleW(hOutput, inputBuffer, len, &numWritten, NULL);
++            if (maxLen > len) {
++                clear_console_characters(hOutput, maxLen - len, lastConsoleInfo.dwSize.X); /* width at time of last console update */
++            }
++            maxLen = len;
++            set_cursor_visible(hOutput, TRUE);
+         }
+-        maxLen = len;
+-        set_cursor_visible(hOutput, TRUE);
+ 
+         /* Remember current dimensions in case user resizes console window. */
+         GetConsoleScreenBufferInfo(hOutput, &lastConsoleInfo);
+@@ -772,8 +778,10 @@
+     }
+ 
+     WCMD_output_unbuffered(lpMsgBuf, -1, GetStdHandle(STD_ERROR_HANDLE));
++    /* most messages come with their own end of line */
++    if (status < 1 || ((WCHAR *)lpMsgBuf)[status - 1] != '\n')
++        WCMD_output_unbuffered(L"\r\n", 2, GetStdHandle(STD_ERROR_HANDLE));
+     LocalFree(lpMsgBuf);
+-    WCMD_output_unbuffered(L"\r\n", 2, GetStdHandle(STD_ERROR_HANDLE));
+ }
+ 
+ /******************************************************************************
+@@ -1389,6 +1397,7 @@
+     case CMD_FOR_FILE_SET:
+         free((void*)for_ctrl->delims);
+         free((void*)for_ctrl->tokens);
++        free((void*)for_ctrl->options);
+         break;
+     case CMD_FOR_FILETREE:
+         free((void*)for_ctrl->root_dir);
+@@ -1456,7 +1465,7 @@
+ }
+ 
+ static void for_control_create_fileset(unsigned flags, unsigned varidx, WCHAR eol, int num_lines_to_skip, BOOL use_backq,
+-                                       const WCHAR *delims, const WCHAR *tokens,
++                                       const WCHAR *delims, const WCHAR *tokens, const WCHAR *options,
+                                        CMD_FOR_CONTROL *for_ctrl)
+ {
+     for_ctrl->operator = CMD_FOR_FILE_SET;
+@@ -1469,6 +1478,7 @@
+     for_ctrl->num_lines_to_skip = num_lines_to_skip;
+     for_ctrl->delims = delims;
+     for_ctrl->tokens = tokens;
++    for_ctrl->options = options;
+ }
+ 
+ static void for_control_append_set(CMD_FOR_CONTROL *for_ctrl, const WCHAR *set)
+@@ -1682,6 +1692,7 @@
+     CMD_NODE *new = xalloc(sizeof(CMD_NODE));
+ 
+     new->op = op;
++    new->on_lines = FALSE;
+     new->left = l;
+     new->right = r;
+     new->redirects = NULL;
+@@ -1722,6 +1733,7 @@
+     CMD_NODE *new = xalloc(sizeof(CMD_NODE));
+ 
+     new->op = CMD_BLOCK;
++    new->on_lines = FALSE;
+     new->block = block;
+     new->redirects = NULL;
+     new->do_echo = do_echo;
+@@ -1864,7 +1876,8 @@
+ 
+     return_code = WCMD_call_batch(file, full_cmdline);
+ 
+-    if (!context)
++    /* back to the command line, be it typed or given with /c or /k */
++    if (!context || !context->batch_file)
+         echo_mode = prev_echo_mode;
+     return return_code;
+ }
+@@ -2138,7 +2151,19 @@
+         }
+     }
+ }
++
++/* the name is kept as written, blanks and quotes included */
++static void expand_redirection_name(const CMD_REDIRECTION *redir, WCHAR *name)
++{
++    WCHAR *from, *to;
+ 
++    wcscpy(name, redir->file);
++    handleExpansion(name, TRUE);
++    for (from = to = name; *from; from++)
++        if (*from != L'"') *to++ = *from;
++    *to = L'\0';
++}
++
+ static BOOL push_std_redirections(CMD_REDIRECTION *redir, HANDLE saved[3])
+ {
+     static SECURITY_ATTRIBUTES sa = {.nLength = sizeof(sa), .lpSecurityDescriptor = NULL, .bInheritHandle = TRUE};
+@@ -2159,8 +2184,7 @@
+         switch (redir->kind)
+         {
+         case REDIR_READ_FROM:
+-            wcscpy(expanded_filename, redir->file);
+-            handleExpansion(expanded_filename, TRUE);
++            expand_redirection_name(redir, expanded_filename);
+             h = CreateFileW(expanded_filename, GENERIC_READ, FILE_SHARE_READ,
+                             &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+             if (h == INVALID_HANDLE_VALUE)
+@@ -2174,8 +2198,7 @@
+         case REDIR_WRITE_APPEND:
+             {
+                 DWORD disposition = redir->kind == REDIR_WRITE_TO ? CREATE_ALWAYS : OPEN_ALWAYS;
+-                wcscpy(expanded_filename, redir->file);
+-                handleExpansion(expanded_filename, TRUE);
++                expand_redirection_name(redir, expanded_filename);
+                 h = CreateFileW(expanded_filename, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE,
+                                 &sa, disposition, FILE_ATTRIBUTE_NORMAL, NULL);
+                 if (h == INVALID_HANDLE_VALUE)
+@@ -2425,7 +2448,7 @@
+                         return_code = errorlevel;
+                     else if (return_code == RETURN_CODE_GOTO)
+                         return_code = NO_ERROR;
+-                    else if (return_code != NO_ERROR)
++                    else if (return_code != NO_ERROR && return_code != RETURN_CODE_BROKEN)
+                         errorlevel = return_code;
+                 }
+             }
+@@ -2450,6 +2473,8 @@
+       if (sc.is_command_file)
+       {
+           return_code = run_command_file(sc.path, command);
++          if (return_code == RETURN_CODE_BROKEN)
++              return return_code;
+           if (WCMD_is_break(return_code))
+               return_code = errorlevel;
+           else if (return_code != NO_ERROR)
+@@ -2662,7 +2687,7 @@
+         }
+         for_control_create_fileset(flags, varidx, eol, num_lines_to_skip, use_backq,
+                                    delims ? delims : xstrdupW(L" \t"),
+-                                   tokens ? tokens : xstrdupW(L"1"), for_ctrl);
++                                   tokens ? tokens : xstrdupW(L"1"), xstrdupW(arg), for_ctrl);
+     }
+     else
+         for_control_create(for_op, flags, arg, varidx, for_ctrl);
+@@ -2695,6 +2720,7 @@
+     } *stack;
+     unsigned pos;
+     unsigned opened_parenthesis;
++    int redir_end;     /* length of the command when a redirection last ended, -1 when none did */
+ };
+ 
+ static const char* debugstr_token(enum builder_token tkn, union token_parameter tkn_pmt)
+@@ -2727,6 +2753,7 @@
+ static void node_builder_init(struct node_builder *builder)
+ {
+     memset(builder, 0, sizeof(*builder));
++    builder->redir_end = -1;
+ }
+ 
+ static void node_builder_dispose(struct node_builder *builder)
+@@ -2812,7 +2839,7 @@
+     CMD_FOR_CONTROL *for_ctrl = NULL;
+     union token_parameter pmt;
+     enum builder_token tkn;
+-    BOOL done, do_echo = TRUE;
++    BOOL done, do_echo = TRUE, on_lines;
+ 
+ #define ERROR_IF(x) if (x) {bogus_line = __LINE__; goto error_handling;}
+     do
+@@ -2836,6 +2863,7 @@
+         case TKN_OPENPAR:
+             ERROR_IF(left);
+             node_builder_consume(builder);
++            on_lines = FALSE;
+             /* empty lines are allowed here */
+             while ((tkn = node_builder_peek_next_token(builder, &pmt)) == TKN_EOL)
+                 node_builder_consume(builder);
+@@ -2847,10 +2875,17 @@
+                 node_builder_consume(builder);
+                 ERROR_IF(!node_builder_parse(builder, 0, &right));
+                 if (right)
++                {
++                    /* shown over several lines when the first separator is an end of line */
++                    if (!on_lines && left->op != CMD_CONCAT) on_lines = TRUE;
+                     left = node_create_binary(CMD_CONCAT, left, right);
++                    left->on_lines = TRUE;
++                }
+             }
++            ERROR_IF(!left);
+             node_builder_consume(builder);
+             left = node_create_block(left, do_echo);
++            left->on_lines = on_lines;
+             /* if we had redirection before '(', add them up front */
+             if (redir)
+             {
+@@ -2893,7 +2928,7 @@
+             if (!(done = token_get_precedence(tkn) <= precedence))
+             {
+                 node_builder_consume(builder);
+-                ERROR_IF(!node_builder_parse(builder, token_get_precedence(tkn), &right));
++                ERROR_IF(!node_builder_parse(builder, token_get_precedence(tkn), &right) || !right);
+                 left = node_create_binary(CMD_ONSUCCESS, left, right);
+             }
+             break;
+@@ -2902,7 +2937,7 @@
+             if (!(done = token_get_precedence(tkn) <= precedence))
+             {
+                 node_builder_consume(builder);
+-                ERROR_IF(!node_builder_parse(builder, token_get_precedence(tkn), &right));
++                ERROR_IF(!node_builder_parse(builder, token_get_precedence(tkn), &right) || !right);
+                 left = node_create_binary(CMD_PIPE, left, right);
+             }
+             break;
+@@ -2911,7 +2946,7 @@
+             if (!(done = token_get_precedence(tkn) <= precedence))
+             {
+                 node_builder_consume(builder);
+-                ERROR_IF(!node_builder_parse(builder, token_get_precedence(tkn), &right));
++                ERROR_IF(!node_builder_parse(builder, token_get_precedence(tkn), &right) || !right);
+                 left = node_create_binary(CMD_ONFAILURE, left, right);
+             }
+             break;
+@@ -2945,7 +2980,7 @@
+                 ERROR_IF(!if_condition_parse(pmt.command, &end, &cond));
+                 free(pmt.command);
+                 node_builder_consume(builder);
+-                if (!node_builder_parse(builder, 0, &then_block))
++                if (!node_builder_parse(builder, 0, &then_block) || !then_block)
+                 {
+                     if_condition_dispose(&cond);
+                     ERROR_IF(TRUE);
+@@ -2954,7 +2989,7 @@
+                 if (tkn == TKN_ELSE)
+                 {
+                     node_builder_consume(builder);
+-                    if (!node_builder_parse(builder, 0, &else_block))
++                    if (!node_builder_parse(builder, 0, &else_block) || !else_block)
+                     {
+                         if_condition_dispose(&cond);
+                         node_dispose_tree(then_block);
+@@ -3005,14 +3040,16 @@
+                     }
+                     node_builder_consume(builder);
+                 } while (tkn != TKN_CLOSEPAR);
++                if (!for_ctrl->set) for_ctrl->set = xstrdupW(L"");
+                 ERROR_IF(!node_builder_expect_token(builder, TKN_DO));
+-                ERROR_IF(!node_builder_parse(builder, 0, &do_block));
++                ERROR_IF(!node_builder_parse(builder, 0, &do_block) || !do_block);
+                 left = node_create_for(for_ctrl, do_block, do_echo);
+                 for_ctrl = NULL;
+             }
+             break;
+         case TKN_REDIRECTION:
+             ERROR_IF(left && (left->op == CMD_IF || left->op == CMD_FOR));
++            ERROR_IF(pmt.redirection->kind != REDIR_WRITE_CLONE && !pmt.redirection->file[0]);
+             redirection_list_append(left ? &left->redirects : &redir, pmt.redirection);
+             node_builder_consume(builder);
+             break;
+@@ -3127,7 +3164,7 @@
+         for (pos = redirs; pos; )
+         {
+             WCHAR *p = find_chr(pos, last, L"<>");
+-            WCHAR *filename;
++            WCHAR *filename, *start;
+ 
+             if (!p) break;
+ 
+@@ -3144,7 +3181,8 @@
+                 }
+                 else
+                 {
+-                    filename = WCMD_parameter(p, 0, NULL, FALSE, FALSE);
++                    filename = WCMD_parameter(p, 0, &start, TRUE, FALSE);
++                    if (start) p = start + wcslen(filename) - 1; /* a quoted name may hold < and > */
+                     tkn_pmt.redirection = redirection_create_file(REDIR_READ_FROM, 0, filename);
+                 }
+             }
+@@ -3162,7 +3200,8 @@
+                 }
+                 else
+                 {
+-                    filename = WCMD_parameter(p, 0, NULL, FALSE, FALSE);
++                    filename = WCMD_parameter(p, 0, &start, TRUE, FALSE);
++                    if (start) p = start + wcslen(filename) - 1; /* a quoted name may hold < and > */
+                     tkn_pmt.redirection = redirection_create_file(op, fd, filename);
+                 }
+             }
+@@ -3170,6 +3209,7 @@
+             node_builder_push_token_parameter(builder, TKN_REDIRECTION, tkn_pmt);
+         }
+     }
++    builder->redir_end = -1;
+     if (*commandLen)
+     {
+         tkn_pmt.command = command_create(command, *commandLen);
+@@ -3194,6 +3234,12 @@
+         else if (echo_mode)
+             WCMD_show_prompt();
+         ret = !!WCMD_fgets(buffer, MAXSTRING, GetStdHandle(STD_INPUT_HANDLE));
++        /* What is typed in a console shows there already. What comes from a file or a pipe is shown here. */
++        if (ret && !quiet_mode && !VerifyConsoleIoHandle(GetStdHandle(STD_INPUT_HANDLE)))
++        {
++            WCMD_output_asis(buffer);
++            WCMD_output_asis(L"\r\n");
++        }
+     }
+     else if (context->batch_file) /* command file */
+     {
+@@ -3569,7 +3615,164 @@
+ 
+     return ret;
+ }
++
++/* How a command is shown before it runs when ECHO is on. Not how it is written back for a child
++ * cmd (rebuild_append_command): here the blanks and line ends are the ones of Windows Server 2022
++ * and 2025, see tools/nt-answers/twenty/echoing.c. */
++static BOOL show_node(struct command_rebuild *rb, const CMD_NODE *node, BOOL with_at);
+ 
++static BOOL show_text(struct command_rebuild *rb, const WCHAR *text)
++{
++    return rebuild_expand_and_append(rb, text, TRUE);
++}
++
++static BOOL show_redirections(struct command_rebuild *rb, const CMD_NODE *node)
++{
++    const CMD_REDIRECTION *redir;
++
++    for (redir = node->redirects; redir; redir = redir->next)
++    {
++        const CMD_REDIRECTION *next;
++
++        for (next = redir->next; next && next->fd != redir->fd; next = next->next) {}
++        if (next) continue; /* a later one takes its place */
++        if (!rebuild_append_redirection(rb, redir, TRUE) || !rebuild_append(rb, L" ")) return FALSE;
++    }
++    return TRUE;
++}
++
++/* the words of a set, separated by one blank whatever separated them */
++static BOOL show_set(struct command_rebuild *rb, const WCHAR *set)
++{
++    WCHAR word[2] = {0};
++    BOOL quoted = FALSE, pending = FALSE, any = FALSE;
++
++    for (; *set; set++)
++    {
++        if (!quoted && wcschr(L" \t\r\n,;=", *set))
++        {
++            pending = any;
++            continue;
++        }
++        if (*set == L'"') quoted = !quoted;
++        word[0] = *set;
++        if ((pending && !rebuild_append(rb, L" ")) || !rebuild_append(rb, word)) return FALSE;
++        pending = FALSE;
++        any = TRUE;
++    }
++    return TRUE;
++}
++
++static BOOL show_for(struct command_rebuild *rb, const CMD_NODE *node)
++{
++    const CMD_FOR_CONTROL *ctrl = &node->for_ctrl;
++    BOOL ret = rebuild_append(rb, L"for ");
++
++    switch (ctrl->operator)
++    {
++    case CMD_FOR_NUMBERS:
++        ret = ret && rebuild_append(rb, L"/L ");
++        break;
++    case CMD_FOR_FILE_SET:
++        ret = ret && rebuild_append(rb, L"/F ");
++        if (ctrl->options && *ctrl->options)
++            ret = ret && rebuild_append(rb, L"\"") && show_text(rb, ctrl->options) && rebuild_append(rb, L"\" ");
++        break;
++    case CMD_FOR_FILETREE:
++        if (ctrl->flags & CMD_FOR_FLAG_TREE_RECURSE) ret = ret && rebuild_append(rb, L"/R ");
++        else if (ctrl->flags & CMD_FOR_FLAG_TREE_INCLUDE_DIRECTORIES) ret = ret && rebuild_append(rb, L"/ ");
++        if ((ctrl->flags & CMD_FOR_FLAG_TREE_RECURSE) && ctrl->root_dir)
++            ret = ret && show_text(rb, ctrl->root_dir) && rebuild_append(rb, L" ");
++        break;
++    }
++    ret = ret && rebuild_sprintf(rb, L"%%%c in (", ctrl->variable_index);
++    if (ctrl->operator == CMD_FOR_FILE_SET) ret = ret && show_text(rb, ctrl->set);
++    else
++    {
++        WCHAR set[MAXSTRING];
++        wcscpy(set, ctrl->set);
++        handleExpansion(set, TRUE);
++        ret = ret && show_set(rb, set);
++    }
++    if (!*ctrl->set) ret = ret && rebuild_append(rb, L"(null)"); /* that is how an empty one shows */
++    return ret && rebuild_append(rb, L") do ") && show_node(rb, node->do_block, TRUE);
++}
++
++static BOOL show_if(struct command_rebuild *rb, const CMD_NODE *node)
++{
++    static const WCHAR *const between[] =
++    {
++        [CMD_IF_BINOP_EQUAL] = L" == ", [CMD_IF_BINOP_LSS] = L" LSS ", [CMD_IF_BINOP_LEQ] = L" LEQ ",
++        [CMD_IF_BINOP_EQU] = L" EQU ", [CMD_IF_BINOP_NEQ] = L" NEQ ", [CMD_IF_BINOP_GEQ] = L" GEQ ",
++        [CMD_IF_BINOP_GTR] = L" GTR ",
++    };
++    const CMD_IF_CONDITION *cond = &node->condition;
++    BOOL ret = rebuild_append(rb, L"if ") && (!cond->case_insensitive || rebuild_append(rb, L"/I ")) &&
++               (!cond->negated || rebuild_append(rb, L"not "));
++
++    switch (cond->op)
++    {
++    case CMD_IF_ERRORLEVEL:
++        ret = ret && rebuild_append(rb, L"errorlevel ") && show_text(rb, cond->operand);
++        break;
++    case CMD_IF_EXIST:
++        ret = ret && rebuild_append(rb, L"exist ") && show_text(rb, cond->operand);
++        break;
++    case CMD_IF_DEFINED:
++        ret = ret && rebuild_append(rb, L"defined ") && show_text(rb, cond->operand);
++        break;
++    default:
++        ret = ret && show_text(rb, cond->left) && rebuild_append(rb, between[cond->op]) && show_text(rb, cond->right);
++        break;
++    }
++    ret = ret && rebuild_append(rb, L" ") && show_node(rb, node->then_block, FALSE);
++    if (node->else_block) ret = ret && rebuild_append(rb, L" else ") && show_node(rb, node->else_block, FALSE);
++    return ret;
++}
++
++static BOOL show_node(struct command_rebuild *rb, const CMD_NODE *node, BOOL with_at)
++{
++    const WCHAR *between = NULL, *text;
++    BOOL ret = TRUE;
++
++    if (!node) return TRUE;
++    if (!node->do_echo)
++    {
++        if (!with_at) return TRUE;
++        ret = rebuild_append(rb, L"@");
++    }
++    switch (node->op)
++    {
++    case CMD_SINGLE:
++        text = node->command;
++        ret = ret && show_text(rb, text);
++        /* a name alone is followed by nothing, anything after it by a blank */
++        if (wcspbrk(text, L" \t,;=")) ret = ret && rebuild_append(rb, L" ");
++        break;
++    case CMD_PIPE:       between = L" | "; break;
++    case CMD_CONCAT:     between = node->on_lines ? L" \r\n " : L" & "; break;
++    case CMD_ONFAILURE:  between = L" || "; break;
++    case CMD_ONSUCCESS:  between = L" && "; break;
++    case CMD_IF:
++        ret = ret && show_if(rb, node);
++        break;
++    case CMD_FOR:
++        ret = ret && show_for(rb, node);
++        break;
++    case CMD_BLOCK:
++        ret = ret && rebuild_append(rb, node->on_lines ? L"(\r\n" : L"(") && show_node(rb, node->block, FALSE) &&
++              rebuild_append(rb, node->on_lines ? L"\r\n) " : L") ");
++        break;
++    }
++    if (between)
++    {
++        ret = show_node(rb, node->left, FALSE);
++        if (node->on_lines || rebuild_shall_echo(node->left))
++            ret = ret && rebuild_append(rb, between) && show_node(rb, node->right, FALSE);
++    }
++    return ret && show_redirections(rb, node);
++}
++
+ static BOOL lexer_can_accept_do(const struct node_builder *builder)
+ {
+     unsigned d = 0;
+@@ -3647,6 +3850,7 @@
+     WCHAR    *curCopyTo;
+     int      *curLen;
+     static WCHAR    *extraSpace = NULL;  /* Deliberately never freed */
++    const WCHAR *line; /* the one being parsed, NULL past the last one */
+     struct node_builder builder;
+     BOOL      ret;
+ 
+@@ -3659,6 +3863,7 @@
+         return RPL_EOF;
+ 
+     TRACE("About to parse line (%ls)\n", extraSpace);
++    line = curPos;
+ 
+     node_builder_init(&builder);
+ 
+@@ -3691,7 +3896,7 @@
+           node_builder_push_token(&builder, TKN_EOL);
+ 
+           /* If we have reached the end of the string, see if bracketing is outstanding */
+-          if (builder.opened_parenthesis > 0 && (curPos = fetch_next_line(FALSE, extraSpace)))
++          if (builder.opened_parenthesis > 0 && (line = curPos = fetch_next_line(FALSE, extraSpace)))
+           {
+               TRACE("Need to read more data as outstanding brackets or carets\n");
+           }
+@@ -3703,17 +3908,24 @@
+         if (lexer_at_command_start(&builder) && !*(curPos = lexer_strip_for_command_start(&builder, curPos)))
+             continue;
+         /* If command starts with 'rem ' or identifies a label, use whole line */
+-        if (WCMD_keyword_ws_found(L"rem", curPos) || *curPos == L':') {
++        if (WCMD_keyword_ws_found(L"rem", curPos) || (!wcsnicmp(curPos, L"rem)", 4) && builder.opened_parenthesis) ||
++            *curPos == L':') {
+             size_t line_len = wcslen(curPos);
+             memcpy(curString, curPos, (line_len + 1) * sizeof(WCHAR));
+             curPos += line_len;
+             curStringLen += line_len;
++            if (curString[0] != L':' && curString[3] == L')') /* rem) takes the parenthesis for itself */
++            {
++                memmove(curString + 4, curString + 3, (line_len - 2) * sizeof(WCHAR));
++                curString[3] = L' ';
++                curStringLen++;
++            }
+             curRedirsLen = 0; /* even '>foo rem' doesn't touch foo */
+             lexer_push_command(&builder, curString, &curStringLen,
+                              curRedirs, &curRedirsLen,
+                              &curCopyTo, &curLen);
+             continue;
+-        } else if (WCMD_keyword_ws_found(L"for", curPos)) {
++        } else if (WCMD_keyword_ws_found(L"for", curPos) || !wcsicmp(curPos, L"for")) {
+           node_builder_push_token(&builder, TKN_FOR);
+ 
+           curPos = WCMD_skip_leading_spaces(curPos + 3); /* "for */
+@@ -3722,7 +3934,7 @@
+            should suffice for now.
+            To be able to handle ('s in the condition part take as much as evaluate_if_condition
+            would take and skip parsing it here. */
+-        } else if (lexer_at_command_start(&builder) && WCMD_keyword_ws_found(L"if", curPos)) {
++        } else if (lexer_at_command_start(&builder) && (WCMD_keyword_ws_found(L"if", curPos) || !wcsicmp(curPos, L"if"))) {
+           WCHAR *command;
+ 
+           node_builder_push_token(&builder, TKN_IF);
+@@ -3788,6 +4000,7 @@
+       case L' ':
+           /* If finishing off a redirect, add a whitespace delimiter */
+           if (curCopyTo == curRedirs) {
++              builder.redir_end = curStringLen;
+               curCopyTo[(*curLen)++] = L' ';
+               curCopyTo = curString;
+               curLen = &curStringLen;
+@@ -3798,6 +4011,9 @@
+ 
+       case L'>': /* drop through - handle redirect chars the same */
+       case L'<':
++          /* the previous redirection ends here even without a blank, as in sort<in>out */
++          if (curCopyTo == curRedirs && curPos[-1] != L'>' && curPos[-1] != L'<')
++              curCopyTo[(*curLen)++] = L' ';
+           /* Make a redirect start here */
+           curCopyTo = curRedirs;
+           curLen = &curRedirsLen;
+@@ -3812,6 +4028,10 @@
+               curString[curStringLen] = L'\0';
+               curCopyTo[(*curLen)++] = curPos[-1];
+           }
++          /* the blanks between two redirections are not part of the command, those after the last one are */
++          if (builder.redir_end >= 0 && builder.redir_end < curStringLen &&
++              lexer_white_space_only(curString + builder.redir_end, curStringLen - builder.redir_end))
++              curStringLen = builder.redir_end;
+ 
+           curCopyTo[(*curLen)++] = *curPos;
+ 
+@@ -3926,8 +4146,28 @@
+       curPos++;
+     }
+ 
++    /* a file that ends right after a parenthesis opened just ends */
++    if (!line && context && builder.num > 1 && builder.stack[builder.num - 2].token == TKN_OPENPAR)
++    {
++        node_builder_dispose(&builder);
++        return RPL_SUCCESS;
++    }
+     ret = node_builder_generate(&builder, output);
+     node_builder_dispose(&builder);
++    if (!ret && context)
++    {
++        if (!context->batch_file) initial_command_broken = TRUE;
++        else if (echo_mode && !quiet_mode)
++        {
++            WCMD_output_asis(L"\r\n");
++            WCMD_show_prompt();
++            if (line)
++            {
++                WCMD_output_asis(line);
++                WCMD_output_asis(L"\r\n");
++            }
++        }
++    }
+ 
+     return ret ? RPL_SUCCESS : RPL_SYNTAXERROR;
+ }
+@@ -4116,6 +4356,8 @@
+     return TRUE;
+ }
+ 
++static unsigned fileset_turns; /* how many times the body of a FOR /F ran so far */
++
+ static RETURN_CODE for_loop_fileset_parse_line(CMD_NODE *node, unsigned varidx, WCHAR *buffer,
+                                                WCHAR forf_eol, const WCHAR *forf_delims, const WCHAR *forf_tokens)
+ {
+@@ -4158,7 +4400,8 @@
+     /* Execute the body of the for loop with these values */
+     if (forloopcontext->variable[varidx] && forloopcontext->variable[varidx][0] != forf_eol)
+     {
+-        return_code = node_execute_with_echo(node, echo_mode);
++        fileset_turns++;
++        return_code = node_execute_with_echo(node, !quiet_mode && echo_mode);
+     }
+     else
+     {
+@@ -4371,14 +4614,14 @@
+                 if (insert_pos + wcslen(fd.cFileName) + 1 >= ARRAY_SIZE(buffer)) continue;
+                 wcscpy(&buffer[insert_pos], fd.cFileName);
+                 WCMD_set_for_loop_variable(for_ctrl->variable_index, buffer);
+-                return_code = node_execute_with_echo(node, echo_mode);
++                return_code = node_execute_with_echo(node, !quiet_mode && echo_mode);
+             } while (!WCMD_is_break(return_code) && FindNextFileW(hff, &fd) != 0);
+             FindClose(hff);
+         }
+         else
+         {
+             WCMD_set_for_loop_variable(for_ctrl->variable_index, buffer);
+-            return_code = node_execute_with_echo(node, echo_mode);
++            return_code = node_execute_with_echo(node, !quiet_mode && echo_mode);
+         }
+     }
+     return return_code;
+@@ -4453,7 +4696,7 @@
+         swprintf(tmp, ARRAY_SIZE(tmp), L"%d", var);
+         WCMD_set_for_loop_variable(for_ctrl->variable_index, tmp);
+         TRACE("Processing FOR number %s\n", wine_dbgstr_w(tmp));
+-        return_code = node_execute_with_echo(node, echo_mode);
++        return_code = node_execute_with_echo(node, !quiet_mode && echo_mode);
+     }
+     return return_code;
+ }
+@@ -4475,7 +4718,13 @@
+             return_code = for_control_execute_set(for_ctrl, NULL, 0, node);
+         break;
+     case CMD_FOR_FILE_SET:
+-        return_code = for_control_execute_fileset(for_ctrl, node);
++        {
++            unsigned turns = fileset_turns;
++
++            return_code = for_control_execute_fileset(for_ctrl, node);
++            /* not a single turn is a failure, one that leaves errorlevel alone */
++            if (return_code == NO_ERROR && turns == fileset_turns) return_code = ERROR_INVALID_FUNCTION;
++        }
+         break;
+     case CMD_FOR_NUMBERS:
+         return_code = for_control_execute_numbers(for_ctrl, node);
+@@ -4623,8 +4872,7 @@
+     {
+         WCHAR buffer[MAXSTRING];
+         struct command_rebuild rb = {buffer, ARRAY_SIZE(buffer), 0};
+-        struct rebuild_flags rbflags = {.depth = 0, .in_echo = 1};
+-        if (rebuild_append_command(&rb, node, rbflags))
++        if (show_node(&rb, node, FALSE))
+         {
+             WCMD_output_asis(L"\r\n");
+             WCMD_show_prompt();
+@@ -4689,7 +4937,7 @@
+ 
+ RETURN_CODE node_execute(CMD_NODE *node)
+ {
+-    return node_execute_with_echo(node, echo_mode && WCMD_is_in_context(NULL));
++    return node_execute_with_echo(node, !quiet_mode && echo_mode && WCMD_is_in_context(NULL));
+ }
+ 
+ RETURN_CODE WCMD_ctrlc_status(void)
+@@ -4904,6 +5152,7 @@
+     WCHAR string[MAX_PATH];
+     RTL_OSVERSIONINFOEXW osv;
+     char osver[50];
++    DWORD revision, size;
+     WCHAR *cmd;
+ 
+     srand(time(NULL));
+@@ -4933,7 +5182,10 @@
+ 
+     /* Pre initialize some messages */
+     lstrcpyW(anykey, WCMD_LoadMessage(WCMD_ANYKEY));
+-    sprintf(osver, "%ld.%ld.%ld", osv.dwMajorVersion, osv.dwMinorVersion, osv.dwBuildNumber);
++    size = sizeof(revision);
++    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows NT\\CurrentVersion", L"UBR",
++                     RRF_RT_REG_DWORD, NULL, &revision, &size)) revision = 0;
++    sprintf(osver, "%ld.%ld.%ld.%ld", osv.dwMajorVersion, osv.dwMinorVersion, osv.dwBuildNumber, revision);
+     cmd = WCMD_format_string(WCMD_LoadMessage(WCMD_VERSION), osver);
+     lstrcpyW(version_string, cmd);
+     LocalFree(cmd);
+@@ -4957,7 +5209,7 @@
+     WCMD_setup();
+ 
+     parse_command_line_parameters(&parameters);
+-    if (parameters.opt_q) WCMD_echo(L"OFF");
++    quiet_mode = parameters.opt_q;
+ 
+     control_c_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+     SetConsoleCtrlHandler(my_event_handler, TRUE);
+@@ -4968,9 +5220,9 @@
+     {
+         RETURN_CODE return_code = WCMD_call_batch(NULL, parameters.initial_command);
+         if (return_code == RETURN_CODE_GOTO) return NO_ERROR;
+-        if (return_code != RETURN_CODE_ABORTED && return_code != RETURN_CODE_EXITED && return_code != NO_ERROR)
+-            return return_code;
+-        return errorlevel;
++        if (return_code == RETURN_CODE_BROKEN) return RETURN_CODE_SYNTAX_ERROR;
++        if (return_code == RETURN_CODE_ABORTED || return_code == RETURN_CODE_EXITED) return errorlevel;
++        return return_code;
+     }
+ 
+     GetStartupInfoW(&startupInfo);
+@@ -4984,22 +5236,27 @@
+         RETURN_CODE return_code = WCMD_call_batch(NULL, parameters.initial_command);
+         if (return_code == RETURN_CODE_ABORTED)
+             return errorlevel;
++        if (initial_command_broken)
++            return ERROR_INVALID_FUNCTION;
+     }
+     else
+         WCMD_output_asis(version_string);
+ 
+     /* Loop forever getting commands and executing them. */
+-    if (echo_mode) WCMD_output_asis(L"\r\n");
++    if (echo_mode && !(parameters.opt_k && !*parameters.initial_command)) WCMD_output_asis(L"\r\n");
+     /* Read until EOF (which for std input is never, but if redirect in place, may occur */
+     while ((rpl_status = WCMD_ReadAndParseLine(&toExecute)) != RPL_EOF)
+     {
+         if (rpl_status == RPL_SUCCESS && toExecute)
+         {
++            BOOL is_label = toExecute->op == CMD_SINGLE && toExecute->command[0] == L':';
++
+             ResetEvent(control_c_event);
+             node_execute(toExecute);
+             node_dispose_tree(toExecute);
+-            if (echo_mode) WCMD_output_asis(L"\r\n");
++            if (echo_mode && !is_label) WCMD_output_asis(L"\r\n");
+         }
++        else if (rpl_status == RPL_SYNTAXERROR && echo_mode) WCMD_output_asis(L"\r\n");
+     }
+ 
+     return 0;
+--- a/po/ar.po
++++ b/po/ar.po
+@@ -16037,7 +16037,7 @@
+ msgstr "احذف %1 ؟"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "الصدى هو %1\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -16053,12 +16053,8 @@
+ msgstr "خطأ في المعامل\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"الرقم التسلسلي للقسم هو %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " الرقم التسلسلي للقسم هو %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -16073,7 +16069,7 @@
+ msgstr "سطر أوامر واين"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:394
+@@ -16085,12 +16081,12 @@
+ msgstr "سطر الإدخال طويل جدًا.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "القسم الموجود في المحرك %1!c! هو %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " القسم الموجود في المحرك %1!c! هو %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "القسم الموجود في المحرك %1!c! لا يملك اسمًا.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " القسم الموجود في المحرك %1!c! لا يملك اسمًا.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/ast.po
++++ b/po/ast.po
+@@ -14618,7 +14618,7 @@
+ msgstr "¿Quies desaniciar «%1»?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "«echo» ye «%1»\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14634,12 +14634,8 @@
+ msgstr "Error del parámetru\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"El númberu de serie del volume ye «%1!04x!-%2!04x!»\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " El númberu de serie del volume ye «%1!04X!-%2!04X!»\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -14656,8 +14652,8 @@
+ msgstr "Llinia de comandos de Wine"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
+-msgstr "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
++msgstr "Microsoft Windows [Version %1!S!]\n"
+ 
+ #: programs/cmd/cmd.rc:394
+ msgid "More? "
+@@ -14668,12 +14664,12 @@
+ msgstr "La llinia d'entrada ye mui llonga.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "El volume de la unidá «%1!c!» ye «%2»\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " El volume de la unidá «%1!c!» ye «%2»\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "El volume de la unidá «%1!c!» nun tien nenguna etiqueta.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " El volume de la unidá «%1!c!» nun tien nenguna etiqueta.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/bg.po
++++ b/po/bg.po
+@@ -14709,7 +14709,7 @@
+ msgstr "Из&трий"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14725,9 +14725,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:390
+@@ -14743,7 +14741,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:394
+@@ -14755,11 +14753,11 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
++msgid " Volume in drive %1!c! is %2\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
++msgid " Volume in drive %1!c! has no label.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+--- a/po/ca.po
++++ b/po/ca.po
+@@ -14833,7 +14833,7 @@
+ msgstr "Voleu suprimir %1?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "L'eco està %1\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14849,12 +14849,8 @@
+ msgstr "Error de paràmetre\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"El número serial del volum és %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " El número serial del volum és %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -14869,8 +14865,8 @@
+ msgstr "Indicador d'Ordres del Wine"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
+-msgstr "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
++msgstr "Microsoft Windows [Version %1!S!]\n"
+ 
+ #: programs/cmd/cmd.rc:394
+ msgid "More? "
+@@ -14881,12 +14877,12 @@
+ msgstr "La línia d'entrada és massa llarga.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "El volum en la unitat %1!c! és %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " El volum en la unitat %1!c! és %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "El volum en la unitat %1!c! no té etiqueta.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " El volum en la unitat %1!c! no té etiqueta.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/cs.po
++++ b/po/cs.po
+@@ -15548,7 +15548,7 @@
+ msgstr "Smazat %1?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -15564,12 +15564,8 @@
+ msgstr "Chyba parametru\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"Sériové číslo svazku je %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " Sériové číslo svazku je %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -15584,8 +15580,8 @@
+ msgstr "Příkazový řádek Wine"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
+-msgstr "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
++msgstr "Microsoft Windows [Version %1!S!]\n"
+ 
+ #: programs/cmd/cmd.rc:394
+ msgid "More? "
+@@ -15596,12 +15592,12 @@
+ msgstr "Vstupní řádek je příliš dlouhý.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "Svazek na disku %1!c! je %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " Svazek na disku %1!c! je %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "Svazek na disku %1!c! není pojmenován.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " Svazek na disku %1!c! není pojmenován.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/da.po
++++ b/po/da.po
+@@ -15940,7 +15940,7 @@
+ msgstr "Slet %1?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "Echo er %1\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -15956,12 +15956,8 @@
+ msgstr "Parameter fejl\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"Volume serienummeret er %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " Volume serienummeret er %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -15976,7 +15972,7 @@
+ msgstr "Wine kommandoprompt"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:394
+@@ -15988,12 +15984,12 @@
+ msgstr "Input linjen er for lang.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "Volume i drev %1!c! er %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " Volume i drev %1!c! er %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "Volume in drev %1!c! har intet navn.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " Volume in drev %1!c! har intet navn.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/de.po
++++ b/po/de.po
+@@ -14811,7 +14811,7 @@
+ msgstr "Lösche %1?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "Echo ist %1\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14827,12 +14827,8 @@
+ msgstr "Parameterfehler\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"Datenträgernummer ist %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " Datenträgernummer ist %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -14847,8 +14843,8 @@
+ msgstr "Wine-Befehlsprozessor"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
+-msgstr "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
++msgstr "Microsoft Windows [Version %1!S!]\n"
+ 
+ #: programs/cmd/cmd.rc:394
+ msgid "More? "
+@@ -14859,12 +14855,12 @@
+ msgstr "Die Eingabezeile ist zu lang.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "Datenträger in Laufwerk %1!c! ist %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " Datenträger in Laufwerk %1!c! ist %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "Datenträger in Laufwerk %1!c! hat keine Bezeichnung.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " Datenträger in Laufwerk %1!c! hat keine Bezeichnung.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/el.po
++++ b/po/el.po
+@@ -14445,7 +14445,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14461,9 +14461,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:390
+@@ -14479,7 +14477,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:394
+@@ -14491,11 +14489,11 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
++msgid " Volume in drive %1!c! is %2\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
++msgid " Volume in drive %1!c! has no label.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+--- a/po/en.po
++++ b/po/en.po
+@@ -14678,8 +14678,8 @@
+ msgstr "Delete %1?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
+-msgstr "Echo is %1\n"
++msgid "ECHO is %1.\n"
++msgstr "ECHO is %1.\n"
+ 
+ #: programs/cmd/cmd.rc:386
+ msgid "Verify is %1\n"
+@@ -14694,12 +14694,8 @@
+ msgstr "Parameter error\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " Volume Serial Number is %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -14714,8 +14710,8 @@
+ msgstr "Wine Command Prompt"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
+-msgstr "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
++msgstr "Microsoft Windows [Version %1!S!]\n"
+ 
+ #: programs/cmd/cmd.rc:394
+ msgid "More? "
+@@ -14726,12 +14722,12 @@
+ msgstr "The input line is too long.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "Volume in drive %1!c! is %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " Volume in drive %1!c! is %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "Volume in drive %1!c! has no label.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " Volume in drive %1!c! has no label.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/en_US.po
++++ b/po/en_US.po
+@@ -14678,8 +14678,8 @@
+ msgstr "Delete %1?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
+-msgstr "Echo is %1\n"
++msgid "ECHO is %1.\n"
++msgstr "ECHO is %1.\n"
+ 
+ #: programs/cmd/cmd.rc:386
+ msgid "Verify is %1\n"
+@@ -14694,12 +14694,8 @@
+ msgstr "Parameter error\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " Volume Serial Number is %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -14714,8 +14710,8 @@
+ msgstr "Wine Command Prompt"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
+-msgstr "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
++msgstr "Microsoft Windows [Version %1!S!]\n"
+ 
+ #: programs/cmd/cmd.rc:394
+ msgid "More? "
+@@ -14726,12 +14722,12 @@
+ msgstr "The input line is too long.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "Volume in drive %1!c! is %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " Volume in drive %1!c! is %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "Volume in drive %1!c! has no label.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " Volume in drive %1!c! has no label.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/eo.po
++++ b/po/eo.po
+@@ -15083,7 +15083,7 @@
+ msgstr "Ĉu forigi %1?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -15099,9 +15099,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:390
+@@ -15117,7 +15115,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:394
+@@ -15129,11 +15127,11 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
++msgid " Volume in drive %1!c! is %2\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
++msgid " Volume in drive %1!c! has no label.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+--- a/po/es.po
++++ b/po/es.po
+@@ -15409,7 +15409,7 @@
+ msgstr "¿Eliminar %1?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "Echo es %1\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -15425,12 +15425,8 @@
+ msgstr "Error de parámetro\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"El número de serie del volumen es %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " El número de serie del volumen es %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -15445,8 +15441,8 @@
+ msgstr "Símbolo del sistema de Wine"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
+-msgstr "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
++msgstr "Microsoft Windows [Version %1!S!]\n"
+ 
+ #: programs/cmd/cmd.rc:394
+ msgid "More? "
+@@ -15457,12 +15453,12 @@
+ msgstr "La línea de entrada es demasiado larga.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "El volumen en la unidad %1!c! es %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " El volumen en la unidad %1!c! es %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "El volumen en la unidad %1!c! no tiene etiqueta.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " El volumen en la unidad %1!c! no tiene etiqueta.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/fa.po
++++ b/po/fa.po
+@@ -14624,7 +14624,7 @@
+ msgstr "&حذف\tDel"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14640,9 +14640,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:390
+@@ -14658,7 +14656,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:394
+@@ -14670,11 +14668,11 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
++msgid " Volume in drive %1!c! is %2\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
++msgid " Volume in drive %1!c! has no label.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+--- a/po/fi.po
++++ b/po/fi.po
+@@ -14657,7 +14657,7 @@
+ msgstr "Poista %1?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "Echo on %1\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14673,12 +14673,8 @@
+ msgstr "Parametrivirhe\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"Osion sarjanumero on %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " Osion sarjanumero on %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -14693,8 +14689,8 @@
+ msgstr "Winen komentokehote"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
+-msgstr "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
++msgstr "Microsoft Windows [Version %1!S!]\n"
+ 
+ #: programs/cmd/cmd.rc:394
+ msgid "More? "
+@@ -14705,12 +14701,12 @@
+ msgstr "Syöterivi on liian pitkä.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "Osio asemassa %1!c! on %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " Osio asemassa %1!c! on %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "Osiolla asemassa %1!c! ei ole nimeä.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " Osiolla asemassa %1!c! ei ole nimeä.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/fr.po
++++ b/po/fr.po
+@@ -15327,7 +15327,7 @@
+ msgstr "Supprimer %1 ?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "Echo est %1\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -15343,12 +15343,8 @@
+ msgstr "Erreur de paramètre\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"Le numéro de série du volume est %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " Le numéro de série du volume est %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -15363,8 +15359,8 @@
+ msgstr "Invite de commande Wine"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
+-msgstr "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
++msgstr "Microsoft Windows [Version %1!S!]\n"
+ 
+ #: programs/cmd/cmd.rc:394
+ msgid "More? "
+@@ -15375,12 +15371,12 @@
+ msgstr "La ligne d'entrée est trop longue.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "Le volume dans le lecteur %1!c! est %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " Le volume dans le lecteur %1!c! est %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "Le volume dans le lecteur %1!c! n'a pas de label.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " Le volume dans le lecteur %1!c! n'a pas de label.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/he.po
++++ b/po/he.po
+@@ -15479,7 +15479,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -15495,9 +15495,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:390
+@@ -15513,7 +15511,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:394
+@@ -15525,11 +15523,11 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
++msgid " Volume in drive %1!c! is %2\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
++msgid " Volume in drive %1!c! has no label.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+--- a/po/hi.po
++++ b/po/hi.po
+@@ -14172,7 +14172,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14188,9 +14188,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:390
+@@ -14206,7 +14204,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:394
+@@ -14218,11 +14216,11 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
++msgid " Volume in drive %1!c! is %2\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
++msgid " Volume in drive %1!c! has no label.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+--- a/po/hr.po
++++ b/po/hr.po
+@@ -15505,7 +15505,7 @@
+ msgstr "Izbriši %1?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -15521,9 +15521,7 @@
+ msgstr "Greška parametra\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:390
+@@ -15539,7 +15537,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:394
+@@ -15551,11 +15549,11 @@
+ msgstr "Ulazni redak je predugačak.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
++msgid " Volume in drive %1!c! is %2\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
++msgid " Volume in drive %1!c! has no label.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+--- a/po/hu.po
++++ b/po/hu.po
+@@ -15931,7 +15931,7 @@
+ msgstr "%1 töröleató?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "%1 ismétlése\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -15947,12 +15947,8 @@
+ msgstr "Paraméter hiba\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"Kötet sorozatszáma %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " Kötet sorozatszáma %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -15967,7 +15963,7 @@
+ msgstr "Wine parancssor"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:394
+@@ -15979,12 +15975,12 @@
+ msgstr "A bemenő sor túl hosszú.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "%1!c! meghajtó kötet neve %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " %1!c! meghajtó kötet neve %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "%1!c! kötetnek nincs címkéje.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " %1!c! kötetnek nincs címkéje.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/it.po
++++ b/po/it.po
+@@ -16007,7 +16007,7 @@
+ msgstr "Eliminare %1?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "Echo è %1\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -16023,12 +16023,8 @@
+ msgstr "Errore nel parametro\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"Il numero seriale del volume è %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " Il numero seriale del volume è %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -16043,7 +16039,7 @@
+ msgstr "Prompt dei comandi di Wine"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:394
+@@ -16055,12 +16051,12 @@
+ msgstr "La linea di input è troppo lunga.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "Il volume nell'unità %1!c! è %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " Il volume nell'unità %1!c! è %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "Il volume nell'unità %1!c! non ha etichetta.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " Il volume nell'unità %1!c! non ha etichetta.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/ja.po
++++ b/po/ja.po
+@@ -14677,7 +14677,7 @@
+ msgstr "削除 %1?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "Echo は %1\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14693,12 +14693,8 @@
+ msgstr "パラメーター エラー\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"ボリューム シリアル番号は %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " ボリューム シリアル番号は %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -14713,8 +14709,8 @@
+ msgstr "Wine コマンド プロンプト"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
+-msgstr "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
++msgstr "Microsoft Windows [Version %1!S!]\n"
+ 
+ #: programs/cmd/cmd.rc:394
+ msgid "More? "
+@@ -14725,12 +14721,12 @@
+ msgstr "入力行が長すぎます。\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "ドライブ %1!c! のボリューム ラベルは %2 です\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " ドライブ %1!c! のボリューム ラベルは %2 です\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "ドライブ %1!c! のボリューム ラベルがありません。\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " ドライブ %1!c! のボリューム ラベルがありません。\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/ka.po
++++ b/po/ka.po
+@@ -14349,7 +14349,7 @@
+ msgstr "წავშალო '%1'?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "Echo-ის მნიშვნელობაა %1\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14365,12 +14365,8 @@
+ msgstr "პარამეტრის შეცდომა\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"ტომის სერიული ნომერია %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " ტომის სერიული ნომერია %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -14385,8 +14381,8 @@
+ msgstr "Wine-ის ბრძანების სტრიქონი"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
+-msgstr "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
++msgstr "Microsoft Windows [Version %1!S!]\n"
+ 
+ #: programs/cmd/cmd.rc:394
+ msgid "More? "
+@@ -14397,12 +14393,12 @@
+ msgstr "შეყვანის ხაზი ძალიან გრძელია.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "ამძრავში დევს ტომი %1!c! არის %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " ამძრავში დევს ტომი %1!c! არის %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "ტომს ამძრავში %1!c! ჭდე არ აქვს.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " ტომს ამძრავში %1!c! ჭდე არ აქვს.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/ko.po
++++ b/po/ko.po
+@@ -14629,7 +14629,7 @@
+ msgstr "%1을(를) 지우시겠습니까?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "Echo: %1\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14645,12 +14645,8 @@
+ msgstr "매개변수 오류\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"볼륨 시리얼 번호: %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " 볼륨 시리얼 번호: %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -14665,8 +14661,8 @@
+ msgstr "Wine 명령 프롬프트"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
+-msgstr "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
++msgstr "Microsoft Windows [Version %1!S!]\n"
+ 
+ #: programs/cmd/cmd.rc:394
+ msgid "More? "
+@@ -14677,12 +14673,12 @@
+ msgstr "입력 줄이 너무 깁니다.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "드라이브 %1!c! 볼륨: %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " 드라이브 %1!c! 볼륨: %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "드라이브 %1!c!는 레이블을 가지고 있지 않습니다.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " 드라이브 %1!c!는 레이블을 가지고 있지 않습니다.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/lt.po
++++ b/po/lt.po
+@@ -14686,7 +14686,7 @@
+ msgstr "Šalinti %1?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "„Echo“ yra %1\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14702,12 +14702,8 @@
+ msgstr "Parametro klaida\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"Tomo serijos numeris yra %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " Tomo serijos numeris yra %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -14722,8 +14718,8 @@
+ msgstr "„Wine“ komandų interpretatorius"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
+-msgstr "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
++msgstr "Microsoft Windows [Version %1!S!]\n"
+ 
+ #: programs/cmd/cmd.rc:394
+ msgid "More? "
+@@ -14734,12 +14730,12 @@
+ msgstr "Įvedimo eilutė per ilga.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "Tomas diske %1!c! yra %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " Tomas diske %1!c! yra %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "Tomas diske %1!c! neturi vardo.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " Tomas diske %1!c! neturi vardo.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/ml.po
++++ b/po/ml.po
+@@ -14179,7 +14179,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14195,9 +14195,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:390
+@@ -14213,7 +14211,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:394
+@@ -14225,11 +14223,11 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
++msgid " Volume in drive %1!c! is %2\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
++msgid " Volume in drive %1!c! has no label.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+--- a/po/nb_NO.po
++++ b/po/nb_NO.po
+@@ -15533,7 +15533,7 @@
+ msgstr "Slette %1?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "Echo er %1\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -15549,12 +15549,8 @@
+ msgstr "Feil i parameter\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"Volumets serienummer er %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " Volumets serienummer er %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -15569,8 +15565,8 @@
+ msgstr "Wine Kommandolinje"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
+-msgstr "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
++msgstr "Microsoft Windows [Version %1!S!]\n"
+ 
+ #: programs/cmd/cmd.rc:394
+ msgid "More? "
+@@ -15581,12 +15577,12 @@
+ msgstr "Inndatalinjen er for lang.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "Volumet i stasjon %1!c! er %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " Volumet i stasjon %1!c! er %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "Volumet i stasjon %1!c! har ikke et navn.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " Volumet i stasjon %1!c! har ikke et navn.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/nl.po
++++ b/po/nl.po
+@@ -14732,7 +14732,7 @@
+ msgstr "Verwijder %1?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "Echo staat %1\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14748,12 +14748,8 @@
+ msgstr "Parameter onjuist\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"Het Volume Serienummer is %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " Het Volume Serienummer is %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -14768,8 +14764,8 @@
+ msgstr "Wine Command Prompt"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
+-msgstr "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
++msgstr "Microsoft Windows [Version %1!S!]\n"
+ 
+ #: programs/cmd/cmd.rc:394
+ msgid "More? "
+@@ -14780,12 +14776,12 @@
+ msgstr "De invoerregel is te lang.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "Volume in schijfstation %1!c! is %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " Volume in schijfstation %1!c! is %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "Volume in schijfstation %1!c! heeft geen label.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " Volume in schijfstation %1!c! heeft geen label.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/or.po
++++ b/po/or.po
+@@ -14157,7 +14157,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14173,9 +14173,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:390
+@@ -14191,7 +14189,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:394
+@@ -14203,11 +14201,11 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
++msgid " Volume in drive %1!c! is %2\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
++msgid " Volume in drive %1!c! has no label.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+--- a/po/pa.po
++++ b/po/pa.po
+@@ -14157,7 +14157,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14173,9 +14173,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:390
+@@ -14191,7 +14189,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:394
+@@ -14203,11 +14201,11 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
++msgid " Volume in drive %1!c! is %2\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
++msgid " Volume in drive %1!c! has no label.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+--- a/po/pl.po
++++ b/po/pl.po
+@@ -14733,7 +14733,7 @@
+ msgstr "Czy usunąć %1?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "Echo jest %1\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14749,12 +14749,8 @@
+ msgstr "Błąd parametru\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"Numer seryny wolumenu to %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " Numer seryny wolumenu to %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -14769,8 +14765,8 @@
+ msgstr "Wiersz poleceń Wine"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
+-msgstr "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
++msgstr "Microsoft Windows [Version %1!S!]\n"
+ 
+ #: programs/cmd/cmd.rc:394
+ msgid "More? "
+@@ -14781,12 +14777,12 @@
+ msgstr "Wpisany tekst jest zbyt długi.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "Wolumen w napędzie %1!c! to %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " Wolumen w napędzie %1!c! to %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "Wolumen w napędzie %1!c! nie ma etykiety.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " Wolumen w napędzie %1!c! nie ma etykiety.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/pt_BR.po
++++ b/po/pt_BR.po
+@@ -14932,7 +14932,7 @@
+ msgstr "Excluir %1?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "O eco está %1\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14948,12 +14948,8 @@
+ msgstr "Erro de parâmetro\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"Número de Série do Volume é %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " Número de Série do Volume é %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -14968,8 +14964,8 @@
+ msgstr "Prompt de Comando Wine"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
+-msgstr "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
++msgstr "Microsoft Windows [Version %1!S!]\n"
+ 
+ #: programs/cmd/cmd.rc:394
+ msgid "More? "
+@@ -14980,12 +14976,12 @@
+ msgstr "A linha de entrada é muito longa.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "O volume na unidade %1!c! é %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " O volume na unidade %1!c! é %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "O volume na unidade %1!c! não tem rótulo.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " O volume na unidade %1!c! não tem rótulo.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/pt_PT.po
++++ b/po/pt_PT.po
+@@ -15708,7 +15708,7 @@
+ msgstr "Apagar %1?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "Echo é %1\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -15724,12 +15724,8 @@
+ msgstr "Erro de argumento\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"O Número de Série do Volume é %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " O Número de Série do Volume é %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -15744,7 +15740,7 @@
+ msgstr "Prompt de Comandos do Wine"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:394
+@@ -15756,12 +15752,12 @@
+ msgstr "A linha de entrada é demasiado longa.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "O volume na unidade %1!c! é %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " O volume na unidade %1!c! é %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "O volume na unidade %1!c! não tem nome.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " O volume na unidade %1!c! não tem nome.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/rm.po
++++ b/po/rm.po
+@@ -14254,7 +14254,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14270,9 +14270,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:390
+@@ -14288,7 +14286,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:394
+@@ -14300,11 +14298,11 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
++msgid " Volume in drive %1!c! is %2\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
++msgid " Volume in drive %1!c! has no label.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+--- a/po/ro.po
++++ b/po/ro.po
+@@ -15783,7 +15783,7 @@
+ msgstr "Șterge %1?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "Echo este %1\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -15799,12 +15799,8 @@
+ msgstr "Eroare de parametri\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"Numărul de serie al volumului este %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " Numărul de serie al volumului este %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -15819,8 +15815,8 @@
+ msgstr "Linia de comandă Wine"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
+-msgstr "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
++msgstr "Microsoft Windows [Version %1!S!]\n"
+ 
+ #: programs/cmd/cmd.rc:394
+ msgid "More? "
+@@ -15831,12 +15827,12 @@
+ msgstr "Șirul introdus este prea lung.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "Volumul în unitatea %1!c! este %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " Volumul în unitatea %1!c! este %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "Volumul în unitatea %1!c! nu are etichetă.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " Volumul în unitatea %1!c! nu are etichetă.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/ru.po
++++ b/po/ru.po
+@@ -15016,7 +15016,7 @@
+ msgstr "Удалить %1?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "Echo установлено в %1\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -15032,12 +15032,8 @@
+ msgstr "Неверный параметр\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"Серийный номер тома %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " Серийный номер тома %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -15052,8 +15048,8 @@
+ msgstr "Приглашение командной строки Wine"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
+-msgstr "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
++msgstr "Microsoft Windows [Version %1!S!]\n"
+ 
+ #: programs/cmd/cmd.rc:394
+ msgid "More? "
+@@ -15064,12 +15060,12 @@
+ msgstr "Введённая команда слишком длинная.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "Том на диске %1!c! имеет метку %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " Том на диске %1!c! имеет метку %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "Том на диске %1!c! не имеет метки.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " Том на диске %1!c! не имеет метки.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/si.po
++++ b/po/si.po
+@@ -14826,7 +14826,7 @@
+ msgstr "%1 මකන්නද?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "Echo is %1\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14842,12 +14842,8 @@
+ msgstr "පරාමිතියේ දෝෂයක්\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"පංගුවේ අන්රක්රමික අංකය %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " පංගුවේ අන්රක්රමික අංකය %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -14862,8 +14858,8 @@
+ msgstr "Wine විධාන ප්‍රේරකය"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
+-msgstr "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
++msgstr "Microsoft Windows [Version %1!S!]\n"
+ 
+ #: programs/cmd/cmd.rc:394
+ msgid "More? "
+@@ -14874,12 +14870,12 @@
+ msgstr "ආදාන පේලිය දිග වැඩි.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "ධාවකය %1!c! ඇතුලේ තියෙන වෙළුම %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " ධාවකය %1!c! ඇතුලේ තියෙන වෙළුම %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "ධාවකය %1!c! ඇතුලේ තියෙන වෙළුමට ලේබලයක් නැහැ.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " ධාවකය %1!c! ඇතුලේ තියෙන වෙළුමට ලේබලයක් නැහැ.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/sk.po
++++ b/po/sk.po
+@@ -15234,7 +15234,7 @@
+ "&Vymazať"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -15250,9 +15250,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:390
+@@ -15268,7 +15266,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:394
+@@ -15280,11 +15278,11 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
++msgid " Volume in drive %1!c! is %2\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
++msgid " Volume in drive %1!c! has no label.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+--- a/po/sl.po
++++ b/po/sl.po
+@@ -15961,7 +15961,7 @@
+ msgstr "Izbriši %1?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "Odmev je %1\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -15977,12 +15977,8 @@
+ msgstr "Napaka parametra\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"Zaporedna št. nosilca je %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " Zaporedna št. nosilca je %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -15997,7 +15993,7 @@
+ msgstr "Ukazni poziv Wine"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:394
+@@ -16009,12 +16005,12 @@
+ msgstr "Vhodna vrstica je predolga.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "Nosilec v pogonu %1!c! je %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " Nosilec v pogonu %1!c! je %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "Nosilec v pogonu %1!c! nima oznake.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " Nosilec v pogonu %1!c! nima oznake.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/sr_RS@cyrillic.po
++++ b/po/sr_RS@cyrillic.po
+@@ -15260,7 +15260,7 @@
+ msgstr "&Избриши"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -15276,9 +15276,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:390
+@@ -15294,7 +15292,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:394
+@@ -15306,11 +15304,11 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
++msgid " Volume in drive %1!c! is %2\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
++msgid " Volume in drive %1!c! has no label.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+--- a/po/sr_RS@latin.po
++++ b/po/sr_RS@latin.po
+@@ -15407,7 +15407,7 @@
+ msgstr "&Izbriši"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -15423,9 +15423,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:390
+@@ -15441,7 +15439,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:394
+@@ -15453,11 +15451,11 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
++msgid " Volume in drive %1!c! is %2\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
++msgid " Volume in drive %1!c! has no label.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+--- a/po/sv.po
++++ b/po/sv.po
+@@ -15658,7 +15658,7 @@
+ msgstr "Ta bort %1?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "Ekot är %1\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -15674,12 +15674,8 @@
+ msgstr "Parameterfel\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"Diskvolymens serienummer är %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " Diskvolymens serienummer är %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -15694,8 +15690,8 @@
+ msgstr "Wine kommandoprompt"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
+-msgstr "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
++msgstr "Microsoft Windows [Version %1!S!]\n"
+ 
+ #: programs/cmd/cmd.rc:394
+ msgid "More? "
+@@ -15706,12 +15702,12 @@
+ msgstr "Inmatningen är för lång.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "Volymen i enhet %1!c! är %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " Volymen i enhet %1!c! är %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "Volymen i enhet %1!c! har ingen etikett.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " Volymen i enhet %1!c! har ingen etikett.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/ta.po
++++ b/po/ta.po
+@@ -14169,7 +14169,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14185,9 +14185,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:390
+@@ -14203,7 +14201,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:394
+@@ -14215,11 +14213,11 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
++msgid " Volume in drive %1!c! is %2\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
++msgid " Volume in drive %1!c! has no label.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+--- a/po/te.po
++++ b/po/te.po
+@@ -14157,7 +14157,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14173,9 +14173,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:390
+@@ -14191,7 +14189,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:394
+@@ -14203,11 +14201,11 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
++msgid " Volume in drive %1!c! is %2\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
++msgid " Volume in drive %1!c! has no label.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+--- a/po/th.po
++++ b/po/th.po
+@@ -14720,7 +14720,7 @@
+ msgstr "ลบ\tDel"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14736,9 +14736,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:390
+@@ -14754,7 +14752,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:394
+@@ -14766,11 +14764,11 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
++msgid " Volume in drive %1!c! is %2\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
++msgid " Volume in drive %1!c! has no label.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+--- a/po/tr.po
++++ b/po/tr.po
+@@ -14753,7 +14753,7 @@
+ msgstr "%1 sil ?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "Çıktı %1\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14769,12 +14769,8 @@
+ msgstr "Parametre hatası\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"Birim Seri Numarası %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " Birim Seri Numarası %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -14789,8 +14785,8 @@
+ msgstr "Wine Komut İstemi"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
+-msgstr "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
++msgstr "Microsoft Windows [Version %1!S!]\n"
+ 
+ #: programs/cmd/cmd.rc:394
+ msgid "More? "
+@@ -14801,12 +14797,12 @@
+ msgstr "Girdi satırı çok uzun.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "%1!c! sürücüsündeki birim %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " %1!c! sürücüsündeki birim %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "%1!c! sürücüsündeki birimin etiketi yok.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " %1!c! sürücüsündeki birimin etiketi yok.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -15024,7 +15024,7 @@
+ msgstr "Видалити %1?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "Echo зараз %1\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -15040,12 +15040,8 @@
+ msgstr "Помилка параметру\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"Серійний номер диску: %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " Серійний номер диску: %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -15060,8 +15056,8 @@
+ msgstr "Командний рядок Wine"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
+-msgstr "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
++msgstr "Microsoft Windows [Version %1!S!]\n"
+ 
+ #: programs/cmd/cmd.rc:394
+ msgid "More? "
+@@ -15072,12 +15068,12 @@
+ msgstr "Введений рядок задовгий.\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "Том в приводі %1!c! : %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " Том в приводі %1!c! : %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "Том в приводі %1!c! не має мітки.\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " Том в приводі %1!c! не має мітки.\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/wa.po
++++ b/po/wa.po
+@@ -14617,7 +14617,7 @@
+ msgstr "&Rafacer\tDel"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14633,9 +14633,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:390
+@@ -14651,7 +14649,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:394
+@@ -14663,11 +14661,11 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
++msgid " Volume in drive %1!c! is %2\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
++msgid " Volume in drive %1!c! has no label.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+--- a/po/wine.pot
++++ b/po/wine.pot
+@@ -14071,7 +14071,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14087,9 +14087,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:390
+@@ -14105,7 +14103,7 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:394
+@@ -14117,11 +14115,11 @@
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
++msgid " Volume in drive %1!c! is %2\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
++msgid " Volume in drive %1!c! has no label.\n"
+ msgstr ""
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+--- a/po/zh_CN.po
++++ b/po/zh_CN.po
+@@ -14486,7 +14486,7 @@
+ msgstr "删除 %1?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "Echo 处于 %1 状态\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14502,12 +14502,8 @@
+ msgstr "参数错误\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"卷的序列号是 %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " 卷的序列号是 %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -14522,8 +14518,8 @@
+ msgstr "Wine 命令提示符"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
+-msgstr "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
++msgstr "Microsoft Windows [版本 %1!S!]\n"
+ 
+ #: programs/cmd/cmd.rc:394
+ msgid "More? "
+@@ -14534,12 +14530,12 @@
+ msgstr "输入过长。\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "驱动器 %1!c! 的卷标为 %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " 驱动器 %1!c! 的卷标为 %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "驱动器 %1!c! 没有卷标。\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " 驱动器 %1!c! 没有卷标。\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"
+--- a/po/zh_TW.po
++++ b/po/zh_TW.po
+@@ -14616,7 +14616,7 @@
+ msgstr "刪除 %1?"
+ 
+ #: programs/cmd/cmd.rc:385
+-msgid "Echo is %1\n"
++msgid "ECHO is %1.\n"
+ msgstr "回應為 %1\n"
+ 
+ #: programs/cmd/cmd.rc:386
+@@ -14632,12 +14632,8 @@
+ msgstr "參數錯誤\n"
+ 
+ #: programs/cmd/cmd.rc:389
+-msgid ""
+-"Volume Serial Number is %1!04x!-%2!04x!\n"
+-"\n"
+-msgstr ""
+-"磁碟區序號是 %1!04x!-%2!04x!\n"
+-"\n"
++msgid " Volume Serial Number is %1!04X!-%2!04X!\n"
++msgstr " 磁碟區序號是 %1!04X!-%2!04X!\n"
+ 
+ #: programs/cmd/cmd.rc:390
+ msgid "Volume label (11 characters, <Enter> for none)?"
+@@ -14652,8 +14648,8 @@
+ msgstr "Wine 命令提示字元"
+ 
+ #: programs/cmd/cmd.rc:393
+-msgid "Microsoft Windows %1!S!\n"
+-msgstr "Microsoft Windows %1!S!\n"
++msgid "Microsoft Windows [Version %1!S!]\n"
++msgstr "Microsoft Windows [版本 %1!S!]\n"
+ 
+ #: programs/cmd/cmd.rc:394
+ msgid "More? "
+@@ -14664,12 +14660,12 @@
+ msgstr "輸入列太長。\n"
+ 
+ #: programs/cmd/cmd.rc:396
+-msgid "Volume in drive %1!c! is %2\n"
+-msgstr "位於儲存裝置 %1!c! 的磁碟區為 %2\n"
++msgid " Volume in drive %1!c! is %2\n"
++msgstr " 位於儲存裝置 %1!c! 的磁碟區為 %2\n"
+ 
+ #: programs/cmd/cmd.rc:397
+-msgid "Volume in drive %1!c! has no label.\n"
+-msgstr "位於儲存裝置 %1!c! 的磁碟區沒有任何標籤。\n"
++msgid " Volume in drive %1!c! has no label.\n"
++msgstr " 位於儲存裝置 %1!c! 的磁碟區沒有任何標籤。\n"
+ 
+ #: programs/cmd/cmd.rc:398 programs/reg/reg.rc:129
+ msgid " (Yes|No)"

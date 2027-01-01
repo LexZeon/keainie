@@ -1,0 +1,28 @@
+none set 00000000   stream 3798 at 0
+  1 frames  frame 00000000 format 87 alpha 2 dpi 96.00 96.00 64x64 oriented 64x64
+quality .1 set 00000000   stream 1264 at 0
+  1 frames  frame 00000000 format 87 alpha 2 dpi 96.00 96.00 64x64 oriented 64x64
+quality 1 set 00000000   stream 7908 at 0
+  1 frames  frame 00000000 format 87 alpha 2 dpi 96.00 96.00 64x64 oriented 64x64
+quality 2  status 3 code 88982f05 results 88982f05 null
+quality as u32  status 3 code 88982f8e results 88982f8e null
+subsampling set 00000000   stream 6211 at 0
+  1 frames  frame 00000000 format 87 alpha 2 dpi 96.00 96.00 64x64 oriented 64x64
+unknown  status 3 code 80004005 results 80004005 null
+lower case  status 3 code 80004005 results 80004005 null
+png none set 00000000   stream 547 at 0
+  1 frames  frame 00000000 format 87 alpha 1 dpi 95.99 95.99 64x64 oriented 64x64
+png interlace set 00000000   stream 849 at 0
+  1 frames  frame 00000000 format 87 alpha 1 dpi 95.99 95.99 64x64 oriented 64x64
+png filter set 00000000   stream 2691 at 0
+  1 frames  frame 00000000 format 87 alpha 1 dpi 95.99 95.99 64x64 oriented 64x64
+png quality  status 3 code 80004005 results 80004005 null
+tiff none set 00000000   stream 1768 at 0
+  1 frames  frame 00000000 format 87 alpha 1 dpi 96.00 96.00 64x64 oriented 64x64
+tiff raw set 00000000   stream 16618 at 0
+  1 frames  frame 00000000 format 87 alpha 1 dpi 96.00 96.00 64x64 oriented 64x64
+bmp v5 set 00000000   stream 16534 at 0
+  1 frames  frame 00000000 format 87 alpha 1 dpi 96.01 96.01 64x64 oriented 64x64
+bmp none set 00000000   stream 16438 at 0
+  1 frames  frame 00000000 format 87 alpha 2 dpi 96.01 96.01 64x64 oriented 64x64
+end

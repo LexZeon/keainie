@@ -1,0 +1,248 @@
+-- dir /on /b
+.dot\r\n
+a.txt\r\n
+B.TXT\r\n
+empty\r\n
+long name here.doc\r\n
+noext\r\n
+one\r\n
+ro.txt\r\n
+two files\r\n
+code 0
+-- dir /o-n /b
+two files\r\n
+ro.txt\r\n
+one\r\n
+noext\r\n
+long name here.doc\r\n
+empty\r\n
+B.TXT\r\n
+a.txt\r\n
+.dot\r\n
+code 0
+-- dir /os /b
+one\r\n
+long name here.doc\r\n
+empty\r\n
+two files\r\n
+.dot\r\n
+a.txt\r\n
+ro.txt\r\n
+noext\r\n
+B.TXT\r\n
+code 0
+-- dir /o-s /b
+B.TXT\r\n
+noext\r\n
+ro.txt\r\n
+a.txt\r\n
+.dot\r\n
+long name here.doc\r\n
+empty\r\n
+one\r\n
+two files\r\n
+code 0
+-- dir /oe /b
+one\r\n
+noext\r\n
+empty\r\n
+two files\r\n
+long name here.doc\r\n
+.dot\r\n
+ro.txt\r\n
+a.txt\r\n
+B.TXT\r\n
+code 0
+-- dir /o-e /b
+B.TXT\r\n
+a.txt\r\n
+ro.txt\r\n
+.dot\r\n
+long name here.doc\r\n
+empty\r\n
+noext\r\n
+one\r\n
+two files\r\n
+code 0
+-- dir /od /b
+long name here.doc\r\n
+a.txt\r\n
+B.TXT\r\n
+noext\r\n
+.dot\r\n
+ro.txt\r\n
+one\r\n
+two files\r\n
+empty\r\n
+code 0
+-- dir /o-d /b
+empty\r\n
+two files\r\n
+one\r\n
+ro.txt\r\n
+.dot\r\n
+noext\r\n
+B.TXT\r\n
+a.txt\r\n
+long name here.doc\r\n
+code 0
+-- dir /og /b
+one\r\n
+empty\r\n
+two files\r\n
+long name here.doc\r\n
+noext\r\n
+.dot\r\n
+ro.txt\r\n
+a.txt\r\n
+B.TXT\r\n
+code 0
+-- dir /o-g /b
+noext\r\n
+.dot\r\n
+a.txt\r\n
+B.TXT\r\n
+long name here.doc\r\n
+ro.txt\r\n
+empty\r\n
+one\r\n
+two files\r\n
+code 0
+-- dir /ogn /b
+empty\r\n
+one\r\n
+two files\r\n
+.dot\r\n
+a.txt\r\n
+B.TXT\r\n
+long name here.doc\r\n
+noext\r\n
+ro.txt\r\n
+code 0
+-- dir /og-s /b
+one\r\n
+empty\r\n
+two files\r\n
+B.TXT\r\n
+noext\r\n
+ro.txt\r\n
+a.txt\r\n
+.dot\r\n
+long name here.doc\r\n
+code 0
+-- dir /o /b
+empty\r\n
+one\r\n
+two files\r\n
+.dot\r\n
+a.txt\r\n
+B.TXT\r\n
+long name here.doc\r\n
+noext\r\n
+ro.txt\r\n
+code 0
+-- dir /oen /b
+empty\r\n
+noext\r\n
+one\r\n
+two files\r\n
+long name here.doc\r\n
+.dot\r\n
+a.txt\r\n
+B.TXT\r\n
+ro.txt\r\n
+code 0
+-- dir /w
+volume after a blank
+volume after a blank
+\r\n
+ Directory of <here>\r\n
+\r\n
+[.]                  [..]                 .dot\r\n
+a.txt                B.TXT                [empty]\r\n
+long name here.doc   noext                [one]\r\n
+ro.txt               [two files]          \r\n
+               6 File(s)      1,304,581 bytes\r\n
+[               5 Dir(s)] up to 39 bytes free
+code 0
+-- dir /w one
+volume after a blank
+volume after a blank
+\r\n
+ Directory of <here>\one\r\n
+\r\n
+[.]     [..]    [deep]  x.txt   \r\n
+               1 File(s)             12 bytes\r\n
+[               3 Dir(s)] up to 39 bytes free
+code 0
+-- dir /d
+volume after a blank
+volume after a blank
+\r\n
+ Directory of <here>\r\n
+\r\n
+[.]                  B.TXT                [one]\r\n
+[..]                 [empty]              ro.txt\r\n
+.dot                 long name here.doc   [two files]\r\n
+a.txt                noext                \r\n
+               6 File(s)      1,304,581 bytes\r\n
+[               5 Dir(s)] up to 39 bytes free
+code 0
+-- dir /w /b
+.dot\r\n
+a.txt\r\n
+B.TXT\r\n
+empty\r\n
+long name here.doc\r\n
+noext\r\n
+one\r\n
+ro.txt\r\n
+two files\r\n
+code 0
+-- dir /w a.txt
+volume after a blank
+volume after a blank
+\r\n
+ Directory of <here>\r\n
+\r\n
+a.txt   \r\n
+               1 File(s)              5 bytes\r\n
+[               0 Dir(s)] up to 39 bytes free
+code 0
+-- dir /w /s
+volume after a blank
+volume after a blank
+\r\n
+ Directory of <here>\r\n
+\r\n
+[.]                  [..]                 .dot\r\n
+a.txt                B.TXT                [empty]\r\n
+long name here.doc   noext                [one]\r\n
+ro.txt               [two files]          \r\n
+               6 File(s)      1,304,581 bytes\r\n
+\r\n
+ Directory of <here>\empty\r\n
+\r\n
+[.]  [..] \r\n
+               0 File(s)              0 bytes\r\n
+\r\n
+ Directory of <here>\one\r\n
+\r\n
+[.]     [..]    [deep]  x.txt   \r\n
+               1 File(s)             12 bytes\r\n
+\r\n
+ Directory of <here>\one\deep\r\n
+\r\n
+[.]     [..]    y.txt   \r\n
+               1 File(s)          1,000 bytes\r\n
+\r\n
+ Directory of <here>\two files\r\n
+\r\n
+[.]   [..]  z.c   \r\n
+               1 File(s)              3 bytes\r\n
+\r\n
+     Total Files Listed:\r\n
+               9 File(s)      1,305,596 bytes\r\n
+[              14 Dir(s)] up to 39 bytes free
+code 0
+end

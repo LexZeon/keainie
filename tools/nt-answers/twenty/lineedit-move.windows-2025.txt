@@ -1,0 +1,101 @@
+-- 宽 120
+-- 开头的模式 1f7
+## abc<left><left>X<left><right><right><right><right><right>Y
+字	P>abc @5,0 高25
+left	P>abc @4,0 高25
+left	P>abc @3,0 高25
+字	P>aXbc @4,0 高25
+left	P>aXbc @3,0 高25
+right	P>aXbc @4,0 高25
+right	P>aXbc @5,0 高25
+right	P>aXbc @6,0 高25
+right	P>aXbc @6,0 高25
+right	P>aXbc @6,0 高25
+字	P>aXbcY @7,0 高25
+补回车	P>aXbcY @0,1 高25
+读到 1 错0 7个 aXbcY\r\n
+## abc<home>X<home><home><left><end>Y<end><right>
+字	P>abc @5,0 高25
+home	P>abc @2,0 高25
+字	P>Xabc @3,0 高25
+home	P>Xabc @2,0 高25
+home	P>Xabc @2,0 高25
+left	P>Xabc @2,0 高25
+end	P>Xabc @6,0 高25
+字	P>XabcY @7,0 高25
+end	P>XabcY @7,0 高25
+right	P>XabcY @7,0 高25
+补回车	P>XabcY @0,1 高25
+读到 1 错0 7个 XabcY\r\n
+## one two  three.four (five)<cleft><cleft><cleft><cleft><cleft><cleft><cleft><cright><cright><cright><cright><cright><cright>Z
+字	P>one two  three.four (five) @28,0 高25
+cleft	P>one two  three.four (five) @22,0 高25
+cleft	P>one two  three.four (five) @11,0 高25
+cleft	P>one two  three.four (five) @6,0 高25
+cleft	P>one two  three.four (five) @2,0 高25
+cleft	P>one two  three.four (five) @2,0 高25
+cleft	P>one two  three.four (five) @2,0 高25
+cleft	P>one two  three.four (five) @2,0 高25
+cright	P>one two  three.four (five) @6,0 高25
+cright	P>one two  three.four (five) @11,0 高25
+cright	P>one two  three.four (five) @22,0 高25
+cright	P>one two  three.four (five) @28,0 高25
+cright	P>one two  three.four (five) @28,0 高25
+cright	P>one two  three.four (five) @28,0 高25
+字	P>one two  three.four (five)Z @29,0 高25
+补回车	P>one two  three.four (five)Z @0,1 高25
+读到 1 错0 29个 one two  three.four (five)Z\r\n
+##   lead a\b\c d-e=f,g;h/i"j k"<cleft><cleft><cleft><cleft><cleft><cleft><cleft><cleft><cleft><cleft>
+字	P>  lead a\b\c d-e=f,g;h/i"j k" @31,0 高25
+cleft	P>  lead a\b\c d-e=f,g;h/i"j k" @29,0 高25
+cleft	P>  lead a\b\c d-e=f,g;h/i"j k" @15,0 高25
+cleft	P>  lead a\b\c d-e=f,g;h/i"j k" @9,0 高25
+cleft	P>  lead a\b\c d-e=f,g;h/i"j k" @4,0 高25
+cleft	P>  lead a\b\c d-e=f,g;h/i"j k" @2,0 高25
+cleft	P>  lead a\b\c d-e=f,g;h/i"j k" @2,0 高25
+cleft	P>  lead a\b\c d-e=f,g;h/i"j k" @2,0 高25
+cleft	P>  lead a\b\c d-e=f,g;h/i"j k" @2,0 高25
+cleft	P>  lead a\b\c d-e=f,g;h/i"j k" @2,0 高25
+cleft	P>  lead a\b\c d-e=f,g;h/i"j k" @2,0 高25
+补回车	P>  lead a\b\c d-e=f,g;h/i"j k" @0,1 高25
+读到 1 错0 31个   lead a\b\c d-e=f,g;h/i"j k"\r\n
+##   lead a\b d-e=f,g<home><cright><cright><cright><cright><cright><cright><cright>
+字	P>  lead a\b d-e=f,g @20,0 高25
+home	P>  lead a\b d-e=f,g @2,0 高25
+cright	P>  lead a\b d-e=f,g @4,0 高25
+cright	P>  lead a\b d-e=f,g @9,0 高25
+cright	P>  lead a\b d-e=f,g @13,0 高25
+cright	P>  lead a\b d-e=f,g @20,0 高25
+cright	P>  lead a\b d-e=f,g, @21,0 高25
+cright	P>  lead a\b d-e=f,g,g @22,0 高25
+cright	P>  lead a\b d-e=f,g,g; @23,0 高25
+补回车	P>  lead a\b d-e=f,g,g; @0,1 高25
+读到 1 错0 23个   lead a\b d-e=f,g,g;\r\n
+## abcdef<left><left><enter>
+字	P>abcdef @8,0 高25
+left	P>abcdef @7,0 高25
+left	P>abcdef @6,0 高25
+enter	P>abcdef @0,1 高25
+读到 1 错0 8个 abcdef\r\n
+## abc<sleft>X<f10><nul>
+字	P>abc @5,0 高25
+sleft	P>abc @4,0 高25
+字	P>abXc @5,0 高25
+f10	P>abXc @5,0 高25
+nul	P>abXc @5,0 高25
+补回车	P>abXc @0,1 高25
+读到 1 错0 6个 abXc\r\n
+## <left><right><home><end><cleft><cright><del><bs><up><down>ok
+left	P> @2,0 高25
+right	P>a @3,0 高25
+home	P>a @2,0 高25
+end	P>a @3,0 高25
+cleft	P>a @2,0 高25
+cright	P>a @3,0 高25
+del	P>a @3,0 高25
+bs	P> @2,0 高25
+up	P>abXc @6,0 高25
+down	P>abXc @6,0 高25
+字	P>abXcok @8,0 高25
+补回车	P>abXcok @0,1 高25
+读到 1 错0 8个 abXcok\r\n

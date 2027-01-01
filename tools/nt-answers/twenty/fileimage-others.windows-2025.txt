@@ -1,0 +1,131 @@
+note.txt 16x16 标志0	0 16x16 32位 行64 DIB 有透明
+note.txt 32x32 标志0	0 32x32 32位 行128 DIB 有透明
+note.txt 48x48 标志0	0 48x48 32位 行192 DIB 有透明
+note.txt 64x64 标志0	0 64x64 32位 行256 DIB 有透明
+note.txt 96x96 标志0	0 96x96 32位 行384 DIB 有透明
+note.txt 128x128 标志0	0 128x128 32位 行512 DIB 有透明
+note.txt 256x256 标志0	0 256x256 32位 行1024 DIB 有透明
+note.txt 300x300 标志0	0 300x300 32位 行1200 DIB 有透明
+note.txt 64x64 标志1	0 64x64 32位 行256 DIB 有透明
+note.txt 64x64 标志2	0 64x64 32位 行256 DIB 有透明
+note.txt 64x64 标志4	0 64x64 32位 行256 DIB 有透明
+note.txt 64x64 标志5	0 64x64 32位 行256 DIB 有透明
+note.txt 64x64 标志8	8004b200 空
+note.txt 64x64 标志9	8004b200 空
+note.txt 64x64 标志10	0 64x64 32位 行256 DIB 有透明
+note.txt 64x64 标志20	0 64x64 32位 行256 DIB 有透明
+note.txt 64x64 标志21	0 64x64 32位 行256 DIB 有透明
+note.txt 64x64 标志40	0 64x64 32位 行256 DIB 有透明
+note.txt 64x64 标志80	0 64x64 32位 行256 DIB 没透明
+note.txt 64x64 标志100	0 64x64 32位 行256 DIB 有透明
+note.txt 64x64 标志108	8004b200 空
+note.txt 64x64 标志104	0 64x64 32位 行256 DIB 有透明
+note.txt 64x64 标志c	8000000a 空
+note.txt 64x64 标志200	0 64x64 32位 行256 DIB 有透明
+note.txt 64x64 标志28	8004b200 空
+nothing.zzq 16x16 标志0	0 16x16 32位 行64 DIB 有透明
+nothing.zzq 32x32 标志0	0 32x32 32位 行128 DIB 有透明
+nothing.zzq 48x48 标志0	0 48x48 32位 行192 DIB 有透明
+nothing.zzq 64x64 标志0	0 64x64 32位 行256 DIB 有透明
+nothing.zzq 96x96 标志0	0 96x96 32位 行384 DIB 有透明
+nothing.zzq 128x128 标志0	0 128x128 32位 行512 DIB 有透明
+nothing.zzq 256x256 标志0	0 256x256 32位 行1024 DIB 有透明
+nothing.zzq 300x300 标志0	0 300x300 32位 行1200 DIB 有透明
+nothing.zzq 64x64 标志1	0 64x64 32位 行256 DIB 有透明
+nothing.zzq 64x64 标志2	0 64x64 32位 行256 DIB 有透明
+nothing.zzq 64x64 标志4	0 64x64 32位 行256 DIB 有透明
+nothing.zzq 64x64 标志5	0 64x64 32位 行256 DIB 有透明
+nothing.zzq 64x64 标志8	8004b200 空
+nothing.zzq 64x64 标志9	8004b200 空
+nothing.zzq 64x64 标志10	0 64x64 32位 行256 DIB 有透明
+nothing.zzq 64x64 标志20	0 64x64 32位 行256 DIB 有透明
+nothing.zzq 64x64 标志21	0 64x64 32位 行256 DIB 有透明
+nothing.zzq 64x64 标志40	0 64x64 32位 行256 DIB 有透明
+nothing.zzq 64x64 标志80	0 64x64 32位 行256 DIB 没透明
+nothing.zzq 64x64 标志100	0 64x64 32位 行256 DIB 有透明
+nothing.zzq 64x64 标志108	8004b200 空
+nothing.zzq 64x64 标志104	0 64x64 32位 行256 DIB 有透明
+nothing.zzq 64x64 标志c	8000000a 空
+nothing.zzq 64x64 标志200	0 64x64 32位 行256 DIB 有透明
+nothing.zzq 64x64 标志28	8004b200 空
+broken.png 16x16 标志0	0 16x16 32位 行64 DIB 有透明
+broken.png 32x32 标志0	0 32x32 32位 行128 DIB 有透明
+broken.png 48x48 标志0	0 48x48 32位 行192 DIB 有透明
+broken.png 64x64 标志0	0 64x64 32位 行256 DIB 有透明
+broken.png 96x96 标志0	0 96x96 32位 行384 DIB 有透明
+broken.png 128x128 标志0	0 128x128 32位 行512 DIB 有透明
+broken.png 256x256 标志0	0 256x256 32位 行1024 DIB 有透明
+broken.png 300x300 标志0	0 300x300 32位 行1200 DIB 有透明
+broken.png 64x64 标志1	0 64x64 32位 行256 DIB 有透明
+broken.png 64x64 标志2	0 64x64 32位 行256 DIB 有透明
+broken.png 64x64 标志4	0 64x64 32位 行256 DIB 有透明
+broken.png 64x64 标志5	0 64x64 32位 行256 DIB 有透明
+broken.png 64x64 标志8	8004b200 空
+broken.png 64x64 标志9	8004b200 空
+broken.png 64x64 标志10	0 64x64 32位 行256 DIB 有透明
+broken.png 64x64 标志20	0 64x64 32位 行256 DIB 有透明
+broken.png 64x64 标志21	0 64x64 32位 行256 DIB 有透明
+broken.png 64x64 标志40	0 64x64 32位 行256 DIB 有透明
+broken.png 64x64 标志80	0 64x64 32位 行256 DIB 没透明
+broken.png 64x64 标志100	0 64x64 32位 行256 DIB 有透明
+broken.png 64x64 标志108	8004b200 空
+broken.png 64x64 标志104	0 64x64 32位 行256 DIB 有透明
+broken.png 64x64 标志c	8000000a 空
+broken.png 64x64 标志200	0 64x64 32位 行256 DIB 有透明
+broken.png 64x64 标志28	8004b200 空
+empty.jpg 16x16 标志0	0 16x16 32位 行64 DIB 有透明
+empty.jpg 32x32 标志0	0 32x32 32位 行128 DIB 有透明
+empty.jpg 48x48 标志0	0 48x48 32位 行192 DIB 有透明
+empty.jpg 64x64 标志0	0 64x64 32位 行256 DIB 有透明
+empty.jpg 96x96 标志0	0 96x96 32位 行384 DIB 有透明
+empty.jpg 128x128 标志0	0 128x128 32位 行512 DIB 有透明
+empty.jpg 256x256 标志0	0 256x256 32位 行1024 DIB 有透明
+empty.jpg 300x300 标志0	0 300x300 32位 行1200 DIB 有透明
+empty.jpg 64x64 标志1	0 64x64 32位 行256 DIB 有透明
+empty.jpg 64x64 标志2	0 64x64 32位 行256 DIB 有透明
+empty.jpg 64x64 标志4	0 64x64 32位 行256 DIB 有透明
+empty.jpg 64x64 标志5	0 64x64 32位 行256 DIB 有透明
+empty.jpg 64x64 标志8	8004b200 空
+empty.jpg 64x64 标志9	8004b200 空
+empty.jpg 64x64 标志10	0 64x64 32位 行256 DIB 有透明
+empty.jpg 64x64 标志20	0 64x64 32位 行256 DIB 有透明
+empty.jpg 64x64 标志21	0 64x64 32位 行256 DIB 有透明
+empty.jpg 64x64 标志40	0 64x64 32位 行256 DIB 有透明
+empty.jpg 64x64 标志80	0 64x64 32位 行256 DIB 没透明
+empty.jpg 64x64 标志100	0 64x64 32位 行256 DIB 有透明
+empty.jpg 64x64 标志108	8004b200 空
+empty.jpg 64x64 标志104	0 64x64 32位 行256 DIB 有透明
+empty.jpg 64x64 标志c	8000000a 空
+empty.jpg 64x64 标志200	0 64x64 32位 行256 DIB 有透明
+empty.jpg 64x64 标志28	8004b200 空
+folder 16x16 标志0	0 16x16 32位 行64 DIB 有透明
+folder 32x32 标志0	0 32x32 32位 行128 DIB 有透明
+folder 48x48 标志0	0 48x48 32位 行192 DIB 有透明
+folder 64x64 标志0	0 64x64 32位 行256 DIB 有透明
+folder 96x96 标志0	0 96x96 32位 行384 DIB 有透明
+folder 128x128 标志0	0 128x128 32位 行512 DIB 有透明
+folder 256x256 标志0	0 256x256 32位 行1024 DIB 有透明
+folder 300x300 标志0	0 300x300 32位 行1200 DIB 有透明
+folder 64x64 标志1	0 64x64 32位 行256 DIB 有透明
+folder 64x64 标志2	0 64x64 32位 行256 DIB 有透明
+folder 64x64 标志4	0 64x64 32位 行256 DIB 有透明
+folder 64x64 标志5	0 64x64 32位 行256 DIB 有透明
+folder 64x64 标志8	8004b200 空
+folder 64x64 标志9	8004b200 空
+folder 64x64 标志10	0 64x64 32位 行256 DIB 有透明
+folder 64x64 标志20	0 64x64 32位 行256 DIB 有透明
+folder 64x64 标志21	0 64x64 32位 行256 DIB 有透明
+folder 64x64 标志40	0 64x64 32位 行256 DIB 有透明
+folder 64x64 标志80	0 64x64 32位 行256 DIB 没透明
+folder 64x64 标志100	0 64x64 32位 行256 DIB 有透明
+folder 64x64 标志108	8004b200 空
+folder 64x64 标志104	0 64x64 32位 行256 DIB 有透明
+folder 64x64 标志c	8000000a 空
+folder 64x64 标志200	0 64x64 32位 行256 DIB 有透明
+folder 64x64 标志28	8004b200 空
+盘 64x64 标志0	0 64x64 32位 行256 DIB 有透明
+盘 64x64 标志8	8004b200 空
+exe 64x64 标志0	0 64x64 32位 行256 DIB 有透明
+exe 64x64 标志8	8004b200 空
+exe 20x20 标志4	0 20x20 32位 行80 DIB 有透明
+电脑 64x64 标志0	0 64x64 32位 行256 DIB 有透明

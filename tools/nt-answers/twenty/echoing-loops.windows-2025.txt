@@ -1,0 +1,299 @@
+[for /f %%a in ("") do echo ran] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>for /F %a in ("") do echo ran \r\n
+code 1
+[for /f %%a in ("") do echo ran
+echo [%errorlevel%]] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>for /F %a in ("") do echo ran \r\n
+\r\n
+#>echo [0] \r\n
+[0]\r\n
+code 0
+[(for /f %%a in ("") do echo ran) || echo none] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>(for /F %a in ("") do echo ran )  || echo none \r\n
+none\r\n
+code 0
+[(for /f "eol=x" %%a in ("xy") do echo ran) || echo none] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>(for /F "eol=x" %a in ("xy") do echo ran )  || echo none \r\n
+none\r\n
+code 0
+[(for /f "skip=9" %%a in (say.cmd) do echo ran) || echo none] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>(for /F "skip=9" %a in (say.cmd) do echo ran )  || echo none \r\n
+none\r\n
+code 0
+[(for /f %%a in ('rem') do echo ran) || echo none [%errorlevel%]] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>(for /F %a in ('rem') do echo ran )  || echo none [0] \r\n
+none [0]\r\n
+code 0
+[(for /f %%a in ("b") do verify bad 2>nul) || echo bad] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>(for /F %a in ("b") do verify bad  2>nul )  || echo bad \r\n
+\r\n
+#>verify bad  2>nul \r\n
+bad\r\n
+code 0
+[(for /f %%a in ("b") do echo ran) || echo bad] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>(for /F %a in ("b") do echo ran )  || echo bad \r\n
+\r\n
+#>echo ran \r\n
+ran\r\n
+code 0
+[(for %%a in () do echo ran) || echo none] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>(for %a in ((null)) do echo ran )  || echo none \r\n
+code 0
+[(for /l %%a in (2,1,1) do echo ran) || echo none] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>(for /L %a in (2 1 1) do echo ran )  || echo none \r\n
+code 0
+[(for /f %%a in (nofile) do echo ran) || echo none] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>(for /F %a in (nofile) do echo ran )  || echo none \r\n
+none\r\n
+code 0
+[verify bad 2>nul
+for /f %%a in ("b") do rem
+echo [%errorlevel%]] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>verify bad  2>nul \r\n
+\r\n
+#>for /F %a in ("b") do rem\r\n
+\r\n
+#>rem\r\n
+\r\n
+#>echo [1] \r\n
+[1]\r\n
+code 0
+[echo a>x1.txt>x2.txt
+type x1.txt
+type x2.txt] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>echo a 1>x2.txt \r\n
+\r\n
+#>type x1.txt \r\n
+\r\n
+#>type x2.txt \r\n
+a\r\n
+code 0
+[echo a>x3.txt2>x4.txt
+dir /b x3*
+dir /b x4*] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>echo a 1>x4.txt \r\n
+\r\n
+#>dir /b x3* \r\n
+\r\n
+#>dir /b x4* \r\n
+x4.txt\r\n
+code 0
+[echo a>"x 5.txt"
+type "x 5.txt"] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>echo a 1>"x 5.txt" \r\n
+\r\n
+#>type "x 5.txt" \r\n
+a\r\n
+code 0
+[echo a>"x>6.txt" 2>nul
+echo [%errorlevel%]] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>echo a 1>"x>6.txt" 2>nul \r\n
+\r\n
+#>echo [0] \r\n
+[0]\r\n
+code 0
+[(echo b>"x 7.txt")|sort
+type "x 7.txt"] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>(echo b 1>"x 7.txt" )  | sort\r\n
+\r\n
+#>type "x 7.txt" \r\n
+b  \r\n
+code 0
+[sort<say.cmd>x8.txt
+type x8.txt] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>sort0<say.cmd 1>x8.txt \r\n
+\r\n
+#>type x8.txt \r\n
+sort<say.cmd>x8.txt\r\n
+type x8.txt\r\n
+code 0
+[echo a 2>&1>x9.txt
+type x9.txt] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>echo a  2>&1 1>x9.txt \r\n
+\r\n
+#>type x9.txt \r\n
+a \r\n
+code 0
+[>xa.txt echo a
+type xa.txt] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>echo a 1>xa.txt \r\n
+\r\n
+#>type xa.txt \r\n
+a\r\n
+code 0
+[>xb.txt<nul echo a
+type xb.txt] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>echo a 1>xb.txt 0<nul \r\n
+\r\n
+#>type xb.txt \r\n
+a\r\n
+code 0
+[echo a>xc.txt&echo b>>xc.txt
+type xc.txt] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>echo a 1>xc.txt  & echo b 1>>xc.txt \r\n
+\r\n
+#>type xc.txt \r\n
+a\r\n
+b\r\n
+code 0
+[echo a1>xd.txt
+type xd.txt] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>echo a1 1>xd.txt \r\n
+\r\n
+#>type xd.txt \r\n
+a1\r\n
+code 0
+[echo a 1>xe.txt
+type xe.txt] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>echo a  1>xe.txt \r\n
+\r\n
+#>type xe.txt \r\n
+a \r\n
+code 0
+[if] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>if\r\n
+code 255
+[if 1==1] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>if 1==1\r\n
+code 255
+[for] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>for\r\n
+code 255
+[for %%a] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>for %a\r\n
+code 255
+[for %%a in] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>for %a in\r\n
+code 255
+[)] -- cmd /d /c say.cmd 2>nul  < 
+
+code 0
+[) x
+echo after] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>echo after \r\n
+after\r\n
+code 0
+[& echo a] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>& echo a\r\n
+code 255
+[&& echo a] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>&& echo a\r\n
+code 255
+[| sort] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>| sort\r\n
+code 255
+[echo a |] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>echo a |\r\n
+code 255
+[echo a &&] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>echo a &&\r\n
+code 255
+[echo a >] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>echo a >\r\n
+code 255
+[echo a
+if 1==
+echo after] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>echo a \r\n
+a\r\n
+\r\n
+#>if 1==\r\n
+code 255
+[(echo a] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>
+code 255
+[(rem a)
+echo b
+)] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>(\r\n
+rem a)  \r\n
+ echo b \r\n
+) \r\n
+b\r\n
+code 0
+[(rem)
+)] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>(rem) ) \r\n
+code 0
+[(echo a) b] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>(echo a) b\r\n
+code 255
+[()] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>()\r\n
+code 255
+[(
+)] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>)\r\n
+code 255
+[if 1==1 (] -- cmd /d /c say.cmd 2>nul  < 
+
+code 0
+[@if] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>@if\r\n
+code 255
+[@echo off
+if
+echo after] -- cmd /d /c say.cmd 2>nul  < 
+
+code 255
+[else] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>else\r\n
+code 1
+[if 1==1 else] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>if 1 == 1 else\r\n
+code 1
+[for /z %%a in (1) do echo a] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>for /z %a in (1) do echo a\r\n
+code 255
+[(echo a) else echo b] -- cmd /d /c say.cmd 2>nul  < 
+\r\n
+#>(echo a) else echo b\r\n
+code 255
+end

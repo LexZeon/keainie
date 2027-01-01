@@ -1,0 +1,440 @@
+From: Keainie contributors
+Subject: [PATCH] wintypes：记录异步操作来龙去脉的 AsyncCausalityTracer
+
+.NET 和 C++ 的异步库每开一个操作都可能报给它。没有人在听时每个方法答 S_OK（twenty/sensors.cpp 的 trace 段）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/wintypes/Makefile.in
++++ b/dlls/wintypes/Makefile.in
+@@ -4,6 +4,7 @@
+ 
+ SOURCES = \
+ 	buffer.c \
++	causality.c \
+ 	classes.idl \
+ 	main.c \
+ 	map.c \
+--- /dev/null
++++ b/dlls/wintypes/causality.c
+@@ -0,0 +1,245 @@
++/*
++ * Copyright 2026 Keainie contributors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* Windows.Foundation.Diagnostics.AsyncCausalityTracer: libraries tell it where their asynchronous operations come from,
++ * for a profiler to read. Nobody reads here, and it says so; the arguments are looked at all the same. What it answers was
++ * asked of Windows Server 2022 and 2025: tools/nt-answers/twenty/sensors.cpp, "trace". */
++
++#include "private.h"
++#include "initguid.h"
++#define WIDL_using_Windows_Foundation_Diagnostics
++#include "windows.foundation.diagnostics.h"
++
++#include "wine/list.h"
++
++/* Both objects live as long as the library does. */
++static HRESULT static_query( void *first, void *second, const GUID *second_iid, REFIID iid, void **out )
++{
++    if (IsEqualGUID( iid, second_iid )) *out = second;
++    else if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) || IsEqualGUID( iid, &IID_IAgileObject )) *out = first;
++    else *out = NULL;
++    return *out ? S_OK : E_NOINTERFACE;
++}
++
++static HRESULT one_iid( const GUID *iid, ULONG *count, IID **iids )
++{
++    *count = 0;
++    if (!(*iids = CoTaskMemAlloc( sizeof(**iids) ))) return E_OUTOFMEMORY;
++    **iids = *iid;
++    *count = 1;
++    return S_OK;
++}
++
++static HRESULT WINAPI args_QueryInterface( ITracingStatusChangedEventArgs *iface, REFIID iid, void **out )
++{
++    return static_query( iface, iface, &IID_ITracingStatusChangedEventArgs, iid, out );
++}
++
++static ULONG WINAPI args_AddRef( ITracingStatusChangedEventArgs *iface ) { return 2; }
++static ULONG WINAPI args_Release( ITracingStatusChangedEventArgs *iface ) { return 1; }
++
++static HRESULT WINAPI args_GetIids( ITracingStatusChangedEventArgs *iface, ULONG *count, IID **iids )
++{
++    return one_iid( &IID_ITracingStatusChangedEventArgs, count, iids );
++}
++
++static HRESULT WINAPI args_GetRuntimeClassName( ITracingStatusChangedEventArgs *iface, HSTRING *name )
++{
++    static const WCHAR class[] = L"Windows.Foundation.Diagnostics.TracingStatusChangedEventArgs";
++    return WindowsCreateString( class, ARRAY_SIZE(class) - 1, name );
++}
++
++static HRESULT WINAPI args_GetTrustLevel( ITracingStatusChangedEventArgs *iface, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI args_get_Enabled( ITracingStatusChangedEventArgs *iface, boolean *value )
++{
++    *value = FALSE;
++    return S_OK;
++}
++
++static HRESULT WINAPI args_get_TraceLevel( ITracingStatusChangedEventArgs *iface, CausalityTraceLevel *value )
++{
++    *value = CausalityTraceLevel_Required;
++    return S_OK;
++}
++
++static const ITracingStatusChangedEventArgsVtbl args_vtbl =
++{
++    args_QueryInterface, args_AddRef, args_Release, args_GetIids, args_GetRuntimeClassName, args_GetTrustLevel,
++    args_get_Enabled, args_get_TraceLevel,
++};
++static ITracingStatusChangedEventArgs not_tracing = { &args_vtbl };
++
++static BOOL known( CausalityTraceLevel level, CausalitySource source )
++{
++    return (UINT)level <= CausalityTraceLevel_Verbose && (UINT)source <= CausalitySource_System;
++}
++
++static HRESULT WINAPI tracer_TraceOperationCreation( IAsyncCausalityTracerStatics *iface, CausalityTraceLevel level, CausalitySource source,
++        GUID platform, UINT64 operation, HSTRING name, UINT64 related )
++{
++    return known( level, source ) ? S_OK : E_INVALIDARG;
++}
++
++static HRESULT WINAPI tracer_TraceOperationCompletion( IAsyncCausalityTracerStatics *iface, CausalityTraceLevel level, CausalitySource source,
++        GUID platform, UINT64 operation, AsyncStatus status )
++{
++    return known( level, source ) && status >= Completed && status <= Error ? S_OK : E_INVALIDARG;
++}
++
++static HRESULT WINAPI tracer_TraceOperationRelation( IAsyncCausalityTracerStatics *iface, CausalityTraceLevel level, CausalitySource source,
++        GUID platform, UINT64 operation, CausalityRelation relation )
++{
++    return known( level, source ) && (UINT)relation <= CausalityRelation_Error ? S_OK : E_INVALIDARG;
++}
++
++static HRESULT WINAPI tracer_TraceSynchronousWorkStart( IAsyncCausalityTracerStatics *iface, CausalityTraceLevel level, CausalitySource source,
++        GUID platform, UINT64 operation, CausalitySynchronousWork work )
++{
++    return known( level, source ) && (UINT)work <= CausalitySynchronousWork_Execution ? S_OK : E_INVALIDARG;
++}
++
++static HRESULT WINAPI tracer_TraceSynchronousWorkCompletion( IAsyncCausalityTracerStatics *iface, CausalityTraceLevel level,
++        CausalitySource source, CausalitySynchronousWork work )
++{
++    return known( level, source ) && (UINT)work <= CausalitySynchronousWork_Execution ? S_OK : E_INVALIDARG;
++}
++
++/* Who listens is told at once how things are. They never change after that; the listener is held until it is taken off. */
++struct listener
++{
++    struct list entry;
++    INT64 token;
++    IEventHandler_TracingStatusChangedEventArgs *handler;
++};
++static struct list listeners = LIST_INIT( listeners );
++static SRWLOCK listeners_lock = SRWLOCK_INIT;
++
++static HRESULT WINAPI tracer_add_TracingStatusChanged( IAsyncCausalityTracerStatics *iface,
++        IEventHandler_TracingStatusChangedEventArgs *handler, EventRegistrationToken *token )
++{
++    static INT64 last;
++    struct listener *listener;
++
++    if (!handler) return E_INVALIDARG;
++    if (!(listener = malloc( sizeof(*listener) ))) return E_OUTOFMEMORY;
++    IEventHandler_TracingStatusChangedEventArgs_AddRef( (listener->handler = handler) );
++    AcquireSRWLockExclusive( &listeners_lock );
++    token->value = listener->token = ++last;
++    list_add_tail( &listeners, &listener->entry );
++    ReleaseSRWLockExclusive( &listeners_lock );
++    IEventHandler_TracingStatusChangedEventArgs_Invoke( handler, NULL, &not_tracing );
++    return S_OK;
++}
++
++static HRESULT WINAPI tracer_remove_TracingStatusChanged( IAsyncCausalityTracerStatics *iface, EventRegistrationToken token )
++{
++    struct listener *listener, *found = NULL;
++
++    AcquireSRWLockExclusive( &listeners_lock );
++    LIST_FOR_EACH_ENTRY( listener, &listeners, struct listener, entry )
++    {
++        if (listener->token != token.value) continue;
++        list_remove( &(found = listener)->entry );
++        break;
++    }
++    ReleaseSRWLockExclusive( &listeners_lock );
++    if (!found) return S_OK;
++    IEventHandler_TracingStatusChangedEventArgs_Release( found->handler );
++    free( found );
++    return S_OK;
++}
++
++static IActivationFactory tracer_factory;
++static IAsyncCausalityTracerStatics tracer_statics;
++
++static HRESULT WINAPI tracer_QueryInterface( IAsyncCausalityTracerStatics *iface, REFIID iid, void **out )
++{
++    if (IsEqualGUID( iid, &IID_IActivationFactory )) { *out = &tracer_factory; return S_OK; }
++    return static_query( &tracer_factory, &tracer_statics, &IID_IAsyncCausalityTracerStatics, iid, out );
++}
++
++static ULONG WINAPI tracer_AddRef( IAsyncCausalityTracerStatics *iface ) { return 2; }
++static ULONG WINAPI tracer_Release( IAsyncCausalityTracerStatics *iface ) { return 1; }
++
++static HRESULT WINAPI tracer_GetIids( IAsyncCausalityTracerStatics *iface, ULONG *count, IID **iids )
++{
++    return one_iid( &IID_IAsyncCausalityTracerStatics, count, iids );
++}
++
++static HRESULT WINAPI tracer_GetRuntimeClassName( IAsyncCausalityTracerStatics *iface, HSTRING *name )
++{
++    *name = NULL;
++    return E_ILLEGAL_METHOD_CALL;
++}
++
++static HRESULT WINAPI tracer_GetTrustLevel( IAsyncCausalityTracerStatics *iface, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static const IAsyncCausalityTracerStaticsVtbl tracer_vtbl =
++{
++    tracer_QueryInterface, tracer_AddRef, tracer_Release, tracer_GetIids, tracer_GetRuntimeClassName, tracer_GetTrustLevel,
++    tracer_TraceOperationCreation, tracer_TraceOperationCompletion, tracer_TraceOperationRelation,
++    tracer_TraceSynchronousWorkStart, tracer_TraceSynchronousWorkCompletion,
++    tracer_add_TracingStatusChanged, tracer_remove_TracingStatusChanged,
++};
++static IAsyncCausalityTracerStatics tracer_statics = { &tracer_vtbl };
++
++static HRESULT WINAPI factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    return tracer_QueryInterface( &tracer_statics, iid, out );
++}
++
++static ULONG WINAPI factory_AddRef( IActivationFactory *iface ) { return 2; }
++static ULONG WINAPI factory_Release( IActivationFactory *iface ) { return 1; }
++
++static HRESULT WINAPI factory_GetIids( IActivationFactory *iface, ULONG *count, IID **iids )
++{
++    return tracer_GetIids( &tracer_statics, count, iids );
++}
++
++static HRESULT WINAPI factory_GetRuntimeClassName( IActivationFactory *iface, HSTRING *name )
++{
++    return tracer_GetRuntimeClassName( &tracer_statics, name );
++}
++
++static HRESULT WINAPI factory_GetTrustLevel( IActivationFactory *iface, TrustLevel *level )
++{
++    return tracer_GetTrustLevel( &tracer_statics, level );
++}
++
++static HRESULT WINAPI factory_ActivateInstance( IActivationFactory *iface, IInspectable **out )
++{
++    *out = NULL;
++    return E_NOTIMPL;
++}
++
++static const IActivationFactoryVtbl factory_vtbl =
++{
++    factory_QueryInterface, factory_AddRef, factory_Release, factory_GetIids, factory_GetRuntimeClassName, factory_GetTrustLevel,
++    factory_ActivateInstance,
++};
++static IActivationFactory tracer_factory = { &factory_vtbl };
++IActivationFactory *causality_tracer_factory = &tracer_factory;
+--- a/dlls/wintypes/classes.idl
++++ b/dlls/wintypes/classes.idl
+@@ -22,6 +22,7 @@
+ #pragma winrt ns_prefix
+ 
+ import "windows.foundation.idl";
++import "windows.foundation.diagnostics.idl";
+ import "windows.foundation.metadata.idl";
+ import "windows.storage.streams.idl";
+ 
+@@ -31,6 +32,9 @@
+ namespace Windows.Foundation.Collections {
+     runtimeclass PropertySet;
+ }
++namespace Windows.Foundation.Diagnostics {
++    runtimeclass AsyncCausalityTracer;
++}
+ namespace Windows.Foundation.Metadata {
+     runtimeclass ApiInformation;
+ }
+--- a/dlls/wintypes/main.c
++++ b/dlls/wintypes/main.c
+@@ -311,6 +311,8 @@
+ 
+     if (!wcscmp(buffer, L"Windows.Foundation.Metadata.ApiInformation"))
+         IActivationFactory_AddRef((*factory = &api_information_statics.IActivationFactory_iface));
++    if (!wcscmp(buffer, L"Windows.Foundation.Diagnostics.AsyncCausalityTracer"))
++        IActivationFactory_AddRef((*factory = causality_tracer_factory));
+     if (!wcscmp(buffer, L"Windows.Foundation.PropertyValue"))
+         IActivationFactory_AddRef((*factory = property_value_factory));
+     if (!wcscmp(buffer, L"Windows.Foundation.Collections.PropertySet"))
+--- a/dlls/wintypes/private.h
++++ b/dlls/wintypes/private.h
+@@ -52,6 +52,7 @@
+ extern HRESULT multi_threaded_map_create( const struct map_iids *iids, IInspectable *outer, IInspectable **out );
+ 
+ extern IActivationFactory *buffer_activation_factory;
++extern IActivationFactory *causality_tracer_factory;
+ extern IActivationFactory *property_set_factory;
+ extern IActivationFactory *property_value_factory;
+ 
+--- /dev/null
++++ b/include/windows.foundation.diagnostics.idl
+@@ -0,0 +1,132 @@
++/*
++ * Copyright 2026 Keainie contributors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* Only the part that says where asynchronous operations came from. Read from the metadata Windows ships
++ * (tools/ask-windows/winmd.cpp). */
++
++#ifdef __WIDL__
++#pragma winrt ns_prefix
++#endif
++
++import "inspectable.idl";
++import "asyncinfo.idl";
++import "eventtoken.idl";
++import "windowscontracts.idl";
++import "windows.foundation.idl";
++
++namespace Windows.Foundation.Diagnostics {
++    typedef enum CausalityRelation CausalityRelation;
++    typedef enum CausalitySource CausalitySource;
++    typedef enum CausalitySynchronousWork CausalitySynchronousWork;
++    typedef enum CausalityTraceLevel CausalityTraceLevel;
++
++    interface IAsyncCausalityTracerStatics;
++    interface ITracingStatusChangedEventArgs;
++    runtimeclass AsyncCausalityTracer;
++    runtimeclass TracingStatusChangedEventArgs;
++
++    declare {
++        interface Windows.Foundation.EventHandler<Windows.Foundation.Diagnostics.TracingStatusChangedEventArgs *>;
++    }
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    enum CausalityRelation
++    {
++        AssignDelegate = 0,
++        Join = 1,
++        Choice = 2,
++        Cancel = 3,
++        Error = 4,
++    };
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    enum CausalitySource
++    {
++        Application = 0,
++        Library = 1,
++        System = 2,
++    };
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    enum CausalitySynchronousWork
++    {
++        CompletionNotification = 0,
++        ProgressNotification = 1,
++        Execution = 2,
++    };
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    enum CausalityTraceLevel
++    {
++        Required = 0,
++        Important = 1,
++        Verbose = 2,
++    };
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Foundation.Diagnostics.AsyncCausalityTracer),
++        uuid(50850b26-267e-451b-a890-ab6a370245ee)
++    ]
++    interface IAsyncCausalityTracerStatics : IInspectable
++    {
++        HRESULT TraceOperationCreation([in] Windows.Foundation.Diagnostics.CausalityTraceLevel level, [in] Windows.Foundation.Diagnostics.CausalitySource source,
++            [in] GUID platform, [in] UINT64 operation, [in] HSTRING name, [in] UINT64 related);
++        HRESULT TraceOperationCompletion([in] Windows.Foundation.Diagnostics.CausalityTraceLevel level, [in] Windows.Foundation.Diagnostics.CausalitySource source,
++            [in] GUID platform, [in] UINT64 operation, [in] AsyncStatus status);
++        HRESULT TraceOperationRelation([in] Windows.Foundation.Diagnostics.CausalityTraceLevel level, [in] Windows.Foundation.Diagnostics.CausalitySource source,
++            [in] GUID platform, [in] UINT64 operation, [in] Windows.Foundation.Diagnostics.CausalityRelation relation);
++        HRESULT TraceSynchronousWorkStart([in] Windows.Foundation.Diagnostics.CausalityTraceLevel level, [in] Windows.Foundation.Diagnostics.CausalitySource source,
++            [in] GUID platform, [in] UINT64 operation, [in] Windows.Foundation.Diagnostics.CausalitySynchronousWork work);
++        HRESULT TraceSynchronousWorkCompletion([in] Windows.Foundation.Diagnostics.CausalityTraceLevel level, [in] Windows.Foundation.Diagnostics.CausalitySource source,
++            [in] Windows.Foundation.Diagnostics.CausalitySynchronousWork work);
++        [eventadd] HRESULT TracingStatusChanged([in] Windows.Foundation.EventHandler<Windows.Foundation.Diagnostics.TracingStatusChangedEventArgs *> *handler,
++            [out, retval] EventRegistrationToken *token);
++        [eventremove] HRESULT TracingStatusChanged([in] EventRegistrationToken token);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Foundation.Diagnostics.TracingStatusChangedEventArgs),
++        uuid(410b7711-ff3b-477f-9c9a-d2efda302dc3)
++    ]
++    interface ITracingStatusChangedEventArgs : IInspectable
++    {
++        [propget] HRESULT Enabled([out, retval] boolean *value);
++        [propget] HRESULT TraceLevel([out, retval] Windows.Foundation.Diagnostics.CausalityTraceLevel *value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.Foundation.Diagnostics.IAsyncCausalityTracerStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        threading(both)
++    ]
++    runtimeclass AsyncCausalityTracer
++    {
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile)
++    ]
++    runtimeclass TracingStatusChangedEventArgs
++    {
++        [default] interface Windows.Foundation.Diagnostics.ITracingStatusChangedEventArgs;
++    }
++}

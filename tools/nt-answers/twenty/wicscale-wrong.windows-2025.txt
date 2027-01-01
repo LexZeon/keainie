@@ -1,0 +1,5 @@
+before size 88982f0c 9 9 dpi 88982f0c format 00000000 pixels 88982f0c palette 80070057
+nothing 80070057 no width 80070057 no height 80070057 mode 5 80070057 mode -1 00000000 right 88982f04 again 88982f04
+dpi 00000000 120 60 size 00000000 2 2
+outside 80070057 short row 80070057 short buffer 88982f8c null 80070057
+end

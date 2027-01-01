@@ -1,0 +1,8 @@
+new thread 1 started 0
+pause 00000000 counts 1 2
+pause 00000000 counts 1 2
+go on 00000000 counts 1 2
+started 0
+go on 00000000 started 1
+go on 00000000 ran 1 started 1
+end

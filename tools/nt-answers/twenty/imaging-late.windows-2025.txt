@@ -1,0 +1,181 @@
+png System.Photo.Orientation 0 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 95.99 95.99 3x2 oriented 2x3
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    1 found
+    System.Photo.Orientation 00000000 type 3 kind 3 6
+png System.Photo.Orientation 1 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 95.99 95.99 3x2 oriented 2x3
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    1 found
+    System.Photo.Orientation 00000000 type 3 kind 3 6
+png System.Photo.Orientation 2 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 95.99 95.99 2x3 oriented 3x2
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    1 found
+    System.Photo.Orientation 00000000 type 3 kind 3 6
+png /ifd/{ushort=274} 0 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 95.99 95.99 3x2 oriented 3x2
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    /ifd/{ushort=274} 8000000b none
+png /ifd/{ushort=274} 1 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 95.99 95.99 3x2 oriented 3x2
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    /ifd/{ushort=274} 8000000b none
+png /ifd/{ushort=274} 2 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 95.99 95.99 2x3 oriented 2x3
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    /ifd/{ushort=274} 8000000b none
+png /app1/ifd/{ushort=274} 0 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 95.99 95.99 3x2 oriented 3x2
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    /app1/ifd/{ushort=274} 8000000b none
+png /app1/ifd/{ushort=274} 1 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 95.99 95.99 3x2 oriented 3x2
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    /app1/ifd/{ushort=274} 8000000b none
+png /app1/ifd/{ushort=274} 2 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 95.99 95.99 2x3 oriented 2x3
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    /app1/ifd/{ushort=274} 8000000b none
+png System.Title 0 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 95.99 95.99 3x2 oriented 3x2
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    1 found
+    System.Title 00000000 type 12 kind 12 "words"
+png System.Title 1 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 95.99 95.99 3x2 oriented 3x2
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    1 found
+    System.Title 00000000 type 12 kind 12 "words"
+png System.Title 2 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 95.99 95.99 2x3 oriented 2x3
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    1 found
+    System.Title 00000000 type 12 kind 12 "words"
+tiff System.Photo.Orientation 0 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 96.00 96.00 3x2 oriented 2x3
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    1 found
+    System.Photo.Orientation 00000000 type 3 kind 3 6
+tiff System.Photo.Orientation 1 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 96.00 96.00 3x2 oriented 2x3
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    1 found
+    System.Photo.Orientation 00000000 type 3 kind 3 6
+tiff System.Photo.Orientation 2 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 96.00 96.00 2x3 oriented 3x2
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    1 found
+    System.Photo.Orientation 00000000 type 3 kind 3 6
+tiff /ifd/{ushort=274} 0 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 96.00 96.00 3x2 oriented 2x3
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    1 found
+    /ifd/{ushort=274} 00000000 type 3 kind 3 6
+tiff /ifd/{ushort=274} 1 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 96.00 96.00 3x2 oriented 2x3
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    1 found
+    /ifd/{ushort=274} 00000000 type 5 kind 5 6
+tiff /ifd/{ushort=274} 2 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 96.00 96.00 2x3 oriented 3x2
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    1 found
+    /ifd/{ushort=274} 00000000 type 3 kind 3 6
+tiff /app1/ifd/{ushort=274} 0 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 96.00 96.00 3x2 oriented 3x2
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    /app1/ifd/{ushort=274} 8000000b none
+tiff /app1/ifd/{ushort=274} 1 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 96.00 96.00 3x2 oriented 3x2
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    /app1/ifd/{ushort=274} 8000000b none
+tiff /app1/ifd/{ushort=274} 2 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 96.00 96.00 2x3 oriented 2x3
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    /app1/ifd/{ushort=274} 8000000b none
+tiff System.Title 0 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 96.00 96.00 3x2 oriented 3x2
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    1 found
+    System.Title 00000000 type 12 kind 12 "words"
+tiff System.Title 1 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 96.00 96.00 3x2 oriented 3x2
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    1 found
+    System.Title 00000000 type 12 kind 12 "words"
+tiff System.Title 2 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 96.00 96.00 2x3 oriented 2x3
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    1 found
+    System.Title 00000000 type 12 kind 12 "words"
+jpeg System.Photo.Orientation 0 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 2 dpi 96.00 96.00 3x2 oriented 2x3
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    1 found
+    System.Photo.Orientation 00000000 type 3 kind 3 6
+jpeg System.Photo.Orientation 1 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 2 dpi 96.00 96.00 3x2 oriented 2x3
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    1 found
+    System.Photo.Orientation 00000000 type 3 kind 3 6
+jpeg System.Photo.Orientation 2 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 2 dpi 96.00 96.00 2x3 oriented 3x2
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    1 found
+    System.Photo.Orientation 00000000 type 3 kind 3 6
+jpeg /ifd/{ushort=274} 0 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 2 dpi 96.00 96.00 3x2 oriented 3x2
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    /ifd/{ushort=274} 8000000b none
+jpeg /ifd/{ushort=274} 1 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 2 dpi 96.00 96.00 3x2 oriented 3x2
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    /ifd/{ushort=274} 8000000b none
+jpeg /ifd/{ushort=274} 2 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 2 dpi 96.00 96.00 2x3 oriented 2x3
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    /ifd/{ushort=274} 8000000b none
+jpeg /app1/ifd/{ushort=274} 0 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 2 dpi 96.00 96.00 3x2 oriented 2x3
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    1 found
+    /app1/ifd/{ushort=274} 00000000 type 3 kind 3 6
+jpeg /app1/ifd/{ushort=274} 1 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 2 dpi 96.00 96.00 3x2 oriented 2x3
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    1 found
+    /app1/ifd/{ushort=274} 00000000 type 5 kind 5 6
+jpeg /app1/ifd/{ushort=274} 2 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 2 dpi 96.00 96.00 2x3 oriented 3x2
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    1 found
+    /app1/ifd/{ushort=274} 00000000 type 3 kind 3 6
+jpeg System.Title 0 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 2 dpi 96.00 96.00 3x2 oriented 3x2
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    1 found
+    System.Title 00000000 type 12 kind 12 "words"
+jpeg System.Title 1 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 2 dpi 96.00 96.00 3x2 oriented 3x2
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    1 found
+    System.Title 00000000 type 12 kind 12 "words"
+jpeg System.Title 2 set 00000000 write 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 2 dpi 96.00 96.00 2x3 oriented 2x3
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    1 found
+    System.Title 00000000 type 12 kind 12 "words"
+end

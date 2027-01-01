@@ -16,6 +16,9 @@ thread_local!(static CURRENT: RefCell<Option<Arc<Thread>>> = const { RefCell::ne
 static BY_ID: Mutex<std::collections::BTreeMap<u64, std::sync::Weak<Thread>>> =
     Mutex::new(std::collections::BTreeMap::new());
 
+/// 这边开的子进程里还没放它跑的主线程（[`Thread::keep_gate`]）
+static GATES: Mutex<Vec<std::sync::Weak<Thread>>> = Mutex::new(Vec::new());
+
 /// 文档「Thread Security and Access Rights」。
 pub const THREAD_TERMINATE: u32 = 0x1;
 /// 「挂起」里连带的那一样，只能恢复
@@ -333,6 +336,19 @@ impl Thread {
         let Main { process, id, start, teb } = main;
         let about = About { process, id, start, teb, created, over: None };
         Thread::made(about, 1, Some(Elsewhere::Gate(run)))
+    }
+    /// 记下这条还没放它跑的主线程，好按进程找到它（[`Thread::gate_of`]）
+    pub fn keep_gate(self: &Arc<Self>) {
+        let mut gates = GATES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        gates.retain(|gate| gate.strong_count() > 0);
+        gates.push(Arc::downgrade(self));
+    }
+    /// `process` 的主线程，要是这边开的、还没放它跑。挂起次数记在这边，整个进程挂起、恢复时要算上它（twenty/pausing.c 的 `early`）
+    pub fn gate_of(process: u32) -> Option<Arc<Thread>> {
+        let gates = GATES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let found =
+            gates.iter().filter_map(std::sync::Weak::upgrade).find(|t| t.process == process && !t.is_out_of_reach());
+        found.filter(|t| t.exit_code().is_none())
     }
     /// 别的进程里开着的线程，它的句柄交过来了（文档「DuplicateHandle」）。等得到它结束，问得到号和退出码；
     /// 结束了由 [`Thread::ended_elsewhere`] 记，`tie` 是等着它的东西，对象没了跟着放掉

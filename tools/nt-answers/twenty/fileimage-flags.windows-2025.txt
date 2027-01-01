@@ -1,0 +1,58 @@
+wide.png 64x64 标志0	0 64x32 32位 行256 DIB 空0 实1536 占 0,0-63,31 没乘透明度 角 ffff0000 ff00ff00 ff0000ff 80ffffff
+wide.png 64x64 标志1	0 96x48 32位 行384 DIB 空0 实3456 占 0,0-95,47 没乘透明度 角 ffff0000 ff00ff00 ff0000ff 80ffffff
+wide.png 64x64 标志2	80004005 空
+wide.png 64x64 标志4	0 64x64 32位 行256 DIB 有透明
+wide.png 64x64 标志5	0 64x64 32位 行256 DIB 有透明
+wide.png 64x64 标志8	0 64x32 32位 行256 DIB 空0 实1536 占 0,0-63,31 没乘透明度 角 ffff0000 ff00ff00 ff0000ff 80ffffff
+wide.png 64x64 标志9	0 96x48 32位 行384 DIB 空0 实3456 占 0,0-95,47 没乘透明度 角 ffff0000 ff00ff00 ff0000ff 80ffffff
+wide.png 64x64 标志10	0 64x32 32位 行256 DIB 空0 实1536 占 0,0-63,31 没乘透明度 角 ffff0000 ff00ff00 ff0000ff 80ffffff
+wide.png 64x64 标志20	0 64x64 32位 行256 DIB 空0 实3072 占 0,0-63,63 没乘透明度 角 ffff0000 ff00ff00 ff0000ff 80ffffff
+wide.png 64x64 标志21	0 64x64 32位 行256 DIB 空0 实3072 占 0,0-63,63 没乘透明度 角 ffff0000 ff00ff00 ff0000ff 80ffffff
+wide.png 64x64 标志40	0 64x44 32位 行256 DIB 空0 实2112 占 0,0-63,43 没乘透明度 角 ffff0000 ff00ff00 ff0000ff 80ffffff
+wide.png 64x64 标志80	0 64x32 32位 行256 DIB 空0 实1536 占 0,0-63,31 没乘透明度 角 ffff0000 ff00ff00 ff0000ff 80ffffff
+wide.png 64x64 标志100	0 64x32 32位 行256 DIB 空0 实1536 占 0,0-63,31 没乘透明度 角 ffff0000 ff00ff00 ff0000ff 80ffffff
+wide.png 64x64 标志108	0 64x32 32位 行256 DIB 空0 实1536 占 0,0-63,31 没乘透明度 角 ffff0000 ff00ff00 ff0000ff 80ffffff
+wide.png 64x64 标志104	0 64x64 32位 行256 DIB 有透明
+wide.png 64x64 标志c	8000000a 空
+wide.png 64x64 标志200	0 64x32 32位 行256 DIB 空0 实1536 占 0,0-63,31 没乘透明度 角 ffff0000 ff00ff00 ff0000ff 80ffffff
+wide.png 64x64 标志28	0 64x64 32位 行256 DIB 空0 实3072 占 0,0-63,63 没乘透明度 角 ffff0000 ff00ff00 ff0000ff 80ffffff
+tall.jpg 64x64 标志0	0 19x64 32位 行76 DIB 空0 实1216 占 0,0-18,63 角 fffe0000 ff00ff01 ff0000fe ffffffff
+tall.jpg 64x64 标志1	0 29x96 32位 行116 DIB 空0 实2784 占 0,0-28,95 角 fffe0000 ff00ff01 ff0000fe ffffffff
+tall.jpg 64x64 标志2	0 64x64 32位 行256 DIB 空1810 实2136 占 11,4-52,59 没乘透明度 角 fffafafa fffafafa fffafafa fffafafa
+tall.jpg 64x64 标志4	0 64x64 32位 行256 DIB 有透明
+tall.jpg 64x64 标志5	0 64x64 32位 行256 DIB 有透明
+tall.jpg 64x64 标志8	0 19x64 32位 行76 DIB 空0 实1216 占 0,0-18,63 角 fffe0000 ff00ff01 ff0000fe ffffffff
+tall.jpg 64x64 标志9	0 29x96 32位 行116 DIB 空0 实2784 占 0,0-28,95 角 fffe0000 ff00ff01 ff0000fe ffffffff
+tall.jpg 64x64 标志10	0 19x64 32位 行76 DIB 空0 实1216 占 0,0-18,63 角 fffe0000 ff00ff01 ff0000fe ffffffff
+tall.jpg 64x64 标志20	0 64x64 32位 行256 DIB 空0 实4096 占 0,0-63,63 角 fffe0000 ff00ff01 fffe0000 ff00ff01
+tall.jpg 64x64 标志21	0 64x64 32位 行256 DIB 空0 实4096 占 0,0-63,63 角 fffe0000 ff00ff01 fffb0103 ff01ff00
+tall.jpg 64x64 标志40	0 64x44 32位 行256 DIB 空0 实2816 占 0,0-63,43 角 fffe0000 ff00ff01 fffe0000 ff00ff01
+tall.jpg 64x64 标志80	0 19x64 32位 行76 DIB 空0 实1216 占 0,0-18,63 角 fffe0000 ff00ff01 ff0000fe ffffffff
+tall.jpg 64x64 标志100	0 19x64 32位 行76 DIB 空0 实1216 占 0,0-18,63 角 fffe0000 ff00ff01 ff0000fe ffffffff
+tall.jpg 64x64 标志108	0 19x64 32位 行76 DIB 空0 实1216 占 0,0-18,63 角 fffe0000 ff00ff01 ff0000fe ffffffff
+tall.jpg 64x64 标志104	0 64x64 32位 行256 DIB 有透明
+tall.jpg 64x64 标志c	8000000a 空
+tall.jpg 64x64 标志200	0 19x64 32位 行76 DIB 空0 实1216 占 0,0-18,63 角 fffe0000 ff00ff01 ff0000fe ffffffff
+tall.jpg 64x64 标志28	0 64x64 32位 行256 DIB 空0 实4096 占 0,0-63,63 角 fffe0000 ff00ff01 fffb0103 ff01ff00
+small.bmp 64x64 标志0	0 20x12 32位 行80 DIB 空0 实240 占 0,0-19,11 角 ffff0000 ff00ff00 ff0000ff ffffffff
+small.bmp 64x64 标志1	0 20x12 32位 行80 DIB 空0 实240 占 0,0-19,11 角 ffff0000 ff00ff00 ff0000ff ffffffff
+small.bmp 64x64 标志2	0 64x64 32位 行256 DIB 空1810 实2136 占 11,4-52,59 没乘透明度 角 fffafafa fffafafa fffafafa fffafafa
+small.bmp 64x64 标志4	0 64x64 32位 行256 DIB 有透明
+small.bmp 64x64 标志5	0 64x64 32位 行256 DIB 有透明
+small.bmp 64x64 标志8	0 20x12 32位 行80 DIB 空0 实240 占 0,0-19,11 角 ffff0000 ff00ff00 ff0000ff ffffffff
+small.bmp 64x64 标志9	0 20x12 32位 行80 DIB 空0 实240 占 0,0-19,11 角 ffff0000 ff00ff00 ff0000ff ffffffff
+small.bmp 64x64 标志10	0 20x12 32位 行80 DIB 空0 实240 占 0,0-19,11 角 ffff0000 ff00ff00 ff0000ff ffffffff
+small.bmp 64x64 标志20	0 64x64 32位 行256 DIB 空0 实4096 占 0,0-63,63 角 ffff0000 ff00ff00 ff0000ff ffffffff
+small.bmp 64x64 标志21	0 64x64 32位 行256 DIB 空0 实4096 占 0,0-63,63 角 fffe0201 ff01fe00 ff0101f8 fffffdff
+small.bmp 64x64 标志40	0 64x44 32位 行256 DIB 空0 实2816 占 0,0-63,43 角 ffff0000 ff00ff00 ff0000ff ffffffff
+small.bmp 64x64 标志80	0 20x12 32位 行80 DIB 空0 实240 占 0,0-19,11 角 ffff0000 ff00ff00 ff0000ff ffffffff
+small.bmp 64x64 标志100	0 64x38 32位 行256 DIB 空0 实2432 占 0,0-63,37 角 ffff0000 ff00ff00 ff0000ff ffffffff
+small.bmp 64x64 标志108	0 64x38 32位 行256 DIB 空0 实2432 占 0,0-63,37 角 ffff0000 ff00ff00 ff0000ff ffffffff
+small.bmp 64x64 标志104	0 64x64 32位 行256 DIB 有透明
+small.bmp 64x64 标志c	8000000a 空
+small.bmp 64x64 标志200	0 20x12 32位 行80 DIB 空0 实240 占 0,0-19,11 角 ffff0000 ff00ff00 ff0000ff ffffffff
+small.bmp 64x64 标志28	0 64x64 32位 行256 DIB 空0 实4096 占 0,0-63,63 角 fffe0201 ff01fe00 ff0101f8 fffffdff
+small.bmp 64x64 标志101	0 64x38 32位 行256 DIB 空0 实2432 占 0,0-63,37 角 ffff0000 ff00ff00 ff0000ff ffffffff
+small.bmp 64x64 标志120	0 64x64 32位 行256 DIB 空0 实4096 占 0,0-63,63 角 fffe0201 ff01fe00 ff0101f8 fffffdff
+wide.png 1000x1000 标志0	0 400x200 32位 行1600 DIB 空0 实60000 占 0,0-399,199 没乘透明度 角 ffff0000 ff00ff00 ff0000ff 80ffffff
+wide.png 1000x1000 标志100	0 1000x500 32位 行4000 DIB 空0 实373496 占 0,0-999,499 没乘透明度 角 ffff0000 ff00ff00 ff0000ff 80ffffff

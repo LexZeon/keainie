@@ -1,0 +1,3 @@
+odd 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapEncoder>" status 3 code 88982f50 results 88982f50 null
+no stream 80004003 null
+end

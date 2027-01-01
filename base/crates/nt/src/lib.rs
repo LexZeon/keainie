@@ -22,6 +22,7 @@ pub mod completion;
 pub mod console;
 pub mod context;
 pub mod control;
+pub mod cooked;
 pub mod cursor;
 pub mod debug;
 pub mod defproc;

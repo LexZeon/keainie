@@ -1,0 +1,83 @@
+png32 0 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapEncoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapEncoder"
+  codec 27949969 ext 00000000 ".png" name 00000000 "PNG Encoder" mime 00000000 "image/png"
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 119.99 71.98 3x2 oriented 3x2
+  24 ff140aff e11432e6 c3145acd f5500acd d75032b4 b9505a9b
+png32 1 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapEncoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapEncoder"
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 71.98 119.99 2x3 oriented 2x3
+  24 f5500acd ff140aff d75032b4 e11432e6 b9505a9b c3145acd
+png32 2 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapEncoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapEncoder"
+  set 00000000
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 95.99 95.99 3x1 oriented 3x1
+  12 282f363d 444b5259 60676e75
+bmp24 0 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapEncoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapEncoder"
+  codec 69be8bb4 ext 00000000 ".bmp",".dib",".rle" name 00000000 "BMP Encoder" mime 00000000 "image/bmp"
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 2 dpi 119.99 119.99 3x2 oriented 3x2
+  24 ff140aff e11432ff c3145aff f5500aff d75032ff b9505aff
+bmp24 1 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapEncoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapEncoder"
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 2 dpi 119.99 119.99 2x3 oriented 2x3
+  24 f5500aff ff140aff d75032ff e11432ff b9505aff c3145aff
+bmp24 2 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapEncoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapEncoder"
+  set 00000000
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 2 dpi 96.01 96.01 3x1 oriented 3x1
+  12 282f36ff 444b52ff 60676eff
+tifftwo 0 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapEncoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapEncoder"
+  codec 0131be10 ext 00000000 ".tiff",".tif" name 00000000 "TIFF Encoder" mime 00000000 "image/tiff","image/tif"
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  2 frames  frame 00000000 format 87 alpha 2 dpi 120.00 72.00 3x2 oriented 3x2
+  24 ff140aff e11432ff c3145aff f5500aff d75032ff b9505aff
+tifftwo 1 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapEncoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapEncoder"
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  2 frames  frame 00000000 format 87 alpha 2 dpi 72.00 120.00 2x3 oriented 2x3
+  24 f5500aff ff140aff d75032ff e11432ff b9505aff c3145aff
+tifftwo 2 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapEncoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapEncoder"
+  set 00000000
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  2 frames  frame 00000000 format 87 alpha 1 dpi 96.00 96.00 3x1 oriented 3x1
+  12 282f363d 444b5259 60676e75
+tiff6 0 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapEncoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapEncoder"
+  codec 0131be10 ext 00000000 ".tiff",".tif" name 00000000 "TIFF Encoder" mime 00000000 "image/tiff","image/tif"
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 2 dpi 144.00 144.00 3x2 oriented 2x3
+  24 ff140aff e11432ff c3145aff f5500aff d75032ff b9505aff
+tiff6 1 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapEncoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapEncoder"
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 2 dpi 144.00 144.00 2x3 oriented 3x2
+  24 f5500aff ff140aff d75032ff e11432ff b9505aff c3145aff
+tiff6 2 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapEncoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapEncoder"
+  set 00000000
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 96.00 96.00 3x1 oriented 3x1
+  12 282f363d 444b5259 60676e75
+gif 0 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapEncoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapEncoder"
+  codec 114f5598 ext 00000000 ".gif" name 00000000 "GIF Encoder" mime 00000000 "image/gif"
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  2 frames  frame 00000000 format 30 alpha 2 dpi 96.00 96.00 4x3 oriented 4x3
+gif 1 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapEncoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapEncoder"
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  2 frames  frame 00000000 format 30 alpha 2 dpi 96.00 96.00 3x4 oriented 3x4
+gif 2 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapEncoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapEncoder"
+  set 00000000
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  2 frames  frame 00000000 format 30 alpha 2 dpi 96.00 96.00 3x1 oriented 3x1
+jpeg 0 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapEncoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapEncoder"
+  codec 1a34f5c1 ext 00000000 ".jpeg",".jpe",".jpg",".jfif",".exif" name 00000000 "JPEG Encoder" mime 00000000 "image/jpeg","image/jpe","image/jpg"
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 2 dpi 120.00 72.00 16x8 oriented 16x8
+jpeg 1 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapEncoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapEncoder"
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 2 dpi 72.00 120.00 8x16 oriented 8x16
+jpeg 2 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapEncoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapEncoder"
+  set 00000000
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 2 dpi 96.00 96.00 3x1 oriented 3x1
+no stream 80004003 null
+no decoder 80004003 null
+in place 80004005 null
+no options 80004003 null
+end

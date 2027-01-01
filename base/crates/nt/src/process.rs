@@ -14,6 +14,7 @@ pub const PROCESS_VM_OPERATION: u32 = 0x8;
 pub const PROCESS_VM_READ: u32 = 0x10;
 pub const PROCESS_DUP_HANDLE: u32 = 0x40;
 pub const PROCESS_QUERY_INFORMATION: u32 = 0x400;
+pub const PROCESS_SUSPEND_RESUME: u32 = 0x800;
 pub const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 
 /// 程序看到的进程号：Mac 的进程号乘 4（ADR 0196）。

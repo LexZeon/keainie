@@ -267,7 +267,8 @@ impl<'a> Filter<'a> {
         }
         // FsRtlIsNameInExpression：单独的 DOS_STAR 不能越过最后一个点。
         // ASCII 的点在 UTF-8 中一定独占一个字节，坏序列也不会吞掉它。
-        if self.prefix.is_empty() && self.middle == [DOS_STAR] && self.suffix.is_empty() && bytes.contains(&b'.') {
+        let alone = self.prefix.is_empty() && self.middle == [DOS_STAR] && self.suffix.is_empty();
+        if alone && bytes.contains(&b'.') && !matches!(bytes, b"." | b"..") {
             return false;
         }
         if bytes.len() < self.prefix.len() + self.suffix.len()
@@ -314,6 +315,8 @@ impl<'a> Filter<'a> {
         // DOS_STAR 能吃完整个中段，否则中段不能带点。
         match middle {
             [STAR] => true,
+            // `dir *.` 列得出这两个（twenty/listing.c）
+            [DOS_STAR] if prefix.is_empty() && suffix.is_empty() && is_dots(name) => true,
             [DOS_STAR] => suffix.contains(&DOT) || !body.contains(&DOT),
             _ if star_words && body.len() <= WORD_BUFFER => contains_words(middle, body),
             _ => wildcard(middle, body, suffix),
@@ -491,6 +494,11 @@ fn is_everything(mask: &[u16]) -> bool {
     mask == [STAR] || mask.is_empty()
 }
 
+/// 是不是文件夹自己和上一层那两个名字
+fn is_dots(name: &[u16]) -> bool {
+    matches!(name, [DOT] | [DOT, DOT])
+}
+
 /// 名字合不合条件（条件已大写）。文档「FsRtlIsNameInExpression」：`*` 任意多个、`?` 一个；
 /// `<`（DOS_STAR）任意多个，但不越过名字里最后一个点；`>`（DOS_QM）一个字，碰到点或者名字完了就跳过连着的这几个、不吃字；
 /// `"`（DOS_DOT）是一个点，或者名字后面的零个字。别的字照原样比。
@@ -550,7 +558,7 @@ mod tests {
 
     // 不拆两端，整串从名字末尾开始匹配，和拆开后的结果对照。
     fn whole(mask: &[u16], name: &[u16]) -> bool {
-        wildcard(mask, name, &[])
+        mask == [DOS_STAR] && is_dots(name) || wildcard(mask, name, &[])
     }
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().collect()
@@ -933,7 +941,8 @@ mod tests {
         for mask in words("A.*?<>\"") {
             let result = Cursor::default().ask(&ask(12, 4096, false, Some(&mask), false), |keep| {
                 for (units, name) in &names {
-                    let expected = mask.is_empty() || accepts(mask.as_bytes(), name.as_bytes());
+                    let expected =
+                        mask.is_empty() || mask == "<" && is_dots(units) || accepts(mask.as_bytes(), name.as_bytes());
                     assert_eq!(keep.matches(units), expected, "{mask:?} / {name:?}");
                 }
                 Ok(Vec::new())

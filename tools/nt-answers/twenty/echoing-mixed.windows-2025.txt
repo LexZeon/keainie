@@ -1,0 +1,150 @@
+-- cmd /d  < call off.cmd | echo x | 
+\r\n
+#>call off.cmd\r\n
+in off\r\n
+\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < off.cmd & echo tail | echo x | 
+\r\n
+#>off.cmd & echo tail\r\n
+in off\r\n
+tail\r\n
+\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < (off.cmd) | echo x | 
+\r\n
+#>(off.cmd)\r\n
+in off\r\n
+\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < for %i in (1 2) do off.cmd | echo x | 
+\r\n
+#>for %i in (1 2) do off.cmd\r\n
+\r\n
+#>off.cmd\r\n
+in off\r\n
+\r\n
+#>off.cmd\r\n
+in off\r\n
+\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < if 1==1 off.cmd | echo x | 
+\r\n
+#>if 1==1 off.cmd\r\n
+in off\r\n
+\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < off.cmd | sort | echo x | 
+\r\n
+#>off.cmd | sort\r\n
+in off\r\n
+\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < cmd /d /c off.cmd | echo x | 
+\r\n
+#>cmd /d /c off.cmd\r\n
+in off\r\n
+\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < off.cmd > out.txt | echo x | type out.txt | 
+\r\n
+#>off.cmd > out.txt\r\n
+\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>type out.txt\r\n
+in off\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < @off.cmd | echo x | 
+\r\n
+#>@off.cmd\r\n
+in off\r\n
+\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < bad.cmd | echo x | 
+\r\n
+#>bad.cmd\r\n
+\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < local.cmd | echo x | 
+\r\n
+#>local.cmd\r\n
+\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < nested.cmd | echo x | 
+\r\n
+#>nested.cmd\r\n
+\r\n
+#>echo in on \r\n
+in on\r\n
+\r\n
+#>\r\n
+ECHO is off.\r\n
+\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < call outer.cmd & echo | echo x | 
+\r\n
+#>call outer.cmd & echo\r\n
+\r\n
+#>call off.cmd \r\n
+in off\r\n
+after\r\n
+ECHO is on.\r\n
+\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < quits.cmd | echo x | 
+\r\n
+#>quits.cmd\r\n
+code 5
+end

@@ -1,0 +1,1371 @@
+From: Keainie contributors
+Subject: [PATCH] windows.devices.enumeration：传感器一整类，照没有传感器的电脑答
+
+Accelerometer、Inclinometer、Compass、LightSensor、ProximitySensor、SimpleOrientationSensor 等十六个类。以前整类没有，
+程序一问「有没有倾斜传感器」就因为找不到类而退出；现在答「没有」，它们就走鼠标那条路。
+照 Windows Server 2022、2025 的答案写：tools/nt-answers/twenty/sensors.cpp。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windows.devices.enumeration/Makefile.in
++++ b/dlls/windows.devices.enumeration/Makefile.in
+@@ -10,5 +10,6 @@
+ 	event_handlers.c \
+ 	information.c \
+ 	main.c \
++	sensors.c \
+ 	vector.c \
+ 	weakref.c
+--- a/dlls/windows.devices.enumeration/async.c
++++ b/dlls/windows.devices.enumeration/async.c
+@@ -380,6 +380,7 @@
+     IAsyncInfoImpl *IAsyncInfoImpl_inner;
+     LONG ref;
+     const GUID *iid;
++    const WCHAR *name;
+ };
+ 
+ static inline struct async_inspectable *impl_from_IAsyncOperation_IInspectable( IAsyncOperation_IInspectable *iface )
+@@ -438,9 +439,8 @@
+ 
+ static HRESULT WINAPI async_inspectable_GetRuntimeClassName( IAsyncOperation_IInspectable *iface, HSTRING *class_name )
+ {
+-    return WindowsCreateString( L"Windows.Foundation.IAsyncOperation`1<IInspectable>",
+-                                ARRAY_SIZE(L"Windows.Foundation.IAsyncOperation`1<IInspectable>"),
+-                                class_name );
++    const WCHAR *name = impl_from_IAsyncOperation_IInspectable( iface )->name;
++    return WindowsCreateString( name, wcslen( name ), class_name );
+ }
+ 
+ static HRESULT WINAPI async_inspectable_GetTrustLevel( IAsyncOperation_IInspectable *iface, TrustLevel *trust_level )
+@@ -471,6 +471,8 @@
+     PROPVARIANT result = {.vt = VT_UNKNOWN};
+     HRESULT hr;
+ 
++    *results = NULL;
++
+     TRACE( "iface %p, results %p.\n", iface, results );
+ 
+     if (SUCCEEDED(hr = IAsyncInfoImpl_get_Result( impl->IAsyncInfoImpl_inner, &result )))
+@@ -500,6 +502,13 @@
+ 
+ HRESULT async_operation_inspectable_create( const GUID *iid, IUnknown *invoker, IUnknown *param, async_operation_callback callback,
+                                             IAsyncOperation_IInspectable **out )
++{
++    return async_operation_named_create( iid, L"Windows.Foundation.IAsyncOperation`1<IInspectable>", invoker, param, callback, out );
++}
++
++/* "name" has to stay where it is */
++HRESULT async_operation_named_create( const GUID *iid, const WCHAR *name, IUnknown *invoker, IUnknown *param,
++                                      async_operation_callback callback, IAsyncOperation_IInspectable **out )
+ {
+     struct async_inspectable *impl;
+     HRESULT hr;
+@@ -509,6 +518,7 @@
+     impl->IAsyncOperation_IInspectable_iface.lpVtbl = &async_inspectable_vtbl;
+     impl->ref = 1;
+     impl->iid = iid;
++    impl->name = name;
+ 
+     if (FAILED(hr = async_info_create( invoker, param, callback, (IInspectable *)&impl->IAsyncOperation_IInspectable_iface, &impl->IAsyncInfoImpl_inner )) ||
+         FAILED(hr = IAsyncInfoImpl_Start( impl->IAsyncInfoImpl_inner )))
+@@ -587,7 +597,7 @@
+ static HRESULT WINAPI async_action_GetRuntimeClassName( IAsyncAction *iface, HSTRING *class_name )
+ {
+     return WindowsCreateString( L"Windows.Foundation.IAsyncOperation`1<Boolean>",
+-                                ARRAY_SIZE(L"Windows.Foundation.IAsyncOperation`1<Boolean>"),
++                                ARRAY_SIZE(L"Windows.Foundation.IAsyncOperation`1<Boolean>") - 1,
+                                 class_name );
+ }
+ 
+--- a/dlls/windows.devices.enumeration/classes.idl
++++ b/dlls/windows.devices.enumeration/classes.idl
+@@ -22,8 +22,31 @@
+ #pragma winrt ns_prefix
+ 
+ import "windows.devices.enumeration.idl";
++import "windows.devices.sensors.idl";
+ 
+ namespace Windows.Devices.Enumeration {
+     runtimeclass DeviceInformation;
+     runtimeclass DeviceAccessInformation;
+ }
++
++namespace Windows.Devices.Sensors {
++    runtimeclass Accelerometer;
++    runtimeclass ActivitySensor;
++    runtimeclass Altimeter;
++    runtimeclass Barometer;
++    runtimeclass Compass;
++    runtimeclass Gyrometer;
++    runtimeclass HingeAngleSensor;
++    runtimeclass HumanPresenceSensor;
++    runtimeclass Inclinometer;
++    runtimeclass LightSensor;
++    runtimeclass Magnetometer;
++    runtimeclass OrientationSensor;
++    runtimeclass Pedometer;
++    runtimeclass ProximitySensor;
++    runtimeclass SimpleOrientationSensor;
++}
++
++namespace Windows.Devices.Sensors.Custom {
++    runtimeclass CustomSensor;
++}
+--- a/dlls/windows.devices.enumeration/main.c
++++ b/dlls/windows.devices.enumeration/main.c
+@@ -974,6 +974,8 @@
+                 &IID_IActivationFactory, (void **)factory );
+     else if (!wcscmp( buffer, RuntimeClass_Windows_Devices_Enumeration_DeviceAccessInformation ))
+         IActivationFactory_QueryInterface( device_access_factory, &IID_IActivationFactory, (void **)factory );
++    else
++        *factory = sensor_factory( buffer );
+ 
+     if (*factory) return S_OK;
+     return CLASS_E_CLASSNOTAVAILABLE;
+--- a/dlls/windows.devices.enumeration/private.h
++++ b/dlls/windows.devices.enumeration/private.h
+@@ -55,6 +55,7 @@
+ };
+ 
+ extern IActivationFactory *device_access_factory;
++extern IActivationFactory *sensor_factory( const WCHAR *name );
+ 
+ HRESULT typed_event_handlers_append( struct list *list, ITypedEventHandler_IInspectable_IInspectable *handler, EventRegistrationToken *token );
+ HRESULT typed_event_handlers_remove( struct list *list, EventRegistrationToken *token );
+@@ -63,6 +64,8 @@
+ 
+ extern HRESULT async_operation_inspectable_create( const GUID *iid, IUnknown *invoker, IUnknown *param, async_operation_callback callback,
+                                                    IAsyncOperation_IInspectable **out );
++extern HRESULT async_operation_named_create( const GUID *iid, const WCHAR *name, IUnknown *invoker, IUnknown *param,
++                                             async_operation_callback callback, IAsyncOperation_IInspectable **out );
+ extern HRESULT async_action_create( IUnknown *invoker, async_operation_callback callback, IAsyncAction **out );
+ 
+ extern HRESULT vector_create( const struct vector_iids *iids, void **out );
+--- /dev/null
++++ b/dlls/windows.devices.enumeration/sensors.c
+@@ -0,0 +1,309 @@
++/*
++ * Copyright 2026 Keainie contributors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* The classes of sensors on a computer that has none: asking for the default one works and gives nothing, asking for one
++ * by its id says there is no such thing. One table for all the classes; what each answers was asked of Windows Server
++ * 2022 and 2025: tools/nt-answers/twenty/sensors.cpp. */
++
++#include "private.h"
++#include "initguid.h"
++#define WIDL_using_Windows_Devices_Sensors
++#define WIDL_using_Windows_Devices_Sensors_Custom
++#include "windows.devices.sensors.h"
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(enumeration);
++
++#define MOST_FACES 5
++struct face
++{
++    const void *const *vtbl;
++    const struct sensor *class;
++};
++struct sensor
++{
++    const WCHAR *name;
++    const char *selectors[3];       /* the interface a device of this kind has, by kind of reading */
++    int kinds;                      /* how many kinds of reading GetDefault takes */
++    const GUID *operation;          /* IAsyncOperation of this class, and what it calls itself */
++    const WCHAR *operation_name;
++    struct { const GUID *iid; const void *const *vtbl; } faces[MOST_FACES];
++    const char *also;               /* the selector asks for this as well */
++    BOOL any_id;                    /* an empty id is only one that is not there */
++};
++
++static HRESULT WINAPI face_QueryInterface( struct face *face, REFIID iid, void **out );
++static ULONG WINAPI face_AddRef( struct face *face ) { return 2; }
++static ULONG WINAPI face_Release( struct face *face ) { return 1; }
++
++static HRESULT WINAPI face_GetIids( struct face *face, ULONG *count, IID **iids )
++{
++    const struct sensor *class = face->class;
++    ULONG i;
++
++    for (*count = 1; *count < MOST_FACES && class->faces[*count].iid; ) ++*count;
++    if (!(*iids = CoTaskMemAlloc( *count * sizeof(**iids) ))) return E_OUTOFMEMORY;
++    for (i = 0; i < *count; i++) (*iids)[i] = *class->faces[i].iid;
++    return S_OK;
++}
++
++static HRESULT WINAPI face_GetRuntimeClassName( struct face *face, HSTRING *name )
++{
++    *name = NULL;
++    return E_ILLEGAL_METHOD_CALL;
++}
++
++static HRESULT WINAPI face_GetTrustLevel( struct face *face, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI face_ActivateInstance( struct face *face, IInspectable **out )
++{
++    *out = NULL;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI no_default( struct face *face, void **out )
++{
++    TRACE( "%s.\n", debugstr_w(face->class->name) );
++    *out = NULL;
++    return S_OK;
++}
++
++static HRESULT WINAPI no_default_of_kind( struct face *face, int kind, void **out )
++{
++    TRACE( "%s, %d.\n", debugstr_w(face->class->name), kind );
++    *out = NULL;
++    return kind < 0 || kind >= face->class->kinds ? E_INVALIDARG : S_OK;
++}
++
++static HRESULT WINAPI no_default_for( struct face *face, int kind, SensorOptimizationGoal goal, void **out )
++{
++    return no_default_of_kind( face, kind, out );
++}
++
++static HRESULT make_selector( const WCHAR *guid, const char *also, HSTRING *out )
++{
++    WCHAR text[300];
++    int len = swprintf( text, ARRAY_SIZE(text), L"System.Devices.InterfaceClassGuid:=\"{%s}\" AND %hs"
++                        "System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True", guid, also ? also : "" );
++    return WindowsCreateString( text, len, out );
++}
++
++static HRESULT WINAPI selector_of_kind( struct face *face, int kind, HSTRING *out )
++{
++    WCHAR guid[40];
++
++    *out = NULL;
++    if (kind < 0 || kind >= ARRAY_SIZE(face->class->selectors) || !face->class->selectors[kind])
++        return HRESULT_FROM_WIN32( ERROR_NOT_FOUND );
++    swprintf( guid, ARRAY_SIZE(guid), L"%hs", face->class->selectors[kind] );
++    return make_selector( guid, face->class->also, out );
++}
++
++static HRESULT WINAPI selector( struct face *face, HSTRING *out )
++{
++    return selector_of_kind( face, 0, out );
++}
++
++static HRESULT WINAPI selector_for( struct face *face, int kind, SensorOptimizationGoal goal, HSTRING *out )
++{
++    return selector_of_kind( face, kind, out );
++}
++
++static HRESULT WINAPI selector_by_guid( struct face *face, GUID id, HSTRING *out )
++{
++    WCHAR guid[40];
++
++    *out = NULL;
++    StringFromGUID2( &id, guid, ARRAY_SIZE(guid) );
++    guid[37] = 0;   /* without the braces */
++    return make_selector( guid + 1, NULL, out );
++}
++
++static HRESULT WINAPI not_by_id( struct face *face, HSTRING id, void **out )
++{
++    TRACE( "%s, %s.\n", debugstr_w(face->class->name), debugstr_hstring(id) );
++    *out = NULL;
++    return WindowsIsStringEmpty( id ) && !face->class->any_id ? E_INVALIDARG : HRESULT_FROM_WIN32( ERROR_NOT_FOUND );
++}
++
++static HRESULT WINAPI not_by_id_untouched( struct face *face, HSTRING id, void **out )
++{
++    void *none;
++    return not_by_id( face, id, &none );
++}
++
++static HRESULT nothing( IUnknown *invoker, IUnknown *param, PROPVARIANT *result, BOOL called_async )
++{
++    result->vt = VT_UNKNOWN;
++    result->punkVal = NULL;
++    return S_OK;
++}
++
++static HRESULT refused( IUnknown *invoker, IUnknown *param, PROPVARIANT *result, BOOL called_async )
++{
++    return E_INVALIDARG;
++}
++
++static HRESULT WINAPI not_by_id_later( struct face *face, HSTRING id, void **out )
++{
++    *out = NULL;
++    return async_operation_named_create( face->class->operation, face->class->operation_name, NULL, NULL,
++                                         WindowsIsStringEmpty( id ) ? refused : nothing, (IAsyncOperation_IInspectable **)out );
++}
++
++static HRESULT WINAPI none_by_id( struct face *face, HSTRING id, void **out )
++{
++    *out = NULL;
++    return WindowsIsStringEmpty( id ) ? E_INVALIDARG : S_OK;
++}
++
++static HRESULT WINAPI no_default_later( struct face *face, void **out )
++{
++    *out = NULL;
++    return async_operation_named_create( face->class->operation, face->class->operation_name, NULL, NULL, nothing, (IAsyncOperation_IInspectable **)out );
++}
++
++static HRESULT WINAPI not_between( struct face *face, HSTRING first, HSTRING second, void **out )
++{
++    return no_default_later( face, out );
++}
++
++static HRESULT WINAPI history_since( struct face *face, INT64 from, void **out )
++{
++    FIXME( "%s: nobody kept one.\n", debugstr_w(face->class->name) );
++    *out = NULL;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI history_between( struct face *face, INT64 from, INT64 duration, void **out )
++{
++    return history_since( face, from, out );
++}
++
++#define COMMON face_QueryInterface, face_AddRef, face_Release, face_GetIids, face_GetRuntimeClassName, face_GetTrustLevel
++static const void *const factory_vtbl[] = { COMMON, face_ActivateInstance };
++static const void *const default_vtbl[] = { COMMON, no_default };
++static const void *const default_of_kind_vtbl[] = { COMMON, no_default_of_kind, no_default_for };
++static const void *const id_selector_of_kind_vtbl[] = { COMMON, not_by_id, selector_of_kind };
++static const void *const id_selector_vtbl[] = { COMMON, not_by_id, selector };
++static const void *const selector_id_vtbl[] = { COMMON, selector, not_by_id };
++static const void *const selector_none_vtbl[] = { COMMON, selector, none_by_id };
++static const void *const selector_of_kind_id_vtbl[] = { COMMON, selector_of_kind, not_by_id };
++static const void *const selector_for_id_vtbl[] = { COMMON, selector_of_kind, selector_for, not_by_id };
++static const void *const activity_vtbl[] = { COMMON, no_default_later, selector, not_by_id, history_since, history_between };
++static const void *const custom_vtbl[] = { COMMON, selector_by_guid, not_by_id };
++static const void *const hinge_vtbl[] = { COMMON, selector, no_default_later, not_between, not_by_id_untouched };
++static const void *const presence_vtbl[] = { COMMON, selector, not_by_id_later, no_default_later };
++static const void *const presence_now_vtbl[] = { COMMON, none_by_id, no_default };
++static const void *const pedometer_vtbl[] = { COMMON, not_by_id, no_default_later, selector, history_since, history_between };
++
++#define ORIENTATIONS { "CDB5D8F7-3CFD-41C8-8542-CCE622CF5D6E", "40993B51-4706-44DC-98D5-C920C037FFAB" }
++static const struct sensor sensors[] =
++{
++    { RuntimeClass_Windows_Devices_Sensors_Accelerometer,
++      { "C2FB0F5F-E2D2-4C78-BCD0-352A9582819D", "038B0283-97B4-41C8-BC24-5FF1AA48FEC7", "03B52C73-BB76-463F-9524-38DE76EB700B" }, 3, NULL, NULL,
++      { { &IID_IActivationFactory, factory_vtbl }, { &IID_IAccelerometerStatics, default_vtbl },
++        { &IID_IAccelerometerStatics2, default_of_kind_vtbl }, { &IID_IAccelerometerStatics3, id_selector_of_kind_vtbl } } },
++    { RuntimeClass_Windows_Devices_Sensors_ActivitySensor, { "9d9e0118-1807-4f2e-96e4-2ce57142e196" }, 0, &IID_IAsyncOperation_ActivitySensor,
++      L"Windows.Devices.Sensors.Activity.ActivitySensorAsyncOperation",
++      { { &IID_IActivationFactory, factory_vtbl }, { &IID_IActivitySensorStatics, activity_vtbl } } },
++    { RuntimeClass_Windows_Devices_Sensors_Altimeter, { NULL }, 0, NULL, NULL,
++      { { &IID_IActivationFactory, factory_vtbl }, { &IID_IAltimeterStatics, default_vtbl } } },
++    { RuntimeClass_Windows_Devices_Sensors_Barometer, { "0E903829-FF8A-4A93-97DF-3DCBDE402288" }, 0, NULL, NULL,
++      { { &IID_IActivationFactory, factory_vtbl }, { &IID_IBarometerStatics, default_vtbl }, { &IID_IBarometerStatics2, id_selector_vtbl } } },
++    { RuntimeClass_Windows_Devices_Sensors_Compass, { "CDB5D8F7-3CFD-41C8-8542-CCE622CF5D6E" }, 0, NULL, NULL,
++      { { &IID_IActivationFactory, factory_vtbl }, { &IID_ICompassStatics, default_vtbl }, { &IID_ICompassStatics2, selector_id_vtbl } } },
++    { RuntimeClass_Windows_Devices_Sensors_Custom_CustomSensor, { NULL }, 0, NULL, NULL,
++      { { &IID_IActivationFactory, factory_vtbl }, { &IID_ICustomSensorStatics, custom_vtbl } }, NULL, TRUE },
++    { RuntimeClass_Windows_Devices_Sensors_Gyrometer, { "09485F5A-759E-42C2-BD4B-A349B75C8643" }, 0, NULL, NULL,
++      { { &IID_IActivationFactory, factory_vtbl }, { &IID_IGyrometerStatics, default_vtbl }, { &IID_IGyrometerStatics2, selector_id_vtbl } } },
++    { RuntimeClass_Windows_Devices_Sensors_HingeAngleSensor, { "82358065-F4C4-4DA1-B272-13C23332A207" }, 0, &IID_IAsyncOperation_HingeAngleSensor,
++      L"Windows.Foundation.IAsyncOperation`1<Windows.Devices.Sensors.HingeAngleSensor>",
++      { { &IID_IActivationFactory, factory_vtbl }, { &IID_IHingeAngleSensorStatics, hinge_vtbl } } },
++    { RuntimeClass_Windows_Devices_Sensors_HumanPresenceSensor, { "5220DAE9-3179-4430-9F90-06266D2A34DE" }, 0, &IID_IAsyncOperation_HumanPresenceSensor,
++      L"Windows.Foundation.IAsyncOperation`1<Windows.Devices.Sensors.HumanPresenceSensor>",
++      { { &IID_IActivationFactory, factory_vtbl }, { &IID_IHumanPresenceSensorStatics, presence_vtbl },
++        { &IID_IHumanPresenceSensorStatics2, presence_now_vtbl } },
++      "System.DeviceInterface.Sensors.SensorCategory:=\"{CA19690F-A2C7-477D-A99E-99EC6E2B5648}\" AND " },
++    { RuntimeClass_Windows_Devices_Sensors_Inclinometer, ORIENTATIONS, 2, NULL, NULL,
++      { { &IID_IActivationFactory, factory_vtbl }, { &IID_IInclinometerStatics, default_vtbl }, { &IID_IInclinometerStatics2, default_vtbl },
++        { &IID_IInclinometerStatics3, default_of_kind_vtbl }, { &IID_IInclinometerStatics4, selector_of_kind_id_vtbl } } },
++    { RuntimeClass_Windows_Devices_Sensors_LightSensor, { "97F115C8-599A-4153-8894-D2D12899918A" }, 0, NULL, NULL,
++      { { &IID_IActivationFactory, factory_vtbl }, { &IID_ILightSensorStatics, default_vtbl }, { &IID_ILightSensorStatics2, selector_id_vtbl } } },
++    { RuntimeClass_Windows_Devices_Sensors_Magnetometer, { "55E5EFFB-15C7-40df-8698-A84B7C863C53" }, 0, NULL, NULL,
++      { { &IID_IActivationFactory, factory_vtbl }, { &IID_IMagnetometerStatics, default_vtbl }, { &IID_IMagnetometerStatics2, selector_id_vtbl } } },
++    { RuntimeClass_Windows_Devices_Sensors_OrientationSensor, ORIENTATIONS, 2, NULL, NULL,
++      { { &IID_IActivationFactory, factory_vtbl }, { &IID_IOrientationSensorStatics, default_vtbl }, { &IID_IOrientationSensorStatics2, default_vtbl },
++        { &IID_IOrientationSensorStatics3, default_of_kind_vtbl }, { &IID_IOrientationSensorStatics4, selector_for_id_vtbl } } },
++    { RuntimeClass_Windows_Devices_Sensors_Pedometer, { "B19F89AF-E3EB-444B-8DEA-202575A71599" }, 0, &IID_IAsyncOperation_Pedometer,
++      L"Windows.Devices.Sensors.Activity.PedometerAsyncOperation",
++      { { &IID_IActivationFactory, factory_vtbl }, { &IID_IPedometerStatics, pedometer_vtbl } } },
++    { RuntimeClass_Windows_Devices_Sensors_ProximitySensor, { "5220DAE9-3179-4430-9F90-06266D2A34DE" }, 0, NULL, NULL,
++      { { &IID_IActivationFactory, factory_vtbl }, { &IID_IProximitySensorStatics, selector_none_vtbl } } },
++    { RuntimeClass_Windows_Devices_Sensors_SimpleOrientationSensor, { "86A19291-0482-402C-BF4C-ADDAC52B1C39" }, 0, NULL, NULL,
++      { { &IID_IActivationFactory, factory_vtbl }, { &IID_ISimpleOrientationSensorStatics, default_vtbl },
++        { &IID_ISimpleOrientationSensorStatics2, selector_id_vtbl } },
++      "System.DeviceInterface.Sensors.PersistentUniqueId:=\"{5298b528-05e7-466c-bb1d-3a03862756c9}\" AND " },
++};
++static struct face faces[ARRAY_SIZE(sensors)][MOST_FACES];
++
++static HRESULT WINAPI face_QueryInterface( struct face *face, REFIID iid, void **out )
++{
++    const struct sensor *class = face->class;
++    const GUID *wanted = iid;
++    int i;
++
++    *out = NULL;
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) || IsEqualGUID( iid, &IID_IAgileObject ))
++        wanted = &IID_IActivationFactory;
++    for (i = 0; i < MOST_FACES && class->faces[i].iid; i++)
++    {
++        if (!IsEqualGUID( wanted, class->faces[i].iid )) continue;
++        *out = &faces[class - sensors][i];
++        return S_OK;
++    }
++    FIXME( "%s has no %s.\n", debugstr_w(class->name), debugstr_guid(iid) );
++    return E_NOINTERFACE;
++}
++
++static BOOL WINAPI fill_faces( INIT_ONCE *once, void *param, void **context )
++{
++    int i, j;
++
++    for (i = 0; i < ARRAY_SIZE(sensors); i++) for (j = 0; j < MOST_FACES; j++)
++    {
++        faces[i][j].vtbl = sensors[i].faces[j].vtbl;
++        faces[i][j].class = &sensors[i];
++    }
++    return TRUE;
++}
++
++IActivationFactory *sensor_factory( const WCHAR *name )
++{
++    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
++    int i;
++
++    InitOnceExecuteOnce( &once, fill_faces, NULL, NULL );
++    for (i = 0; i < ARRAY_SIZE(sensors); i++)
++        if (!wcscmp( name, sensors[i].name )) return (IActivationFactory *)&faces[i][0];
++    return NULL;
++}
+--- a/include/Makefile.in
++++ b/include/Makefile.in
+@@ -889,8 +889,10 @@
+ 	windows.devices.input.idl \
+ 	windows.devices.power.idl \
+ 	windows.devices.radios.idl \
++	windows.devices.sensors.idl \
+ 	windows.devices.usb.idl \
+ 	windows.foundation.collections.idl \
++	windows.foundation.diagnostics.idl \
+ 	windows.foundation.idl \
+ 	windows.foundation.metadata.idl \
+ 	windows.foundation.numerics.idl \
+--- /dev/null
++++ b/include/windows.devices.sensors.idl
+@@ -0,0 +1,900 @@
++/*
++ * Copyright 2026 Keainie contributors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* The classes of sensors, as far as a computer without one needs them: the static methods all are here, what a
++ * sensor itself can do is not. Read from the metadata Windows ships (tools/ask-windows/winmd.cpp). */
++
++#ifdef __WIDL__
++#pragma winrt ns_prefix
++#endif
++
++import "inspectable.idl";
++import "asyncinfo.idl";
++import "eventtoken.idl";
++import "windowscontracts.idl";
++import "windows.foundation.idl";
++
++namespace Windows.Devices.Sensors {
++    typedef enum AccelerometerReadingType AccelerometerReadingType;
++    typedef enum SensorReadingType SensorReadingType;
++    typedef enum SensorOptimizationGoal SensorOptimizationGoal;
++
++    interface IAccelerometer;
++    interface IAccelerometerStatics;
++    interface IAccelerometerStatics2;
++    interface IAccelerometerStatics3;
++    interface IActivitySensor;
++    interface IActivitySensorStatics;
++    interface IAltimeter;
++    interface IAltimeterStatics;
++    interface IBarometer;
++    interface IBarometerStatics;
++    interface IBarometerStatics2;
++    interface ICompass;
++    interface ICompassStatics;
++    interface ICompassStatics2;
++    interface IGyrometer;
++    interface IGyrometerStatics;
++    interface IGyrometerStatics2;
++    interface IHingeAngleSensor;
++    interface IHingeAngleSensorStatics;
++    interface IHumanPresenceSensor;
++    interface IHumanPresenceSensorStatics;
++    interface IHumanPresenceSensorStatics2;
++    interface IInclinometer;
++    interface IInclinometerStatics;
++    interface IInclinometerStatics2;
++    interface IInclinometerStatics3;
++    interface IInclinometerStatics4;
++    interface ILightSensor;
++    interface ILightSensorStatics;
++    interface ILightSensorStatics2;
++    interface IMagnetometer;
++    interface IMagnetometerStatics;
++    interface IMagnetometerStatics2;
++    interface IOrientationSensor;
++    interface IOrientationSensorStatics;
++    interface IOrientationSensorStatics2;
++    interface IOrientationSensorStatics3;
++    interface IOrientationSensorStatics4;
++    interface IPedometer;
++    interface IPedometerStatics;
++    interface IProximitySensor;
++    interface IProximitySensorStatics;
++    interface ISimpleOrientationSensor;
++    interface ISimpleOrientationSensorStatics;
++    interface ISimpleOrientationSensorStatics2;
++    interface IActivitySensorReading;
++    interface IPedometerReading;
++
++    runtimeclass Accelerometer;
++    runtimeclass ActivitySensor;
++    runtimeclass Altimeter;
++    runtimeclass Barometer;
++    runtimeclass Compass;
++    runtimeclass Gyrometer;
++    runtimeclass HingeAngleSensor;
++    runtimeclass HumanPresenceSensor;
++    runtimeclass Inclinometer;
++    runtimeclass LightSensor;
++    runtimeclass Magnetometer;
++    runtimeclass OrientationSensor;
++    runtimeclass Pedometer;
++    runtimeclass ProximitySensor;
++    runtimeclass SimpleOrientationSensor;
++    runtimeclass ActivitySensorReading;
++    runtimeclass PedometerReading;
++
++    declare {
++        interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.Devices.Sensors.Accelerometer *>;
++        interface Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.Accelerometer *>;
++        interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.Devices.Sensors.ActivitySensor *>;
++        interface Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.ActivitySensor *>;
++        interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.Devices.Sensors.Barometer *>;
++        interface Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.Barometer *>;
++        interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.Devices.Sensors.Compass *>;
++        interface Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.Compass *>;
++        interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.Devices.Sensors.Gyrometer *>;
++        interface Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.Gyrometer *>;
++        interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.Devices.Sensors.HingeAngleSensor *>;
++        interface Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.HingeAngleSensor *>;
++        interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.Devices.Sensors.HumanPresenceSensor *>;
++        interface Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.HumanPresenceSensor *>;
++        interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.Devices.Sensors.Inclinometer *>;
++        interface Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.Inclinometer *>;
++        interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.Devices.Sensors.LightSensor *>;
++        interface Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.LightSensor *>;
++        interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.Devices.Sensors.Magnetometer *>;
++        interface Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.Magnetometer *>;
++        interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.Devices.Sensors.OrientationSensor *>;
++        interface Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.OrientationSensor *>;
++        interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.Devices.Sensors.Pedometer *>;
++        interface Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.Pedometer *>;
++        interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.Devices.Sensors.SimpleOrientationSensor *>;
++        interface Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.SimpleOrientationSensor *>;
++        interface Windows.Foundation.Collections.IIterator<Windows.Devices.Sensors.ActivitySensorReading *>;
++        interface Windows.Foundation.Collections.IIterable<Windows.Devices.Sensors.ActivitySensorReading *>;
++        interface Windows.Foundation.Collections.IVectorView<Windows.Devices.Sensors.ActivitySensorReading *>;
++        interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.Foundation.Collections.IVectorView<Windows.Devices.Sensors.ActivitySensorReading *> *>;
++        interface Windows.Foundation.IAsyncOperation<Windows.Foundation.Collections.IVectorView<Windows.Devices.Sensors.ActivitySensorReading *> *>;
++        interface Windows.Foundation.Collections.IIterator<Windows.Devices.Sensors.PedometerReading *>;
++        interface Windows.Foundation.Collections.IIterable<Windows.Devices.Sensors.PedometerReading *>;
++        interface Windows.Foundation.Collections.IVectorView<Windows.Devices.Sensors.PedometerReading *>;
++        interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.Foundation.Collections.IVectorView<Windows.Devices.Sensors.PedometerReading *> *>;
++        interface Windows.Foundation.IAsyncOperation<Windows.Foundation.Collections.IVectorView<Windows.Devices.Sensors.PedometerReading *> *>;
++    }
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    enum AccelerometerReadingType
++    {
++        Standard = 0,
++        Linear = 1,
++        Gravity = 2,
++    };
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    enum SensorReadingType
++    {
++        Absolute = 0,
++        Relative = 1,
++    };
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    enum SensorOptimizationGoal
++    {
++        Precision = 0,
++        PowerEfficiency = 1,
++    };
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.Accelerometer),
++        uuid(df184548-2711-4da7-8098-4b82205d3c7d)
++    ]
++    interface IAccelerometer : IInspectable
++    {
++        /* methods left out */
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.Accelerometer),
++        uuid(a5e28b74-5a87-4a2d-becc-0f906ea061dd)
++    ]
++    interface IAccelerometerStatics : IInspectable
++    {
++        HRESULT GetDefault([out, retval] Windows.Devices.Sensors.Accelerometer **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.Accelerometer),
++        uuid(c4c4842f-d86b-4685-b2d7-3396f798d57b)
++    ]
++    interface IAccelerometerStatics2 : IInspectable
++    {
++        [overload("GetDefault")] HRESULT GetDefaultWithAccelerometerReadingType([in] Windows.Devices.Sensors.AccelerometerReadingType readingType, [out, retval] Windows.Devices.Sensors.Accelerometer **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.Accelerometer),
++        uuid(9de218cf-455d-4cf3-8200-70e1410340f8)
++    ]
++    interface IAccelerometerStatics3 : IInspectable
++    {
++        HRESULT FromIdAsync([in] HSTRING deviceId, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.Accelerometer *> **result);
++        HRESULT GetDeviceSelector([in] Windows.Devices.Sensors.AccelerometerReadingType readingType, [out, retval] HSTRING *result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.ActivitySensor),
++        uuid(cd7a630c-fb5f-48eb-b09b-a2708d1c61ef)
++    ]
++    interface IActivitySensor : IInspectable
++    {
++        /* methods left out */
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.ActivitySensor),
++        uuid(a71e0e9d-ee8b-45d1-b25b-08cc0df92ab6)
++    ]
++    interface IActivitySensorStatics : IInspectable
++    {
++        HRESULT GetDefaultAsync([out, retval] Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.ActivitySensor *> **result);
++        HRESULT GetDeviceSelector([out, retval] HSTRING *result);
++        HRESULT FromIdAsync([in] HSTRING deviceId, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.ActivitySensor *> **result);
++        HRESULT GetSystemHistoryAsync([in] Windows.Foundation.DateTime fromTime, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Foundation.Collections.IVectorView<Windows.Devices.Sensors.ActivitySensorReading *> *> **result);
++        [overload("GetSystemHistoryAsync")] HRESULT GetSystemHistoryWithDurationAsync([in] Windows.Foundation.DateTime fromTime, [in] Windows.Foundation.TimeSpan duration, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Foundation.Collections.IVectorView<Windows.Devices.Sensors.ActivitySensorReading *> *> **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.Altimeter),
++        uuid(72f057fd-8f04-49f1-b4a7-f4e363b701a2)
++    ]
++    interface IAltimeter : IInspectable
++    {
++        /* methods left out */
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.Altimeter),
++        uuid(9eb4d7c3-e5ac-47ce-8eef-d3718168c01f)
++    ]
++    interface IAltimeterStatics : IInspectable
++    {
++        HRESULT GetDefault([out, retval] Windows.Devices.Sensors.Altimeter **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.Barometer),
++        uuid(934475a8-78bf-452f-b017-f0209ce6dab4)
++    ]
++    interface IBarometer : IInspectable
++    {
++        /* methods left out */
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.Barometer),
++        uuid(286b270a-02e3-4f86-84fc-fdd892b5940f)
++    ]
++    interface IBarometerStatics : IInspectable
++    {
++        HRESULT GetDefault([out, retval] Windows.Devices.Sensors.Barometer **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.Barometer),
++        uuid(8fc6b1e7-95ff-44ac-878e-d65c8308c34c)
++    ]
++    interface IBarometerStatics2 : IInspectable
++    {
++        HRESULT FromIdAsync([in] HSTRING deviceId, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.Barometer *> **result);
++        HRESULT GetDeviceSelector([out, retval] HSTRING *result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.Compass),
++        uuid(292ffa94-1b45-403c-ba06-b106dba69a64)
++    ]
++    interface ICompass : IInspectable
++    {
++        /* methods left out */
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.Compass),
++        uuid(9abc97df-56ec-4c25-b54d-40a68bb5b269)
++    ]
++    interface ICompassStatics : IInspectable
++    {
++        HRESULT GetDefault([out, retval] Windows.Devices.Sensors.Compass **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.Compass),
++        uuid(0ace0ead-3baa-4990-9ce4-be0913754ed2)
++    ]
++    interface ICompassStatics2 : IInspectable
++    {
++        HRESULT GetDeviceSelector([out, retval] HSTRING *result);
++        HRESULT FromIdAsync([in] HSTRING deviceId, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.Compass *> **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.Gyrometer),
++        uuid(fdb9a9c4-84b1-4ca2-9763-9b589506c70c)
++    ]
++    interface IGyrometer : IInspectable
++    {
++        /* methods left out */
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.Gyrometer),
++        uuid(83b6e7c9-e49d-4b39-86e6-cd554be4c5c1)
++    ]
++    interface IGyrometerStatics : IInspectable
++    {
++        HRESULT GetDefault([out, retval] Windows.Devices.Sensors.Gyrometer **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.Gyrometer),
++        uuid(ef83f7a1-d700-4204-9613-79c6b161df4e)
++    ]
++    interface IGyrometerStatics2 : IInspectable
++    {
++        HRESULT GetDeviceSelector([out, retval] HSTRING *result);
++        HRESULT FromIdAsync([in] HSTRING deviceId, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.Gyrometer *> **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.HingeAngleSensor),
++        uuid(e9d3be02-bfdf-437f-8c29-88c77393d309)
++    ]
++    interface IHingeAngleSensor : IInspectable
++    {
++        /* methods left out */
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.HingeAngleSensor),
++        uuid(b7b63910-fbb1-4123-89ce-4ea34eb0dfca)
++    ]
++    interface IHingeAngleSensorStatics : IInspectable
++    {
++        HRESULT GetDeviceSelector([out, retval] HSTRING *result);
++        HRESULT GetDefaultAsync([out, retval] Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.HingeAngleSensor *> **result);
++        HRESULT GetRelatedToAdjacentPanelsAsync([in] HSTRING firstPanelId, [in] HSTRING secondPanelId, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.HingeAngleSensor *> **result);
++        HRESULT FromIdAsync([in] HSTRING deviceId, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.HingeAngleSensor *> **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.HumanPresenceSensor),
++        uuid(2116788b-e389-5cc3-9a97-cb17be1008bd)
++    ]
++    interface IHumanPresenceSensor : IInspectable
++    {
++        /* methods left out */
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.HumanPresenceSensor),
++        uuid(2ae89842-dba9-56b2-9f27-eac69d621004)
++    ]
++    interface IHumanPresenceSensorStatics : IInspectable
++    {
++        HRESULT GetDeviceSelector([out, retval] HSTRING *result);
++        HRESULT FromIdAsync([in] HSTRING sensorId, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.HumanPresenceSensor *> **result);
++        HRESULT GetDefaultAsync([out, retval] Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.HumanPresenceSensor *> **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.HumanPresenceSensor),
++        uuid(5de35843-d260-5a87-995e-ace91326e1c4)
++    ]
++    interface IHumanPresenceSensorStatics2 : IInspectable
++    {
++        HRESULT FromId([in] HSTRING sensorId, [out, retval] Windows.Devices.Sensors.HumanPresenceSensor **result);
++        HRESULT GetDefault([out, retval] Windows.Devices.Sensors.HumanPresenceSensor **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.Inclinometer),
++        uuid(2648ca6f-2286-406f-9161-f0c4bd806ebf)
++    ]
++    interface IInclinometer : IInspectable
++    {
++        /* methods left out */
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.Inclinometer),
++        uuid(f22ec551-9c30-453a-8b49-3c3eeb33cb61)
++    ]
++    interface IInclinometerStatics : IInspectable
++    {
++        HRESULT GetDefault([out, retval] Windows.Devices.Sensors.Inclinometer **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.Inclinometer),
++        uuid(043f9775-6a1e-499c-86e0-638c1a864b00)
++    ]
++    interface IInclinometerStatics2 : IInspectable
++    {
++        HRESULT GetDefaultForRelativeReadings([out, retval] Windows.Devices.Sensors.Inclinometer **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.Inclinometer),
++        uuid(bd9a4280-b91a-4829-9392-abc0b6bdf2b4)
++    ]
++    interface IInclinometerStatics3 : IInspectable
++    {
++        [overload("GetDefault")] HRESULT GetDefaultWithSensorReadingType([in] Windows.Devices.Sensors.SensorReadingType sensorReadingtype, [out, retval] Windows.Devices.Sensors.Inclinometer **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.Inclinometer),
++        uuid(e8ba96f9-6e85-4a83-aed0-d7cdcc9856c8)
++    ]
++    interface IInclinometerStatics4 : IInspectable
++    {
++        HRESULT GetDeviceSelector([in] Windows.Devices.Sensors.SensorReadingType readingType, [out, retval] HSTRING *result);
++        HRESULT FromIdAsync([in] HSTRING deviceId, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.Inclinometer *> **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.LightSensor),
++        uuid(f84c0718-0c54-47ae-922e-789f57fb03a0)
++    ]
++    interface ILightSensor : IInspectable
++    {
++        /* methods left out */
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.LightSensor),
++        uuid(45db8c84-c3a8-471e-9a53-6457fad87c0e)
++    ]
++    interface ILightSensorStatics : IInspectable
++    {
++        HRESULT GetDefault([out, retval] Windows.Devices.Sensors.LightSensor **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.LightSensor),
++        uuid(0ec0a650-ddc6-40ab-ace3-ec3359d42c51)
++    ]
++    interface ILightSensorStatics2 : IInspectable
++    {
++        HRESULT GetDeviceSelector([out, retval] HSTRING *result);
++        HRESULT FromIdAsync([in] HSTRING deviceId, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.LightSensor *> **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.Magnetometer),
++        uuid(484f626e-d3c9-4111-b3f6-2cf1faa418d5)
++    ]
++    interface IMagnetometer : IInspectable
++    {
++        /* methods left out */
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.Magnetometer),
++        uuid(853c64cc-0698-4dda-a6df-9cb9cc4ab40a)
++    ]
++    interface IMagnetometerStatics : IInspectable
++    {
++        HRESULT GetDefault([out, retval] Windows.Devices.Sensors.Magnetometer **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.Magnetometer),
++        uuid(2c0819f0-ffc6-4f89-a06f-18fa10792933)
++    ]
++    interface IMagnetometerStatics2 : IInspectable
++    {
++        HRESULT GetDeviceSelector([out, retval] HSTRING *result);
++        HRESULT FromIdAsync([in] HSTRING deviceId, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.Magnetometer *> **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.OrientationSensor),
++        uuid(5e354635-cf6b-4c63-abd8-10252b0bf6ec)
++    ]
++    interface IOrientationSensor : IInspectable
++    {
++        /* methods left out */
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.OrientationSensor),
++        uuid(10ef8712-fb4c-428a-898b-2765e409e669)
++    ]
++    interface IOrientationSensorStatics : IInspectable
++    {
++        HRESULT GetDefault([out, retval] Windows.Devices.Sensors.OrientationSensor **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.OrientationSensor),
++        uuid(59da0d0b-d40a-4c71-9276-8a272a0a6619)
++    ]
++    interface IOrientationSensorStatics2 : IInspectable
++    {
++        HRESULT GetDefaultForRelativeReadings([out, retval] Windows.Devices.Sensors.OrientationSensor **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.OrientationSensor),
++        uuid(d82ce920-2777-40ff-9f59-d654b085f12f)
++    ]
++    interface IOrientationSensorStatics3 : IInspectable
++    {
++        [overload("GetDefault")] HRESULT GetDefaultWithSensorReadingType([in] Windows.Devices.Sensors.SensorReadingType sensorReadingtype, [out, retval] Windows.Devices.Sensors.OrientationSensor **result);
++        [overload("GetDefault")] HRESULT GetDefaultWithSensorReadingTypeAndSensorOptimizationGoal([in] Windows.Devices.Sensors.SensorReadingType sensorReadingType, [in] Windows.Devices.Sensors.SensorOptimizationGoal optimizationGoal, [out, retval] Windows.Devices.Sensors.OrientationSensor **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.OrientationSensor),
++        uuid(a67feb55-2c85-4b28-a0fe-58c4b20495f5)
++    ]
++    interface IOrientationSensorStatics4 : IInspectable
++    {
++        HRESULT GetDeviceSelector([in] Windows.Devices.Sensors.SensorReadingType readingType, [out, retval] HSTRING *result);
++        [overload("GetDeviceSelector")] HRESULT GetDeviceSelectorWithSensorReadingTypeAndSensorOptimizationGoal([in] Windows.Devices.Sensors.SensorReadingType readingType, [in] Windows.Devices.Sensors.SensorOptimizationGoal optimizationGoal, [out, retval] HSTRING *result);
++        HRESULT FromIdAsync([in] HSTRING deviceId, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.OrientationSensor *> **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.Pedometer),
++        uuid(9a1e013d-3d98-45f8-8920-8e4ecaca5f97)
++    ]
++    interface IPedometer : IInspectable
++    {
++        /* methods left out */
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.Pedometer),
++        uuid(82980a2f-4083-4dfb-b411-938ea0f4b946)
++    ]
++    interface IPedometerStatics : IInspectable
++    {
++        HRESULT FromIdAsync([in] HSTRING deviceId, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.Pedometer *> **result);
++        HRESULT GetDefaultAsync([out, retval] Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.Pedometer *> **result);
++        HRESULT GetDeviceSelector([out, retval] HSTRING *result);
++        HRESULT GetSystemHistoryAsync([in] Windows.Foundation.DateTime fromTime, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Foundation.Collections.IVectorView<Windows.Devices.Sensors.PedometerReading *> *> **result);
++        [overload("GetSystemHistoryAsync")] HRESULT GetSystemHistoryWithDurationAsync([in] Windows.Foundation.DateTime fromTime, [in] Windows.Foundation.TimeSpan duration, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Foundation.Collections.IVectorView<Windows.Devices.Sensors.PedometerReading *> *> **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.ProximitySensor),
++        uuid(54c076b8-ecfb-4944-b928-74fc504d47ee)
++    ]
++    interface IProximitySensor : IInspectable
++    {
++        /* methods left out */
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.ProximitySensor),
++        uuid(29186649-6269-4e57-a5ad-82be80813392)
++    ]
++    interface IProximitySensorStatics : IInspectable
++    {
++        HRESULT GetDeviceSelector([out, retval] HSTRING *result);
++        HRESULT FromId([in] HSTRING sensorId, [out, retval] Windows.Devices.Sensors.ProximitySensor **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.SimpleOrientationSensor),
++        uuid(5ff53856-214a-4dee-a3f9-616f1ab06ffd)
++    ]
++    interface ISimpleOrientationSensor : IInspectable
++    {
++        /* methods left out */
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.SimpleOrientationSensor),
++        uuid(72ed066f-70aa-40c6-9b1b-3433f7459b4e)
++    ]
++    interface ISimpleOrientationSensorStatics : IInspectable
++    {
++        HRESULT GetDefault([out, retval] Windows.Devices.Sensors.SimpleOrientationSensor **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.SimpleOrientationSensor),
++        uuid(848f9c7f-b138-4e11-8910-a2a2a3b56d83)
++    ]
++    interface ISimpleOrientationSensorStatics2 : IInspectable
++    {
++        HRESULT GetDeviceSelector([out, retval] HSTRING *result);
++        HRESULT FromIdAsync([in] HSTRING deviceId, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.SimpleOrientationSensor *> **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.ActivitySensorReading),
++        uuid(85125a96-1472-40a2-b2ae-e1ef29226c78)
++    ]
++    interface IActivitySensorReading : IInspectable
++    {
++        /* methods left out */
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.PedometerReading),
++        uuid(2245dcf4-a8e1-432f-896a-be0dd9b02d24)
++    ]
++    interface IPedometerReading : IInspectable
++    {
++        /* methods left out */
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.Devices.Sensors.IAccelerometerStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.Devices.Sensors.IAccelerometerStatics2, Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.Devices.Sensors.IAccelerometerStatics3, Windows.Foundation.UniversalApiContract, 1.0),
++        threading(both)
++    ]
++    runtimeclass Accelerometer
++    {
++        [default] interface Windows.Devices.Sensors.IAccelerometer;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.Devices.Sensors.IActivitySensorStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        threading(both)
++    ]
++    runtimeclass ActivitySensor
++    {
++        [default] interface Windows.Devices.Sensors.IActivitySensor;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.Devices.Sensors.IAltimeterStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        threading(both)
++    ]
++    runtimeclass Altimeter
++    {
++        [default] interface Windows.Devices.Sensors.IAltimeter;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.Devices.Sensors.IBarometerStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.Devices.Sensors.IBarometerStatics2, Windows.Foundation.UniversalApiContract, 1.0),
++        threading(both)
++    ]
++    runtimeclass Barometer
++    {
++        [default] interface Windows.Devices.Sensors.IBarometer;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.Devices.Sensors.ICompassStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.Devices.Sensors.ICompassStatics2, Windows.Foundation.UniversalApiContract, 1.0),
++        threading(both)
++    ]
++    runtimeclass Compass
++    {
++        [default] interface Windows.Devices.Sensors.ICompass;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.Devices.Sensors.IGyrometerStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.Devices.Sensors.IGyrometerStatics2, Windows.Foundation.UniversalApiContract, 1.0),
++        threading(both)
++    ]
++    runtimeclass Gyrometer
++    {
++        [default] interface Windows.Devices.Sensors.IGyrometer;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.Devices.Sensors.IHingeAngleSensorStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        threading(both)
++    ]
++    runtimeclass HingeAngleSensor
++    {
++        [default] interface Windows.Devices.Sensors.IHingeAngleSensor;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.Devices.Sensors.IHumanPresenceSensorStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.Devices.Sensors.IHumanPresenceSensorStatics2, Windows.Foundation.UniversalApiContract, 1.0),
++        threading(both)
++    ]
++    runtimeclass HumanPresenceSensor
++    {
++        [default] interface Windows.Devices.Sensors.IHumanPresenceSensor;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.Devices.Sensors.IInclinometerStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.Devices.Sensors.IInclinometerStatics2, Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.Devices.Sensors.IInclinometerStatics3, Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.Devices.Sensors.IInclinometerStatics4, Windows.Foundation.UniversalApiContract, 1.0),
++        threading(both)
++    ]
++    runtimeclass Inclinometer
++    {
++        [default] interface Windows.Devices.Sensors.IInclinometer;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.Devices.Sensors.ILightSensorStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.Devices.Sensors.ILightSensorStatics2, Windows.Foundation.UniversalApiContract, 1.0),
++        threading(both)
++    ]
++    runtimeclass LightSensor
++    {
++        [default] interface Windows.Devices.Sensors.ILightSensor;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.Devices.Sensors.IMagnetometerStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.Devices.Sensors.IMagnetometerStatics2, Windows.Foundation.UniversalApiContract, 1.0),
++        threading(both)
++    ]
++    runtimeclass Magnetometer
++    {
++        [default] interface Windows.Devices.Sensors.IMagnetometer;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.Devices.Sensors.IOrientationSensorStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.Devices.Sensors.IOrientationSensorStatics2, Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.Devices.Sensors.IOrientationSensorStatics3, Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.Devices.Sensors.IOrientationSensorStatics4, Windows.Foundation.UniversalApiContract, 1.0),
++        threading(both)
++    ]
++    runtimeclass OrientationSensor
++    {
++        [default] interface Windows.Devices.Sensors.IOrientationSensor;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.Devices.Sensors.IPedometerStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        threading(both)
++    ]
++    runtimeclass Pedometer
++    {
++        [default] interface Windows.Devices.Sensors.IPedometer;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.Devices.Sensors.IProximitySensorStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        threading(both)
++    ]
++    runtimeclass ProximitySensor
++    {
++        [default] interface Windows.Devices.Sensors.IProximitySensor;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.Devices.Sensors.ISimpleOrientationSensorStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.Devices.Sensors.ISimpleOrientationSensorStatics2, Windows.Foundation.UniversalApiContract, 1.0),
++        threading(both)
++    ]
++    runtimeclass SimpleOrientationSensor
++    {
++        [default] interface Windows.Devices.Sensors.ISimpleOrientationSensor;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile)
++    ]
++    runtimeclass ActivitySensorReading
++    {
++        [default] interface Windows.Devices.Sensors.IActivitySensorReading;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile)
++    ]
++    runtimeclass PedometerReading
++    {
++        [default] interface Windows.Devices.Sensors.IPedometerReading;
++    }
++}
++
++namespace Windows.Devices.Sensors.Custom {
++    interface ICustomSensor;
++    interface ICustomSensorStatics;
++    runtimeclass CustomSensor;
++
++    declare {
++        interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.Devices.Sensors.Custom.CustomSensor *>;
++        interface Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.Custom.CustomSensor *>;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.Custom.CustomSensor),
++        uuid(a136f9ad-4034-4b4d-99dd-531aac649c09)
++    ]
++    interface ICustomSensor : IInspectable
++    {
++        /* methods left out */
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Devices.Sensors.Custom.CustomSensor),
++        uuid(992052cf-f422-4c7d-836b-e7dc74a7124b)
++    ]
++    interface ICustomSensorStatics : IInspectable
++    {
++        HRESULT GetDeviceSelector([in] GUID interfaceId, [out, retval] HSTRING *result);
++        HRESULT FromIdAsync([in] HSTRING sensorId, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Devices.Sensors.Custom.CustomSensor *> **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.Devices.Sensors.Custom.ICustomSensorStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        threading(both)
++    ]
++    runtimeclass CustomSensor
++    {
++        [default] interface Windows.Devices.Sensors.Custom.ICustomSensor;
++    }
++}

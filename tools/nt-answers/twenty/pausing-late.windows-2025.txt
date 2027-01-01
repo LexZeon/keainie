@@ -1,0 +1,10 @@
+pause 00000000 new thread 1
+it ran 1
+its count was 0
+go on 00000000
+then ran 1
+asked to leave, left 0
+go on 00000000 left 1
+code 7
+end while paused 1 left 1 code 9
+end

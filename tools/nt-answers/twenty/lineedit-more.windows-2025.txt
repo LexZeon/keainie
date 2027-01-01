@@ -1,0 +1,172 @@
+-- 宽 120
+-- 开头的模式 1f7
+## copy this over here
+字	P>copy this over here @21,0 高25
+补回车	P>copy this over here @0,1 高25
+读到 1 错0 21个 copy this over here\r\n
+## <f2>v<f2>h<f2>h<f2>z
+f2	[框] @2,0 高25
+字	P>copy this o @13,0 高25
+f2	[框] @13,0 高25
+字	P>copy this over @17,0 高25
+f2	[框] @17,0 高25
+字	P>copy this over @17,0 高25
+f2	[框] @17,0 高25
+字	P>copy this over @17,0 高25
+补回车	P>copy this over @0,1 高25
+读到 1 错0 17个 copy this over \r\n
+## copy this over here
+字	P>copy this over here @21,0 高25
+补回车	P>copy this over here @0,1 高25
+读到 1 错0 21个 copy this over here\r\n
+## <f3><home><f4>t<f4>t<f4>z
+f3	P>copy this over here @21,0 高25
+home	P>copy this over here @2,0 高25
+f4	[框] @2,0 高25
+字	P>this over here @2,0 高25
+f4	[框] @2,0 高25
+字	P>this over here @2,0 高25
+f4	[框] @2,0 高25
+字	P> @2,0 高25
+补回车	P> @0,1 高25
+读到 1 错0 2个 \r\n
+## alpha
+字	P>alpha @7,0 高25
+补回车	P>alpha @0,1 高25
+读到 1 错0 7个 alpha\r\n
+## beta
+字	P>beta @6,0 高25
+补回车	P>beta @0,1 高25
+读到 1 错0 6个 beta\r\n
+## gamma
+字	P>gamma @7,0 高25
+补回车	P>gamma @0,1 高25
+读到 1 错0 7个 gamma\r\n
+## <f7><down><down><right>
+f7	[框] @2,0 高25
+down	[框] @2,0 高25
+down	[框] @2,0 高25
+right	P>gamma @7,0 高25
+补回车	P>gamma @0,1 高25
+读到 1 错0 7个 gamma\r\n
+## <f7><pgup><right>
+f7	[框] @2,0 高25
+pgup	[框] @2,0 高25
+right	P>copy this over here @21,0 高25
+补回车	P>copy this over here @0,1 高25
+读到 1 错0 21个 copy this over here\r\n
+## <f7><end><right>
+f7	[框] @2,0 高25
+end	[框] @2,0 高25
+right	P>copy this over here @21,0 高25
+补回车	P>copy this over here @0,1 高25
+读到 1 错0 21个 copy this over here\r\n
+## ab<f7><up><esc><left>c
+字	P>ab @4,0 高25
+f7	[框] @4,0 高25
+up	[框] @4,0 高25
+esc	P>ab @4,0 高25
+left	P>ab @3,0 高25
+字	P>acb @4,0 高25
+补回车	P>acb @0,1 高25
+读到 1 错0 5个 acb\r\n
+## ab<f7><up><right>
+字	P>ab @4,0 高25
+f7	[框] @4,0 高25
+up	[框] @4,0 高25
+right	P>copy this over here @21,0 高25
+补回车	P>copy this over here @0,1 高25
+读到 1 错0 21个 copy this over here\r\n
+## <f9>2<enter>
+f9	[框] @2,0 高25
+字	[框] @2,0 高25
+enter	P>copy this over here @21,0 高25
+补回车	P>copy this over here @0,1 高25
+读到 1 错0 21个 copy this over here\r\n
+## <f9>99<enter>
+f9	[框] @2,0 高25
+字	[框] @2,0 高25
+enter	P>copy this over here @21,0 高25
+补回车	P>copy this over here @0,1 高25
+读到 1 错0 21个 copy this over here\r\n
+## <f9>1<bs>2<enter>
+f9	[框] @2,0 高25
+字	[框] @2,0 高25
+bs	[框] @2,0 高25
+字	[框] @2,0 高25
+enter	P>copy this over here @21,0 高25
+补回车	P>copy this over here @0,1 高25
+读到 1 错0 21个 copy this over here\r\n
+## ab<f9>1<enter>
+字	P>ab @4,0 高25
+f9	[框] @4,0 高25
+字	[框] @4,0 高25
+enter	P>copy this over @17,0 高25
+补回车	P>copy this over @0,1 高25
+读到 1 错0 17个 copy this over \r\n
+## <f7><f9>1<enter>
+f7	[框] @2,0 高25
+f9	[框] @2,0 高25
+字	[框] @2,0 高25
+enter	P>copy this over @17,0 高25
+补回车	P>copy this over @0,1 高25
+读到 1 错0 17个 copy this over \r\n
+## <f1><f5><f1>
+f1	P>c @3,0 高25
+f5	P>copy this over @17,0 高25
+f1	P>copy this over @17,0 高25
+补回车	P>copy this over @0,1 高25
+读到 1 错0 17个 copy this over \r\n
+## <f8><up><up>
+f8	P>copy this over @2,0 高25
+up	P>copy this over here @21,0 高25
+up	P>copy this over here @21,0 高25
+补回车	P>copy this over here @0,1 高25
+读到 1 错0 21个 copy this over here\r\n
+## <up><f8><down>
+up	P>copy this over here @21,0 高25
+f8	P>copy this over here @21,0 高25
+down	P>copy this over here @21,0 高25
+补回车	P>copy this over here @0,1 高25
+读到 1 错0 21个 copy this over here\r\n
+## al<f8><home><f8>
+字	P>al @4,0 高25
+f8	P>alpha @4,0 高25
+home	P>alpha @2,0 高25
+f8	P>copy this over here @2,0 高25
+补回车	P>copy this over here @0,1 高25
+读到 1 错0 21个 copy this over here\r\n
+## a{9}b c<cleft><cleft><home><cright>
+字	P>a     b c @11,0 高25
+cleft	P>a     b c @10,0 高25
+cleft	P>a     b c @2,0 高25
+home	P>a     b c @2,0 高25
+cright	P>a     b c @10,0 高25
+补回车	P>a     b c @0,1 高25
+读到 1 错0 7个 a{9}b c\r\n
+## <f5><f5><f3>
+f5	P>a     b c @11,0 高25
+f5	P>copy this over here @21,0 高25
+f3	P>copy this over here @21,0 高25
+补回车	P>copy this over here @0,1 高25
+读到 1 错0 21个 copy this over here\r\n
+## <af7>
+af7	P> @2,0 高25
+补回车	P> @0,1 高25
+读到 1 错0 2个 \r\n
+## <f7><f5><f8><f3>
+f7	P> @2,0 高25
+f5	P> @2,0 高25
+f8	P> @2,0 高25
+f3	P> @2,0 高25
+补回车	P> @0,1 高25
+读到 1 错0 2个 \r\n
+## {4e2d}{6587}a<ins><home>b<right>c
+字	P>{4e2d}{6587}a @7,0 高25
+ins	P>{4e2d}{6587}a @7,0 高25
+home	P>{4e2d}{6587}a @2,0 高25
+字	P>b{6587}a @3,0 高25
+right	P>b{6587}a @5,0 高25
+字	P>b{6587}c @6,0 高25
+补回车	P>b{6587}c @0,1 高25
+读到 1 错0 5个 b{6587}c\r\n

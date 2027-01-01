@@ -1,0 +1,53 @@
+jpeg 160: 00000000 00000000 00000000
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  thumbnail 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f44 results 88982f44 null
+  preview 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f81 results 88982f81 null
+jpeg 16: 00000000 00000000 00000000
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  thumbnail 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.ImageStream"
+  type 00000000 "image/bmp"
+  at 0
+  codec 6b462062 ext 00000000 ".bmp",".dib",".rle" name 00000000 "BMP Decoder" mime 00000000 "image/bmp"
+  frame 00000000 format 87 alpha 2 dpi 96.01 96.01 16x12 oriented 16x12
+  preview 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f81 results 88982f81 null
+jpeg 0: 00000000 00000000 00000000
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 3 code 80070057 results 80070057
+ status 3 code 88982f50 results 88982f50 null
+tiff 160: 00000000 00000000 00000000
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  thumbnail 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.ImageStream"
+  type 00000000 "image/bmp"
+  at 0
+  codec 6b462062 ext 00000000 ".bmp",".dib",".rle" name 00000000 "BMP Decoder" mime 00000000 "image/bmp"
+  frame 00000000 format 87 alpha 2 dpi 96.01 96.01 160x120 oriented 160x120
+  preview 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f81 results 88982f81 null
+tiff 16: 00000000 00000000 00000000
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  thumbnail 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.ImageStream"
+  type 00000000 "image/bmp"
+  at 0
+  codec 6b462062 ext 00000000 ".bmp",".dib",".rle" name 00000000 "BMP Decoder" mime 00000000 "image/bmp"
+  frame 00000000 format 87 alpha 2 dpi 96.01 96.01 16x12 oriented 16x12
+  preview 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f81 results 88982f81 null
+tiff 0: 00000000 00000000 00000000
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 3 code 80070057 results 80070057
+ status 3 code 88982f50 results 88982f50 null
+png 160: 00000000 00000000 00000000
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 3 code 88982f81 results 88982f81
+ status 3 code 88982f50 results 88982f50 null
+png 16: 00000000 00000000 00000000
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 3 code 88982f81 results 88982f81
+ status 3 code 88982f50 results 88982f50 null
+png 0: 00000000 00000000 00000000
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 3 code 80070057 results 80070057
+ status 3 code 88982f50 results 88982f50 null
+bmp 160: 00000000 00000000 00000000
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 3 code 88982f81 results 88982f81
+ status 3 code 88982f50 results 88982f50 null
+bmp 16: 00000000 00000000 00000000
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 3 code 88982f81 results 88982f81
+ status 3 code 88982f50 results 88982f50 null
+bmp 0: 00000000 00000000 00000000
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 3 code 80070057 results 80070057
+ status 3 code 88982f50 results 88982f50 null
+end

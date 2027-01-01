@@ -1,0 +1,153 @@
+bmp24 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapDecoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapDecoder"
+  frames 00000000 1
+  codec 6b462062 ext 00000000 ".bmp",".dib",".rle" name 00000000 "BMP Decoder" mime 00000000 "image/bmp"
+  frame 00000000 format 87 alpha 2 dpi 119.99 119.99 3x2 oriented 3x2
+  preview 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f81 results 88982f81 null
+  thumbnail 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f44 results 88982f44 null
+  get 0 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapFrame"
+  frame 00000000 format 87 alpha 2 dpi 119.99 119.99 3x2 oriented 3x2
+  get 1 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 3 code 88982f62 results 88982f62 null
+  container 88982f81 null
+bmp32 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapDecoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapDecoder"
+  frames 00000000 1
+  codec 6b462062 ext 00000000 ".bmp",".dib",".rle" name 00000000 "BMP Decoder" mime 00000000 "image/bmp"
+  frame 00000000 format 87 alpha 1 dpi 96.00 96.00 3x2 oriented 3x2
+  preview 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f81 results 88982f81 null
+  thumbnail 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f44 results 88982f44 null
+  get 0 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapFrame"
+  frame 00000000 format 87 alpha 1 dpi 96.00 96.00 3x2 oriented 3x2
+  get 1 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 3 code 88982f62 results 88982f62 null
+  container 88982f81 null
+gif 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapDecoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapDecoder"
+  frames 00000000 2
+  codec 381dda3c ext 00000000 ".gif" name 00000000 "GIF Decoder" mime 00000000 "image/gif"
+  frame 00000000 format 30 alpha 2 dpi 96.00 96.00 4x3 oriented 4x3
+  preview 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f81 results 88982f81 null
+  thumbnail 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f44 results 88982f44 null
+  get 0 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapFrame"
+  frame 00000000 format 30 alpha 2 dpi 96.00 96.00 4x3 oriented 4x3
+  get 1 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapFrame"
+  frame 00000000 format 30 alpha 2 dpi 96.00 96.00 2x2 oriented 2x2
+  get 2 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 3 code 88982f62 results 88982f62 null
+  container 00000000 object "Windows.Graphics.Imaging.BitmapPropertiesView"
+tiff1 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapDecoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapDecoder"
+  frames 00000000 1
+  codec b54e85d9 ext 00000000 ".tiff",".tif" name 00000000 "TIFF Decoder" mime 00000000 "image/tiff","image/tif"
+  frame 00000000 format 87 alpha 2 dpi 144.00 144.00 3x2 oriented 3x2
+  preview 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f81 results 88982f81 null
+  thumbnail 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f44 results 88982f44 null
+  get 0 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapFrame"
+  frame 00000000 format 87 alpha 2 dpi 144.00 144.00 3x2 oriented 3x2
+  get 1 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 3 code 88982f62 results 88982f62 null
+  container 88982f81 null
+tiff6 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapDecoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapDecoder"
+  frames 00000000 1
+  codec b54e85d9 ext 00000000 ".tiff",".tif" name 00000000 "TIFF Decoder" mime 00000000 "image/tiff","image/tif"
+  frame 00000000 format 87 alpha 2 dpi 144.00 144.00 3x2 oriented 2x3
+  preview 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f81 results 88982f81 null
+  thumbnail 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f44 results 88982f44 null
+  get 0 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapFrame"
+  frame 00000000 format 87 alpha 2 dpi 144.00 144.00 3x2 oriented 2x3
+  get 1 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 3 code 88982f62 results 88982f62 null
+  container 88982f81 null
+tiff3 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapDecoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapDecoder"
+  frames 00000000 1
+  codec b54e85d9 ext 00000000 ".tiff",".tif" name 00000000 "TIFF Decoder" mime 00000000 "image/tiff","image/tif"
+  frame 00000000 format 87 alpha 2 dpi 144.00 144.00 3x2 oriented 3x2
+  preview 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f81 results 88982f81 null
+  thumbnail 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f44 results 88982f44 null
+  get 0 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapFrame"
+  frame 00000000 format 87 alpha 2 dpi 144.00 144.00 3x2 oriented 3x2
+  get 1 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 3 code 88982f62 results 88982f62 null
+  container 88982f81 null
+tiff5 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapDecoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapDecoder"
+  frames 00000000 1
+  codec b54e85d9 ext 00000000 ".tiff",".tif" name 00000000 "TIFF Decoder" mime 00000000 "image/tiff","image/tif"
+  frame 00000000 format 87 alpha 2 dpi 144.00 144.00 3x2 oriented 2x3
+  preview 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f81 results 88982f81 null
+  thumbnail 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f44 results 88982f44 null
+  get 0 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapFrame"
+  frame 00000000 format 87 alpha 2 dpi 144.00 144.00 3x2 oriented 2x3
+  get 1 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 3 code 88982f62 results 88982f62 null
+  container 88982f81 null
+png32 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapDecoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapDecoder"
+  frames 00000000 1
+  codec e018945b ext 00000000 ".png" name 00000000 "PNG Decoder" mime 00000000 "image/png"
+  frame 00000000 format 87 alpha 1 dpi 119.99 71.98 3x2 oriented 3x2
+  preview 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f81 results 88982f81 null
+  thumbnail 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f44 results 88982f44 null
+  get 0 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapFrame"
+  frame 00000000 format 87 alpha 1 dpi 119.99 71.98 3x2 oriented 3x2
+  get 1 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 3 code 88982f62 results 88982f62 null
+  container 88982f81 null
+png24 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapDecoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapDecoder"
+  frames 00000000 1
+  codec e018945b ext 00000000 ".png" name 00000000 "PNG Decoder" mime 00000000 "image/png"
+  frame 00000000 format 87 alpha 2 dpi 119.99 71.98 3x2 oriented 3x2
+  preview 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f81 results 88982f81 null
+  thumbnail 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f44 results 88982f44 null
+  get 0 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapFrame"
+  frame 00000000 format 87 alpha 2 dpi 119.99 71.98 3x2 oriented 3x2
+  get 1 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 3 code 88982f62 results 88982f62 null
+  container 88982f81 null
+pnggray 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapDecoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapDecoder"
+  frames 00000000 1
+  codec e018945b ext 00000000 ".png" name 00000000 "PNG Decoder" mime 00000000 "image/png"
+  frame 00000000 format 30 alpha 2 dpi 119.99 71.98 3x2 oriented 3x2
+  preview 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f81 results 88982f81 null
+  thumbnail 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f44 results 88982f44 null
+  get 0 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapFrame"
+  frame 00000000 format 30 alpha 2 dpi 119.99 71.98 3x2 oriented 3x2
+  get 1 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 3 code 88982f62 results 88982f62 null
+  container 88982f81 null
+png16 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapDecoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapDecoder"
+  frames 00000000 1
+  codec e018945b ext 00000000 ".png" name 00000000 "PNG Decoder" mime 00000000 "image/png"
+  frame 00000000 format 12 alpha 1 dpi 119.99 71.98 3x2 oriented 3x2
+  preview 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f81 results 88982f81 null
+  thumbnail 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f44 results 88982f44 null
+  get 0 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapFrame"
+  frame 00000000 format 12 alpha 1 dpi 119.99 71.98 3x2 oriented 3x2
+  get 1 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 3 code 88982f62 results 88982f62 null
+  container 88982f81 null
+pnggray16 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapDecoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapDecoder"
+  frames 00000000 1
+  codec e018945b ext 00000000 ".png" name 00000000 "PNG Decoder" mime 00000000 "image/png"
+  frame 00000000 format 12 alpha 2 dpi 119.99 71.98 3x2 oriented 3x2
+  preview 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f81 results 88982f81 null
+  thumbnail 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f44 results 88982f44 null
+  get 0 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapFrame"
+  frame 00000000 format 12 alpha 2 dpi 119.99 71.98 3x2 oriented 3x2
+  get 1 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 3 code 88982f62 results 88982f62 null
+  container 88982f81 null
+tifftwo 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapDecoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapDecoder"
+  frames 00000000 2
+  codec b54e85d9 ext 00000000 ".tiff",".tif" name 00000000 "TIFF Decoder" mime 00000000 "image/tiff","image/tif"
+  frame 00000000 format 87 alpha 2 dpi 120.00 72.00 3x2 oriented 3x2
+  preview 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f81 results 88982f81 null
+  thumbnail 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f44 results 88982f44 null
+  get 0 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapFrame"
+  frame 00000000 format 87 alpha 2 dpi 120.00 72.00 3x2 oriented 3x2
+  get 1 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapFrame"
+  frame 00000000 format 87 alpha 2 dpi 120.00 72.00 3x2 oriented 3x2
+  get 2 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 3 code 88982f62 results 88982f62 null
+  container 88982f81 null
+jpeg 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapDecoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapDecoder"
+  frames 00000000 1
+  codec 9456a480 ext 00000000 ".jpeg",".jpe",".jpg",".jfif",".exif" name 00000000 "JPEG Decoder" mime 00000000 "image/jpeg","image/jpe","image/jpg"
+  frame 00000000 format 87 alpha 2 dpi 120.00 72.00 16x8 oriented 16x8
+  preview 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f81 results 88982f81 null
+  thumbnail 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>" status 3 code 88982f44 results 88982f44 null
+  get 0 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapFrame"
+  frame 00000000 format 87 alpha 2 dpi 120.00 72.00 16x8 oriented 16x8
+  get 1 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>" status 3 code 88982f62 results 88982f62 null
+  container 88982f81 null
+junk 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapDecoder>" status 3 code 88982f50 results 88982f50 null
+empty 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapDecoder>" status 3 code 88982f50 results 88982f50 null
+nothing 80004003 null
+half 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapDecoder>" status 3 code 88982f07 results 88982f07 null
+as 389ea17b 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapDecoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapDecoder"
+as e018945b 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapDecoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapDecoder"
+as 6b462062 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapDecoder>" status 3 code 88982f07 results 88982f07 null
+as 11111111 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapDecoder>" status 3 code 88982f50 results 88982f50 null
+end

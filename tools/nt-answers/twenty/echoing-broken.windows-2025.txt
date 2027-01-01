@@ -1,0 +1,207 @@
+-- cmd /d  < bad1.cmd | echo x%errorlevel% | 
+\r\n
+#>bad1.cmd\r\n
+one\r\n
+three\r\n
+\r\n
+#>echo x%errorlevel%\r\n
+x0\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < call bad1.cmd | echo x%errorlevel% | 
+\r\n
+#>call bad1.cmd\r\n
+one\r\n
+three\r\n
+\r\n
+#>echo x%errorlevel%\r\n
+x0\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < call bad1.cmd & echo tail | 
+\r\n
+#>call bad1.cmd & echo tail\r\n
+one\r\n
+three\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < bad1.cmd || echo fail | 
+\r\n
+#>bad1.cmd || echo fail\r\n
+one\r\n
+three\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < for %a in (1 2) do @call bad2.cmd | 
+\r\n
+#>for %a in (1 2) do @call bad2.cmd\r\n
+\r\n
+#>echo three \r\n
+three\r\n
+\r\n
+#>if\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < for %a in (1 2) do @bad2.cmd | 
+\r\n
+#>for %a in (1 2) do @bad2.cmd\r\n
+\r\n
+#>echo three \r\n
+three\r\n
+\r\n
+#>if\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < bad3.cmd | echo x%errorlevel% | 
+\r\n
+#>bad3.cmd\r\n
+\r\n
+#>echo x%errorlevel%\r\n
+x7\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < bad4.cmd | echo x%errorlevel% | 
+\r\n
+#>bad4.cmd\r\n
+fine\r\n
+\r\n
+#>echo x%errorlevel%\r\n
+x0\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < bad5.cmd | echo [%qq%] x%errorlevel% | 
+\r\n
+#>bad5.cmd\r\n
+#>echo [%qq%] x%errorlevel%\r\n
+[%qq%] x0\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < cmd /d /c exit 7 | bad2.cmd | echo x%errorlevel% | 
+\r\n
+#>cmd /d /c exit 7\r\n
+\r\n
+#>bad2.cmd\r\n
+\r\n
+#>echo three \r\n
+three\r\n
+\r\n
+#>if\r\n
+\r\n
+#>echo x%errorlevel%\r\n
+x7\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < cmd /d /c exit 7 | if | echo x%errorlevel% | 
+\r\n
+#>cmd /d /c exit 7\r\n
+\r\n
+#>if\r\n
+\r\n
+#>echo x%errorlevel%\r\n
+x7\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < if | 
+\r\n
+#>if\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < (echo a) b | echo c | 
+\r\n
+#>(echo a) b\r\n
+\r\n
+#>echo c\r\n
+c\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < echo a | | echo c | 
+\r\n
+#>echo a |\r\n
+\r\n
+#>echo c\r\n
+c\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < & echo a | 
+\r\n
+#>& echo a\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < echo a > | 
+\r\n
+#>echo a >\r\n
+\r\n
+#>
+code 0
+-- cmd /d /c bad1.cmd  < 
+one\r\n
+three\r\n
+code 255
+-- cmd /d /c call bad1.cmd  < 
+one\r\n
+three\r\n
+code 255
+-- cmd /d /c bad3.cmd  < 
+
+code 255
+-- cmd /d /c if  < 
+
+code 1
+-- cmd /d /c "echo a &&"  < 
+
+code 1
+-- cmd /d /c "(echo a"  < 
+
+code 1
+-- cmd /d /c "echo a & )"  < 
+a \r\n
+code 0
+-- cmd /d /c "echo a & if"  < 
+
+code 1
+-- cmd /d /c "bad2.cmd & echo tail"  < 
+\r\n
+#>echo three \r\n
+three\r\n
+\r\n
+#>if\r\n
+code 255
+-- cmd /d /c "bad2.cmd || echo fail"  < 
+\r\n
+#>echo three \r\n
+three\r\n
+\r\n
+#>if\r\n
+code 255
+-- cmd /d /c "call bad2.cmd || echo fail"  < 
+\r\n
+#>echo three \r\n
+three\r\n
+\r\n
+#>if\r\n
+code 255
+-- cmd /d /k bad1.cmd  < 
+one\r\n
+three\r\n
+\r\n
+#>
+code 0
+-- cmd /d /k if  < 
+
+code 1
+end

@@ -1,0 +1,102 @@
+-- 宽 120
+-- 开头的模式 1f7
+## template line
+字	P>template line @15,0 高25
+补回车	P>template line @0,1 高25
+读到 1 错0 15个 template line\r\n
+## <f1><f1><f1>XX<f1><f3><f3>
+f1	P>t @3,0 高25
+f1	P>te @4,0 高25
+f1	P>tem @5,0 高25
+字	P>temXX @7,0 高25
+f1	P>temXXa @8,0 高25
+f3	P>temXXate line @15,0 高25
+f3	P>temXXate line @15,0 高25
+补回车	P>temXXate line @0,1 高25
+读到 1 错0 15个 temXXate line\r\n
+## te<f3>
+字	P>te @4,0 高25
+f3	P>temXXate line @15,0 高25
+补回车	P>temXXate line @0,1 高25
+读到 1 错0 15个 temXXate line\r\n
+## <f5><f5>
+f5	P>temXXate line @15,0 高25
+f5	P>template line @15,0 高25
+补回车	P>template line @0,1 高25
+读到 1 错0 15个 template line\r\n
+## xyz<f5><f3>
+字	P>xyz @5,0 高25
+f5	P>template line @15,0 高25
+f3	P>template line @15,0 高25
+补回车	P>template line @0,1 高25
+读到 1 错0 15个 template line\r\n
+## ab<f6>c
+字	P>ab @4,0 高25
+f6	P>ab^Z @6,0 高25
+字	P>ab^Zc @7,0 高25
+补回车	P>ab^Zc @0,1 高25
+读到 1 错0 6个 ab{1a}c\r\n
+## <right><right><right><end>
+right	P>a @3,0 高25
+right	P>ab @4,0 高25
+right	P>ab^Z @6,0 高25
+end	P>ab^Z @6,0 高25
+补回车	P>ab^Z @0,1 高25
+读到 1 错0 5个 ab{1a}\r\n
+## <f3><home><f1><f3>
+f3	P>ab^Z @6,0 高25
+home	P>ab^Z @2,0 高25
+f1	P>ab^Z @3,0 高25
+f3	P>ab^Z @6,0 高25
+补回车	P>ab^Z @0,1 高25
+读到 1 错0 5个 ab{1a}\r\n
+## tango
+字	P>tango @7,0 高25
+补回车	P>tango @0,1 高25
+读到 1 错0 7个 tango\r\n
+## temple
+字	P>temple @8,0 高25
+补回车	P>temple @0,1 高25
+读到 1 错0 8个 temple\r\n
+## other
+字	P>other @7,0 高25
+补回车	P>other @0,1 高25
+读到 1 错0 7个 other\r\n
+## te<f8><f8><f8><f8>
+字	P>te @4,0 高25
+f8	P>temple @4,0 高25
+f8	P>template line @4,0 高25
+f8	P>temXXate line @4,0 高25
+f8	P>template line @4,0 高25
+补回车	P>template line @0,1 高25
+读到 1 错0 15个 template line\r\n
+## te<f8><esc><f8>
+字	P>te @4,0 高25
+f8	P>template line @4,0 高25
+esc	P> @2,0 高25
+f8	P>template line @2,0 高25
+补回车	P>template line @0,1 高25
+读到 1 错0 15个 template line\r\n
+## zz<f8>
+字	P>zz @4,0 高25
+f8	P>zz @4,0 高25
+补回车	P>zz @0,1 高25
+读到 1 错0 4个 zz\r\n
+## <f8><f8>
+f8	P>zz @2,0 高25
+f8	P>template line @2,0 高25
+补回车	P>template line @0,1 高25
+读到 1 错0 15个 template line\r\n
+## T<f8>
+字	P>T @3,0 高25
+f8	P>T @3,0 高25
+补回车	P>T @0,1 高25
+读到 1 错0 3个 T\r\n
+## <ins><f1><f1>a<f3>
+ins	P> @2,0 高25
+f1	P>T @3,0 高25
+f1	P>T @3,0 高25
+字	P>Ta @4,0 高25
+f3	P>Ta @4,0 高25
+补回车	P>Ta @0,1 高25
+读到 1 错0 4个 Ta\r\n

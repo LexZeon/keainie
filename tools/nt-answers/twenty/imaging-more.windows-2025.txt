@@ -1,0 +1,72 @@
+gray16 3x3 made 00000000
+  00000000 format 57 alpha 2 3x3 readonly 0 dpi 96 96 bytes 22 | 03203d5a 7794 | b1ceeb08 2542 | 5f7c99b6 d3f0
+  out 00000000  length 18 03203d5a 7794b1ce eb082542 5f7c99b6 d3f00a27 44617e9b b8d5f20f 2c496683 a0bddaf7 14314e6b
+gray16 5x2 made 00000000
+  00000000 format 57 alpha 2 5x2 readonly 0 dpi 96 96 bytes 22 | 03203d5a 7794b1ce eb08 | 25425f7c 99b6d3f0 0d2a
+  out 00000000  length 20 03203d5a 7794b1ce eb082542 5f7c99b6 d3f00d2a 44617e9b b8d5f20f 2c496683 a0bddaf7 14314e6b
+gray8 3x3 made 00000000
+  00000000 format 62 alpha 2 3x3 readonly 0 dpi 96 96 bytes 11 | 03203d | 5a7794 | b1ceeb
+  out 00000000  length 9 03203d5a 7794b1ce eb05223f 5c7996b3 d0ed0a27 44617e9b b8d5f20f 2c496683 a0bddaf7 14314e6b
+gray8 5x2 made 00000000
+  00000000 format 62 alpha 2 5x2 readonly 0 dpi 96 96 bytes 13 | 03203d5a 77 | 94b1ceeb 08
+  out 00000000  length 10 03203d5a 7794b1ce eb08223f 5c7996b3 d0ed0a27 44617e9b b8d5f20f 2c496683 a0bddaf7 14314e6b
+nv12 3x3 made 00000000
+  00000000 format 103 alpha 2 3x3 readonly 0 dpi 96 96 bytes 288 | 03203d | 5a7794 | b1ceeb | 0825
+  out 00000000  length 11 03203d5a 7794b1ce eb08253f 5c7996b3 d0ed0a27 44617e9b b8d5f20f 2c496683 a0bddaf7 14314e6b
+nv12 5x2 made 00000000
+  00000000 format 103 alpha 2 5x2 readonly 0 dpi 96 96 bytes 192 | 03203d5a 77 | 94b1ceeb 08 | 25425f7c
+  out 00000000  length 14 03203d5a 7794b1ce eb082542 5f7c96b3 d0ed0a27 44617e9b b8d5f20f 2c496683 a0bddaf7 14314e6b
+p010 3x3 made 00000000
+  00000000 format 104 alpha 2 3x3 readonly 0 dpi 96 96 bytes 288 | 03203d5a 7794 | b1ceeb08 2542 | 5f7c99b6 d3f0 | 0d2a4764
+  out 00000000  length 22 03203d5a 7794b1ce eb082542 5f7c99b6 d3f00d2a 47647e9b b8d5f20f 2c496683 a0bddaf7 14314e6b
+p010 5x2 made 00000000
+  00000000 format 104 alpha 2 5x2 readonly 0 dpi 96 96 bytes 192 | 03203d5a 7794b1ce eb08 | 25425f7c 99b6d3f0 0d2a | 4764819e bbd8f512
+  out 00000000  length 28 03203d5a 7794b1ce eb082542 5f7c99b6 d3f00d2a 4764819e bbd8f512 2c496683 a0bddaf7 14314e6b
+yuy2 3x3 made 00000000
+  00000000 format 107 alpha 2 3x3 readonly 0 dpi 96 96 bytes 192 | 03203d5a 77940000 | b1ceeb08 25420000 | 5f7c99b6 d3f00000
+  out 00000000  length 18 03203d5a 7794b1ce eb082542 5f7c99b6 d3f00a27 44617e9b b8d5f20f 2c496683 a0bddaf7 14314e6b
+yuy2 5x2 made 00000000
+  00000000 format 107 alpha 2 5x2 readonly 0 dpi 96 96 bytes 128 | 03203d5a 7794b1ce eb080000 | 25425f7c 99b6d3f0 0d2a0000
+  out 00000000  length 20 03203d5a 7794b1ce eb082542 5f7c99b6 d3f00d2a 44617e9b b8d5f20f 2c496683 a0bddaf7 14314e6b
+  00000000 format 87 alpha 1 2x1 readonly 1 dpi 50 96 bytes 8 | 00000000 00000000
+another format, same alpha c00d3e8c
+wider 80070057
+gray 00000000
+  00000000 format 62 alpha 2 2x1 readonly 0 dpi 96 96 bytes 2 | 092e
+nv12 00000000
+  00000000 format 103 alpha 2 4x2 readonly 0 dpi 96 96 bytes 192 | 092e5378 | a1c6eb10 | 395e83a8
+tiff6 flip 1 turn 0 cut 0  data 00000000 24 0a14ffff 0a50f5ff 3214e1ff 3250d7ff 5a14c3ff 5a50b9ff
+  again 80004005 99 none
+tiff6 flip 0 turn 1 cut 0  data 00000000 24 5a50b9ff 3250d7ff 0a50f5ff 5a14c3ff 3214e1ff 0a14ffff
+  again 80004005 99 none
+tiff6 flip 1 turn 1 cut 0  data 00000000 24 5a14c3ff 3214e1ff 0a14ffff 5a50b9ff 3250d7ff 0a50f5ff
+  again 80004005 99 none
+tiff6 flip 2 turn 3 cut 0  data 00000000 24 5a14c3ff 3214e1ff 0a14ffff 5a50b9ff 3250d7ff 0a50f5ff
+  again 80004005 99 none
+tiff6 flip 1 turn 0 cut 1  data 00000000 8 3250d7ff 5a50b9ff
+  again 80004005 99 none
+tiff5 flip 1 turn 0 cut 0  data 00000000 24 0a50f5ff 0a14ffff 3250d7ff 3214e1ff 5a50b9ff 5a14c3ff
+  again 80004005 99 none
+tiff5 flip 0 turn 1 cut 0  data 00000000 24 5a14c3ff 3214e1ff 0a14ffff 5a50b9ff 3250d7ff 0a50f5ff
+  again 80004005 99 none
+tiff5 flip 1 turn 1 cut 0  data 00000000 24 5a50b9ff 3250d7ff 0a50f5ff 5a14c3ff 3214e1ff 0a14ffff
+  again 80004005 99 none
+tiff5 flip 2 turn 3 cut 0  data 00000000 24 5a50b9ff 3250d7ff 0a50f5ff 5a14c3ff 3214e1ff 0a14ffff
+  again 80004005 99 none
+tiff5 flip 1 turn 0 cut 1  data 00000000 8 3214e1ff 5a14c3ff
+  again 80004005 99 none
+tiff3 flip 1 turn 0 cut 0  data 00000000 24 0a50f5ff 3250d7ff 5a50b9ff 0a14ffff 3214e1ff 5a14c3ff
+  again 80004005 99 none
+tiff3 flip 0 turn 1 cut 0  data 00000000 24 5a14c3ff 5a50b9ff 3214e1ff 3250d7ff 0a14ffff 0a50f5ff
+  again 80004005 99 none
+tiff3 flip 1 turn 1 cut 0  data 00000000 24 0a14ffff 0a50f5ff 3214e1ff 3250d7ff 5a14c3ff 5a50b9ff
+  again 80004005 99 none
+tiff3 flip 2 turn 3 cut 0  data 00000000 24 0a14ffff 0a50f5ff 3214e1ff 3250d7ff 5a14c3ff 5a50b9ff
+  again 80004005 99 none
+tiff3 flip 1 turn 0 cut 1 status 3 code 80070057 results 80070057 null
+  00000000 format 87 alpha 1 2x3 readonly 0 dpi 144 144 bytes 24 | f5500aff ff140aff | d75032ff e11432ff | b9505aff c3145aff
+  data 00000000 24 f5500aff ff140aff d75032ff e11432ff b9505aff c3145aff
+  again 80004005 99 none
+  00000000 format 87 alpha 1 2x3 readonly 0 dpi 144 144 bytes 24 | f5500aff ff140aff | d75032ff e11432ff | b9505aff c3145aff
+scaled 3x4 48 0a50f5ff 0a50f5ff 0a14ffff 0a14ffff 3250d7ff 3250d7ff 3214e1ff 3214e1ff 5a50b9ff 5a50b9ff 5a14c3ff 5a14c3ff
+end

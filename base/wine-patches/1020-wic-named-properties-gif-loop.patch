@@ -1,0 +1,526 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs：照片属性的名字、动图整份的属性、TIFF 压缩，存 JPEG 默认九成质量
+
+- System.Photo.Orientation、System.Title 一类的名字按微软公开文档「Photo Metadata Policies」换成各格式自己的路径，读、写、删都认。
+- 动图整份的属性能写了：循环几遍（/appext/…）、注释、画布大小。以前编码器答「没做」，存出来的动图只放一遍。
+- TIFF 存的时候照选项压缩，没说就用 LZW；以前一律不压，同一张图大十倍。
+- JPEG 没说质量时照真机用 0.9，以前是 0.75。
+- png 的分辨率截断不进位；缩放器两处错误号照真机；新版开发包里 png 解码器用的是另一个编号，也登记上。
+- 缩放器的权重、取整照 twenty/wicscale.cpp 问过，本来就对。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windowscodecs/encoder.c
++++ b/dlls/windowscodecs/encoder.c
+@@ -192,6 +192,9 @@
+             case ENCODER_OPTION_YCRCB_SUBSAMPLING:
+                 if (V_VT(val) == VT_UI1) options.subsampling = V_UI1(val);
+                 break;
++            case ENCODER_OPTION_COMPRESSION_METHOD:
++                if (V_VT(val) == VT_UI1) options.compression = V_UI1(val);
++                break;
+             case ENCODER_OPTION_SUPPRESS_APP0:
+                 if (V_VT(val) == VT_BOOL) options.suppress_app0 = V_BOOL(val) != 0;
+                 break;
+--- a/dlls/windowscodecs/gifformat.c
++++ b/dlls/windowscodecs/gifformat.c
+@@ -953,6 +953,8 @@
+ typedef struct GifEncoder
+ {
+     IWICBitmapEncoder IWICBitmapEncoder_iface;
++    IWICMetadataBlockWriter IWICMetadataBlockWriter_iface;
++    struct frame_metadata metadata;
+     LONG ref;
+     IStream *stream;
+     CRITICAL_SECTION lock;
+@@ -1529,8 +1531,8 @@
+     if (!encoder->info_written)
+     {
+         encoder->origin_hr = IStream_Seek(encoder->stream, pos, STREAM_SEEK_CUR, &encoder->origin);
+-        encoder->width = width;
+-        encoder->height = height;
++        encoder->width = max(width, encoder->width);
++        encoder->height = max(height, encoder->height);
+         return S_OK;
+     }
+     if (width <= encoder->width && height <= encoder->height) return S_OK;
+@@ -1548,6 +1550,46 @@
+     encoder->width = size[0];
+     encoder->height = size[1];
+     return S_OK;
++}
++
++/* GIF89a 24, 26: what is said of the whole file, in blocks of up to 255 bytes that an empty one ends. */
++static HRESULT gif_write_extensions(GifEncoder *encoder)
++{
++    const struct frame_property *application = NULL, *data = NULL, *comment = NULL;
++    BYTE head[14] = {0x21, 0xff, 11}, length;
++    UINT i, at, size;
++    HRESULT hr = S_OK;
++
++    for (i = 0; i < encoder->metadata.count; ++i)
++    {
++        if (encoder->metadata.items[i].tag == GIF_APPLICATION) application = &encoder->metadata.items[i];
++        if (encoder->metadata.items[i].tag == GIF_DATA) data = &encoder->metadata.items[i];
++        if (encoder->metadata.items[i].tag == GIF_COMMENT) comment = &encoder->metadata.items[i];
++    }
++    if (application)
++    {
++        memcpy(head + 3, application->value.caub.pElems, 11);
++        hr = gif_write(encoder->stream, head, sizeof(head));
++        /* the data has the lengths of its blocks in it already; stop at what does not hold together */
++        for (at = 0, size = data ? data->value.caub.cElems : 0; at < size && data->value.caub.pElems[at]; at += data->value.caub.pElems[at] + 1)
++            if (data->value.caub.pElems[at] >= size - at) break;
++        if (hr == S_OK && at) hr = gif_write(encoder->stream, data->value.caub.pElems, at);
++        length = 0;
++        if (hr == S_OK) hr = gif_write(encoder->stream, &length, 1);
++    }
++    if (hr == S_OK && comment)
++    {
++        head[1] = 0xfe;
++        hr = gif_write(encoder->stream, head, 2);
++        for (at = 0, size = strlen(comment->value.pszVal); hr == S_OK && at < size; at += length)
++        {
++            length = min(size - at, 255);
++            if ((hr = gif_write(encoder->stream, &length, 1)) == S_OK) hr = gif_write(encoder->stream, comment->value.pszVal + at, length);
++        }
++        length = 0;
++        if (hr == S_OK) hr = gif_write(encoder->stream, &length, 1);
++    }
++    return hr;
+ }
+ 
+ static HRESULT WINAPI GifFrameEncode_Commit(IWICBitmapFrameEncode *iface)
+@@ -1603,11 +1645,18 @@
+             return WINCODEC_ERR_UNSUPPORTEDOPERATION;
+         }
+         This->metadata.frozen = TRUE;
++        This->encoder->metadata.frozen = TRUE;
+         /* 输出流可以重入。写出期间冻结本帧和调色板，锁外调用流。 */
+         This->encoder->writing = TRUE;
+         LeaveCriticalSection(&This->encoder->lock);
+ 
+-        hr = gif_extend_screen(This->encoder, left + This->width, top + This->height);
++        for (index = 0, hr = S_OK; hr == S_OK && !This->encoder->info_written && index < This->encoder->metadata.count; ++index)
++        {
++            const struct frame_property *item = &This->encoder->metadata.items[index];
++            if (item->tag == GIF_WIDTH) hr = gif_extend_screen(This->encoder, item->value.uiVal, 0);
++            if (item->tag == GIF_HEIGHT) hr = gif_extend_screen(This->encoder, 0, item->value.uiVal);
++        }
++        if (hr == S_OK) hr = gif_extend_screen(This->encoder, left + This->width, top + This->height);
+ 
+         if (hr == S_OK && !This->encoder->info_written)
+         {
+@@ -1622,8 +1671,14 @@
+                 lsd.packed |= 0x80; /* global color table flag */
+             lsd.packed |= 0x07 << 4; /* color resolution */
+             lsd.packed |= 0x07; /* global color table size */
+-            lsd.background_color_index = 0; /* FIXME */
++            lsd.background_color_index = 0;
+             lsd.pixel_aspect_ratio = 0;
++            for (index = 0; index < This->encoder->metadata.count; ++index)
++            {
++                const struct frame_property *item = &This->encoder->metadata.items[index];
++                if (item->tag == GIF_BACKGROUND) lsd.background_color_index = item->value.bVal;
++                if (item->tag == GIF_ASPECT) lsd.pixel_aspect_ratio = item->value.bVal;
++            }
+             hr = gif_write(This->encoder->stream, &lsd, sizeof(lsd));
+             if (hr == S_OK && This->encoder->colors)
+             {
+@@ -1641,6 +1696,7 @@
+             }
+ 
+ 
++            if (hr == S_OK) hr = gif_write_extensions(This->encoder);
+             if (hr == S_OK)
+                 This->encoder->info_written = TRUE;
+         }
+@@ -1772,6 +1828,7 @@
+ 
+     if (!ref)
+     {
++        frame_metadata_clear(&This->metadata);
+         if (This->stream) IStream_Release(This->stream);
+         This->lock.DebugInfo->Spare[0] = 0;
+         DeleteCriticalSection(&This->lock);
+@@ -2076,12 +2133,110 @@
+     return hr;
+ }
+ 
+-static HRESULT WINAPI GifEncoder_GetMetadataQueryWriter(IWICBitmapEncoder *iface, IWICMetadataQueryWriter **writer)
++/* The blocks of the whole file cannot be had one by one; this keeps the encoder for who writes them by name. */
++static GifEncoder *encoder_from_IWICMetadataBlockWriter(IWICMetadataBlockWriter *iface)
+ {
+-    FIXME("%p,%p: stub\n", iface, writer);
++    return CONTAINING_RECORD(iface, GifEncoder, IWICMetadataBlockWriter_iface);
++}
++
++static HRESULT WINAPI GifEncoder_Block_QueryInterface(IWICMetadataBlockWriter *iface, REFIID iid, void **ppv)
++{
++    if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &IID_IWICMetadataBlockReader) || IsEqualIID(iid, &IID_IWICMetadataBlockWriter))
++    {
++        IWICMetadataBlockWriter_AddRef(iface);
++        *ppv = iface;
++        return S_OK;
++    }
++    *ppv = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI GifEncoder_Block_AddRef(IWICMetadataBlockWriter *iface)
++{
++    return IWICBitmapEncoder_AddRef(&encoder_from_IWICMetadataBlockWriter(iface)->IWICBitmapEncoder_iface);
++}
++
++static ULONG WINAPI GifEncoder_Block_Release(IWICMetadataBlockWriter *iface)
++{
++    return IWICBitmapEncoder_Release(&encoder_from_IWICMetadataBlockWriter(iface)->IWICBitmapEncoder_iface);
++}
++
++static HRESULT WINAPI GifEncoder_Block_GetContainerFormat(IWICMetadataBlockWriter *iface, GUID *format)
++{
++    if (!format) return E_INVALIDARG;
++    *format = GUID_ContainerFormatGif;
++    return S_OK;
++}
++
++static HRESULT WINAPI GifEncoder_Block_GetCount(IWICMetadataBlockWriter *iface, UINT *count)
++{
++    if (!count) return E_INVALIDARG;
++    *count = 0;
++    return S_OK;
++}
++
++static HRESULT WINAPI GifEncoder_Block_GetReaderByIndex(IWICMetadataBlockWriter *iface, UINT index, IWICMetadataReader **reader)
++{
++    return WINCODEC_ERR_PROPERTYNOTFOUND;
++}
++
++static HRESULT WINAPI GifEncoder_Block_GetEnumerator(IWICMetadataBlockWriter *iface, IEnumUnknown **metadata)
++{
+     return E_NOTIMPL;
+ }
+ 
++static HRESULT WINAPI GifEncoder_Block_InitializeFromBlockReader(IWICMetadataBlockWriter *iface, IWICMetadataBlockReader *reader)
++{
++    return WINCODEC_ERR_UNSUPPORTEDOPERATION;
++}
++
++static HRESULT WINAPI GifEncoder_Block_GetWriterByIndex(IWICMetadataBlockWriter *iface, UINT index, IWICMetadataWriter **writer)
++{
++    return WINCODEC_ERR_PROPERTYNOTFOUND;
++}
++
++static HRESULT WINAPI GifEncoder_Block_AddWriter(IWICMetadataBlockWriter *iface, IWICMetadataWriter *writer)
++{
++    return WINCODEC_ERR_UNSUPPORTEDOPERATION;
++}
++
++static HRESULT WINAPI GifEncoder_Block_SetWriterByIndex(IWICMetadataBlockWriter *iface, UINT index, IWICMetadataWriter *writer)
++{
++    return WINCODEC_ERR_PROPERTYNOTFOUND;
++}
++
++static HRESULT WINAPI GifEncoder_Block_RemoveWriterByIndex(IWICMetadataBlockWriter *iface, UINT index)
++{
++    return WINCODEC_ERR_PROPERTYNOTFOUND;
++}
++
++static const IWICMetadataBlockWriterVtbl GifEncoder_Block_Vtbl =
++{
++    GifEncoder_Block_QueryInterface,
++    GifEncoder_Block_AddRef,
++    GifEncoder_Block_Release,
++    GifEncoder_Block_GetContainerFormat,
++    GifEncoder_Block_GetCount,
++    GifEncoder_Block_GetReaderByIndex,
++    GifEncoder_Block_GetEnumerator,
++    GifEncoder_Block_InitializeFromBlockReader,
++    GifEncoder_Block_GetWriterByIndex,
++    GifEncoder_Block_AddWriter,
++    GifEncoder_Block_SetWriterByIndex,
++    GifEncoder_Block_RemoveWriterByIndex
++};
++
++static HRESULT WINAPI GifEncoder_GetMetadataQueryWriter(IWICBitmapEncoder *iface, IWICMetadataQueryWriter **writer)
++{
++    GifEncoder *This = impl_from_IWICBitmapEncoder(iface);
++
++    TRACE("%p,%p\n", iface, writer);
++
++    if (!writer) return E_INVALIDARG;
++    if (!This->initialized) return WINCODEC_ERR_NOTINITIALIZED;
++    return frame_query_writer(&This->IWICMetadataBlockWriter_iface, &This->metadata, writer);
++}
++
+ static const IWICBitmapEncoderVtbl GifEncoder_Vtbl =
+ {
+     GifEncoder_QueryInterface,
+@@ -2108,7 +2263,7 @@
+ 
+     *ppv = NULL;
+ 
+-    This = malloc(sizeof(*This));
++    This = calloc(1, sizeof(*This));
+     if (!This) return E_OUTOFMEMORY;
+ 
+     This->IWICBitmapEncoder_iface.lpVtbl = &GifEncoder_Vtbl;
+@@ -2116,6 +2271,10 @@
+     This->stream = NULL;
+     InitializeCriticalSectionEx(&This->lock, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
+     This->lock.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": GifEncoder.lock");
++    This->IWICMetadataBlockWriter_iface.lpVtbl = &GifEncoder_Block_Vtbl;
++    This->metadata.lock = &This->lock;
++    This->metadata.container = &GUID_ContainerFormatGif;
++    This->metadata.whole = TRUE;
+     This->initialized = FALSE;
+     This->writing = FALSE;
+     This->info_written = FALSE;
+--- a/dlls/windowscodecs/info.c
++++ b/dlls/windowscodecs/info.c
+@@ -2442,6 +2442,9 @@
+     BOOL found = FALSE;
+     HRESULT hr;
+ 
++    /* The name that programs made for Windows 8 and later have for the same decoder. */
++    if (IsEqualGUID(clsid, &CLSID_WICPngDecoder2)) return CreateComponentInfo(&CLSID_WICPngDecoder1, ppIInfo);
++
+     EnterCriticalSection(&component_info_cache_cs);
+ 
+     cache_entry = wine_rb_get(&component_info_cache, clsid);
+--- a/dlls/windowscodecs/libjpeg.c
++++ b/dlls/windowscodecs/libjpeg.c
+@@ -753,7 +753,8 @@
+ {
+     jpeg_component_info *y;
+ 
+-    if (frame->has_quality) jpeg_set_quality(c, (int)(100 * frame->quality + 0.5f), TRUE);
++    /* ImageQuality is 0.9 unless it is said. */
++    jpeg_set_quality(c, frame->has_quality ? (int)(100 * frame->quality + 0.5f) : 90, TRUE);
+     if (frame->suppress_app0) c->write_JFIF_header = FALSE;
+     if (c->jpeg_color_space != JCS_YCbCr) return;
+ 
+--- a/dlls/windowscodecs/libpng.c
++++ b/dlls/windowscodecs/libpng.c
+@@ -948,8 +948,8 @@
+ 
+     if (encoder_frame->dpix != 0.0 && encoder_frame->dpiy != 0.0)
+     {
+-        png_set_pHYs(This->png_ptr, This->info_ptr, (encoder_frame->dpix+0.0127) / 0.0254,
+-            (encoder_frame->dpiy+0.0127) / 0.0254, PNG_RESOLUTION_METER);
++        png_set_pHYs(This->png_ptr, This->info_ptr, encoder_frame->dpix / 0.0254,
++            encoder_frame->dpiy / 0.0254, PNG_RESOLUTION_METER);
+     }
+ 
+     if (This->format->color_type == PNG_COLOR_TYPE_PALETTE && encoder_frame->num_colors)
+--- a/dlls/windowscodecs/libtiff.c
++++ b/dlls/windowscodecs/libtiff.c
+@@ -1416,6 +1416,7 @@
+ 
+ static HRESULT CDECL tiff_encoder_create_frame(struct encoder* iface, const struct encoder_frame *frame)
+ {
++    uint16_t compression = COMPRESSION_LZW;
+     struct tiff_encoder* This = impl_from_encoder(iface);
+     int i;
+ 
+@@ -1481,6 +1482,19 @@
+     }
+     TIFFSetField(This->tiff, TIFFTAG_IMAGEWIDTH, (uint32_t)frame->width);
+     TIFFSetField(This->tiff, TIFFTAG_IMAGELENGTH, (uint32_t)frame->height);
++
++    /* WICTiffCompressionOption. What is not said, or not fit for these pixels, is LZW, as every reader has it. */
++    switch (frame->compression)
++    {
++    case WICTiffCompressionNone: compression = COMPRESSION_NONE; break;
++    case WICTiffCompressionRLE: compression = COMPRESSION_PACKBITS; break;
++    case WICTiffCompressionZIP: compression = COMPRESSION_ADOBE_DEFLATE; break;
++    case WICTiffCompressionCCITT3: if (This->format->bpp == 1) compression = COMPRESSION_CCITTFAX3; break;
++    case WICTiffCompressionCCITT4: if (This->format->bpp == 1) compression = COMPRESSION_CCITTFAX4; break;
++    }
++    TIFFSetField(This->tiff, TIFFTAG_COMPRESSION, compression);
++    if (frame->compression == WICTiffCompressionLZWHDifferencing && This->format->bps >= 8) TIFFSetField(This->tiff, TIFFTAG_PREDICTOR, (uint16_t)PREDICTOR_HORIZONTAL);
++    TIFFSetField(This->tiff, TIFFTAG_ROWSPERSTRIP, TIFFDefaultStripSize(This->tiff, 0));
+ 
+     if (frame->dpix != 0.0 && frame->dpiy != 0.0)
+     {
+--- a/dlls/windowscodecs/metadataquery.c
++++ b/dlls/windowscodecs/metadataquery.c
+@@ -704,14 +704,19 @@
+ 
+ /* Learn「Native Image Format Metadata Queries」给出路径、标签号和类型。
+  * 编码器和所有查询对象共享帧上的值。只接受能写进文件的标量和字符串。 */
+-static HRESULT metadata_key(REFGUID container, const WCHAR *name, struct frame_property *item, VARTYPE *type)
++static HRESULT metadata_key(REFGUID container, BOOL whole, const WCHAR *name, struct frame_property *item, VARTYPE *type)
+ {
+-    static const struct { const WCHAR *name; VARTYPE type; unsigned int id; } gif[] = {
++    static const struct { const WCHAR *name; VARTYPE type; unsigned int id; BOOL whole; } gif[] = {
+         {L"/grctlext/Disposal", VT_UI1, GIF_DISPOSAL}, {L"/grctlext/Delay", VT_UI2, GIF_DELAY},
+         {L"/grctlext/TransparencyFlag", VT_BOOL, GIF_TRANSPARENT},
+         {L"/grctlext/TransparentColorIndex", VT_UI1, GIF_INDEX},
+         {L"/grctlext/UserInputFlag", VT_BOOL, GIF_INPUT},
+-        {L"/imgdesc/Left", VT_UI2, GIF_LEFT}, {L"/imgdesc/Top", VT_UI2, GIF_TOP}
++        {L"/imgdesc/Left", VT_UI2, GIF_LEFT}, {L"/imgdesc/Top", VT_UI2, GIF_TOP},
++        {L"/appext/Application", VT_VECTOR | VT_UI1, GIF_APPLICATION, TRUE}, {L"/appext/Data", VT_VECTOR | VT_UI1, GIF_DATA, TRUE},
++        {L"/commentext/TextEntry", VT_LPSTR, GIF_COMMENT, TRUE},
++        {L"/logscrdesc/Width", VT_UI2, GIF_WIDTH, TRUE}, {L"/logscrdesc/Height", VT_UI2, GIF_HEIGHT, TRUE},
++        {L"/logscrdesc/BackgroundColorIndex", VT_UI1, GIF_BACKGROUND, TRUE},
++        {L"/logscrdesc/PixelAspectRatio", VT_UI1, GIF_ASPECT, TRUE}
+     };
+     unsigned int i;
+     size_t len;
+@@ -720,7 +725,7 @@
+     if (IsEqualGUID(container, &GUID_ContainerFormatGif))
+     {
+         for (i = 0; i < ARRAY_SIZE(gif); ++i)
+-            if (!wcscmp(name, gif[i].name))
++            if (gif[i].whole == whole && !wcsicmp(name, gif[i].name))
+             {
+                 item->tag = gif[i].id;
+                 *type = gif[i].type;
+@@ -790,7 +795,7 @@
+     unsigned int i, len = 0;
+     VARTYPE type;
+     HRESULT hr;
+-    if (FAILED(hr = metadata_key(meta->container, name, &item, &type))) return hr;
++    if (FAILED(hr = metadata_key(meta->container, meta->whole, name, &item, &type))) return hr;
+     if (value)
+     {
+         if (type != value->vt) return WINCODEC_ERR_PROPERTYUNEXPECTEDTYPE;
+@@ -801,6 +806,7 @@
+             if (len > 60000) return E_INVALIDARG;
+             if ((item.tag == 306 || item.tag == 36867 || item.tag == 36868) && len != 20) return E_INVALIDARG;
+         }
++        if (type == (VT_VECTOR | VT_UI1) && (value->caub.cElems > 60000 || (item.tag == GIF_APPLICATION && value->caub.cElems != 11))) return E_INVALIDARG;
+         if (type == VT_UI4 && (!value->ulVal || value->ulVal > 0x7fffffff)) return E_INVALIDARG;
+         if (type == VT_UI2 && item.tag == 274 && (!value->uiVal || value->uiVal > 8)) return E_INVALIDARG;
+         if (type == VT_UI1 && item.tag == GIF_DISPOSAL && value->bVal > 7) return E_INVALIDARG;
+@@ -849,6 +855,39 @@
+ void frame_metadata_clear(struct frame_metadata *meta)
+ {
+     while (meta->count) PropVariantClear(&meta->items[--meta->count].value);
++}
++
++/* Names of the property system, and where each format keeps what they stand for: Learn, "Photo Metadata
++ * Policies". Only the first place of each so far. */
++static const WCHAR *policy_path(IWICMetadataQueryWriter *iface, const WCHAR *name)
++{
++    static const struct { const WCHAR *name, *jpeg, *tiff, *png; } policies[] =
++    {
++        {L"System.Photo.Orientation", L"/app1/ifd/{ushort=274}", L"/ifd/{ushort=274}"},
++        {L"System.Title", L"/app1/ifd/{ushort=270}", L"/ifd/{ushort=270}", L"/tEXt/{str=Title}"},
++        {L"System.Photo.CameraManufacturer", L"/app1/ifd/{ushort=271}", L"/ifd/{ushort=271}"},
++        {L"System.Photo.CameraModel", L"/app1/ifd/{ushort=272}", L"/ifd/{ushort=272}"},
++        {L"System.ApplicationName", L"/app1/ifd/{ushort=305}", L"/ifd/{ushort=305}", L"/tEXt/{str=Software}"},
++        {L"System.Author", L"/app1/ifd/{ushort=315}", L"/ifd/{ushort=315}", L"/tEXt/{str=Author}"},
++        {L"System.Copyright", L"/app1/ifd/{ushort=33432}", L"/ifd/{ushort=33432}", L"/tEXt/{str=Copyright}"},
++    };
++    unsigned int i;
++    GUID format;
++
++    if (FAILED(IWICMetadataQueryWriter_GetContainerFormat(iface, &format))) return NULL;
++    for (i = 0; i < ARRAY_SIZE(policies); i++)
++    {
++        if (wcsicmp(name, policies[i].name)) continue;
++        if (IsEqualGUID(&format, &GUID_ContainerFormatJpeg)) return policies[i].jpeg;
++        if (IsEqualGUID(&format, &GUID_ContainerFormatTiff)) return policies[i].tiff;
++        if (IsEqualGUID(&format, &GUID_ContainerFormatPng)) return policies[i].png;
++    }
++    return NULL;
++}
++
++static BOOL is_policy_name(const WCHAR *name)
++{
++    return name && !wcsnicmp(name, L"System.", 7);
+ }
+ 
+ static HRESULT WINAPI query_handler_GetMetadataByName(IWICMetadataQueryWriter *iface, LPCWSTR query, PROPVARIANT *value)
+@@ -860,6 +899,7 @@
+ 
+     TRACE("(%p,%s,%p)\n", iface, wine_dbgstr_w(query), value);
+ 
++    if (is_policy_name(query) && !(query = policy_path(iface, query))) return WINCODEC_ERR_PROPERTYNOTFOUND;
+     if (handler->meta) return frame_property_access(handler->meta, query, NULL, value, TRUE);
+     if (SUCCEEDED(hr = parse_query(handler, query, &parser)))
+     {
+@@ -1375,6 +1415,7 @@
+ {
+     struct query_handler *handler = impl_from_IWICMetadataQueryWriter(iface);
+     if (!value || !name) return E_INVALIDARG;
++    if (is_policy_name(name) && !(name = policy_path(iface, name))) return WINCODEC_ERR_PROPERTYNOTSUPPORTED;
+     if (handler->meta) return frame_property_access(handler->meta, name, value, NULL, FALSE);
+     FIXME("iface %p, name %s, value %p stub.\n", iface, debugstr_w(name), value);
+ 
+@@ -1390,6 +1431,7 @@
+ 
+     TRACE("iface %p, name %s.\n", iface, debugstr_w(query));
+ 
++    if (is_policy_name(query) && !(query = policy_path(iface, query))) return WINCODEC_ERR_PROPERTYNOTFOUND;
+     if (handler->meta) return frame_property_access(handler->meta, query, NULL, NULL, FALSE);
+     if (!query)
+         return E_INVALIDARG;
+--- a/dlls/windowscodecs/scaler.c
++++ b/dlls/windowscodecs/scaler.c
+@@ -796,8 +796,8 @@
+ 
+     bytes = This->bpp / 8;
+     used = (ULONGLONG)(right - left) * bytes;
+-    if (used > cbStride || (ULONGLONG)(bottom - top - 1) * cbStride + used > cbBufferSize)
+-        return E_INVALIDARG;
++    if (used > cbStride) return E_INVALIDARG;
++    if ((ULONGLONG)(bottom - top - 1) * cbStride + used > cbBufferSize) return WINCODEC_ERR_INSUFFICIENTBUFFER;
+ 
+     if (This->mode != WICBitmapInterpolationModeNearestNeighbor)
+         return copy_filtered(This, left, top, right, bottom, cbStride, pbBuffer);
+@@ -858,7 +858,7 @@
+ 
+     TRACE("(%p,%p,%u,%u,%u)\n", iface, pISource, uiWidth, uiHeight, mode);
+ 
+-    if (!pISource || !uiWidth || !uiHeight) return E_INVALIDARG;
++    if (!pISource || !uiWidth || !uiHeight || (int)mode > WICBitmapInterpolationModeHighQualityCubic) return E_INVALIDARG;
+     if (scaler_ready(This)) return WINCODEC_ERR_WRONGSTATE;
+ 
+     /* 据 IWICBitmapScaler::Initialize，来源决定尺寸和格式。询问来源、
+--- a/dlls/windowscodecs/wincodecs_private.h
++++ b/dlls/windowscodecs/wincodecs_private.h
+@@ -444,7 +444,8 @@
+ };
+ 
+ /* Learn 的 WIC 元数据查询表。帧开始写入后只读，随帧释放。 */
+-enum gif_property { GIF_DISPOSAL, GIF_DELAY, GIF_TRANSPARENT, GIF_INDEX, GIF_INPUT, GIF_LEFT, GIF_TOP };
++enum gif_property { GIF_DISPOSAL, GIF_DELAY, GIF_TRANSPARENT, GIF_INDEX, GIF_INPUT, GIF_LEFT, GIF_TOP,
++        GIF_APPLICATION, GIF_DATA, GIF_COMMENT, GIF_WIDTH, GIF_HEIGHT, GIF_BACKGROUND, GIF_ASPECT };
+ 
+ struct frame_property
+ {
+@@ -457,7 +458,7 @@
+ {
+     CRITICAL_SECTION *lock;
+     const GUID *container;
+-    BOOL frozen;
++    BOOL frozen, whole; /* whole: of the file, not of a frame */
+     UINT count, bytes;
+     struct frame_property items[32];
+ };
+@@ -481,6 +482,7 @@
+     BOOL has_quality, suppress_app0;
+     FLOAT quality;
+     BYTE subsampling;
++    BYTE compression; /* WICTiffCompressionOption */
+ };
+ 
+ struct encoder
+--- a/dlls/windowscodecs/windowscodecs_wincodec.idl
++++ b/dlls/windowscodecs/windowscodecs_wincodec.idl
+@@ -56,6 +56,13 @@
+ coclass WICPngDecoder { interface IWICBitmapDecoder; }
+ 
+ [
++    helpstring("WIC PNG Decoder"),
++    threading(both),
++    uuid(e018945b-aa86-4008-9bd4-6777a1e40c11)
++]
++coclass WICPngDecoder2 { interface IWICBitmapDecoder; }
++
++[
+     helpstring("WIC PNG Encoder"),
+     threading(both),
+     uuid(27949969-876a-41d7-9447-568f6a35a4dc)

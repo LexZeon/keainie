@@ -1,0 +1,216 @@
+-- dir
+volume after a blank
+volume after a blank
+\r\n
+ Directory of <here>\r\n
+\r\n
+03/14/2024  04:05 AM    <DIR>          .\r\n
+<when>                  <DIR>          ..\r\n
+03/05/2024  11:05 PM                 1 .dot\r\n
+03/02/2024  01:05 AM                 5 a.txt\r\n
+03/03/2024  01:05 PM         1,234,567 B.TXT\r\n
+03/13/2024  03:05 AM    <DIR>          empty\r\n
+03/01/2024  12:05 AM                 0 long name here.doc\r\n
+03/04/2024  12:05 PM            70,000 noext\r\n
+03/11/2024  01:05 AM    <DIR>          one\r\n
+03/10/2024  09:05 AM                 8 ro.txt\r\n
+03/12/2024  02:05 AM    <DIR>          two files\r\n
+               6 File(s)      1,304,581 bytes\r\n
+[               5 Dir(s)] up to 39 bytes free
+code 0
+-- dir a.txt
+volume after a blank
+volume after a blank
+\r\n
+ Directory of <here>\r\n
+\r\n
+03/02/2024  01:05 AM                 5 a.txt\r\n
+               1 File(s)              5 bytes\r\n
+[               0 Dir(s)] up to 39 bytes free
+code 0
+-- dir *.txt
+volume after a blank
+volume after a blank
+\r\n
+ Directory of <here>\r\n
+\r\n
+03/02/2024  01:05 AM                 5 a.txt\r\n
+03/03/2024  01:05 PM         1,234,567 B.TXT\r\n
+03/10/2024  09:05 AM                 8 ro.txt\r\n
+               3 File(s)      1,234,580 bytes\r\n
+[               0 Dir(s)] up to 39 bytes free
+code 0
+-- dir one
+volume after a blank
+volume after a blank
+\r\n
+ Directory of <here>\one\r\n
+\r\n
+03/11/2024  01:05 AM    <DIR>          .\r\n
+03/14/2024  04:05 AM    <DIR>          ..\r\n
+03/01/2024  01:05 AM    <DIR>          deep\r\n
+03/06/2024  09:05 AM                12 x.txt\r\n
+               1 File(s)             12 bytes\r\n
+[               3 Dir(s)] up to 39 bytes free
+code 0
+-- dir empty
+volume after a blank
+volume after a blank
+\r\n
+ Directory of <here>\empty\r\n
+\r\n
+03/13/2024  03:05 AM    <DIR>          .\r\n
+03/14/2024  04:05 AM    <DIR>          ..\r\n
+               0 File(s)              0 bytes\r\n
+[               2 Dir(s)] up to 39 bytes free
+code 0
+-- dir nothing
+volume after a blank
+volume after a blank
+\r\n
+ Directory of <here>\r\n
+\r\n
+File Not Found\r\n
+code 1
+-- dir *.zzz
+volume after a blank
+volume after a blank
+\r\n
+ Directory of <here>\r\n
+\r\n
+File Not Found\r\n
+code 1
+-- dir nowhere\x
+The system cannot find the file specified.\r\n
+code 1
+-- dir a.txt ro.txt
+volume after a blank
+volume after a blank
+\r\n
+ Directory of <here>\r\n
+\r\n
+03/02/2024  01:05 AM                 5 a.txt\r\n
+\r\n
+ Directory of <here>\r\n
+\r\n
+03/10/2024  09:05 AM                 8 ro.txt\r\n
+               2 File(s)             13 bytes\r\n
+[               0 Dir(s)] up to 39 bytes free
+code 0
+-- dir one empty
+volume after a blank
+volume after a blank
+\r\n
+ Directory of <here>\one\r\n
+\r\n
+03/11/2024  01:05 AM    <DIR>          .\r\n
+03/14/2024  04:05 AM    <DIR>          ..\r\n
+03/01/2024  01:05 AM    <DIR>          deep\r\n
+03/06/2024  09:05 AM                12 x.txt\r\n
+               1 File(s)             12 bytes\r\n
+\r\n
+ Directory of <here>\empty\r\n
+\r\n
+03/13/2024  03:05 AM    <DIR>          .\r\n
+03/14/2024  04:05 AM    <DIR>          ..\r\n
+               0 File(s)              0 bytes\r\n
+[               2 Dir(s)] up to 39 bytes free
+code 0
+-- dir "two files"
+volume after a blank
+volume after a blank
+\r\n
+ Directory of <here>\two files\r\n
+\r\n
+03/12/2024  02:05 AM    <DIR>          .\r\n
+03/14/2024  04:05 AM    <DIR>          ..\r\n
+03/08/2024  11:05 AM                 3 z.c\r\n
+               1 File(s)              3 bytes\r\n
+[               2 Dir(s)] up to 39 bytes free
+code 0
+-- dir .
+volume after a blank
+volume after a blank
+\r\n
+ Directory of <here>\r\n
+\r\n
+03/14/2024  04:05 AM    <DIR>          .\r\n
+<when>                  <DIR>          ..\r\n
+03/05/2024  11:05 PM                 1 .dot\r\n
+03/02/2024  01:05 AM                 5 a.txt\r\n
+03/03/2024  01:05 PM         1,234,567 B.TXT\r\n
+03/13/2024  03:05 AM    <DIR>          empty\r\n
+03/01/2024  12:05 AM                 0 long name here.doc\r\n
+03/04/2024  12:05 PM            70,000 noext\r\n
+03/11/2024  01:05 AM    <DIR>          one\r\n
+03/10/2024  09:05 AM                 8 ro.txt\r\n
+03/12/2024  02:05 AM    <DIR>          two files\r\n
+               6 File(s)      1,304,581 bytes\r\n
+[               5 Dir(s)] up to 39 bytes free
+code 0
+-- dir one\
+volume after a blank
+volume after a blank
+\r\n
+ Directory of <here>\one\r\n
+\r\n
+03/11/2024  01:05 AM    <DIR>          .\r\n
+03/14/2024  04:05 AM    <DIR>          ..\r\n
+03/01/2024  01:05 AM    <DIR>          deep\r\n
+03/06/2024  09:05 AM                12 x.txt\r\n
+               1 File(s)             12 bytes\r\n
+[               3 Dir(s)] up to 39 bytes free
+code 0
+-- dir one\*
+volume after a blank
+volume after a blank
+\r\n
+ Directory of <here>\one\r\n
+\r\n
+03/11/2024  01:05 AM    <DIR>          .\r\n
+03/14/2024  04:05 AM    <DIR>          ..\r\n
+03/01/2024  01:05 AM    <DIR>          deep\r\n
+03/06/2024  09:05 AM                12 x.txt\r\n
+               1 File(s)             12 bytes\r\n
+[               3 Dir(s)] up to 39 bytes free
+code 0
+-- dir a.txt nothing
+volume after a blank
+volume after a blank
+\r\n
+ Directory of <here>\r\n
+\r\n
+03/02/2024  01:05 AM                 5 a.txt\r\n
+\r\n
+ Directory of <here>\r\n
+\r\n
+               1 File(s)              5 bytes\r\n
+[               0 Dir(s)] up to 39 bytes free
+code 0
+-- dir noext
+volume after a blank
+volume after a blank
+\r\n
+ Directory of <here>\r\n
+\r\n
+03/04/2024  12:05 PM            70,000 noext\r\n
+               1 File(s)         70,000 bytes\r\n
+[               0 Dir(s)] up to 39 bytes free
+code 0
+-- dir *.
+volume after a blank
+volume after a blank
+\r\n
+ Directory of <here>\r\n
+\r\n
+03/14/2024  04:05 AM    <DIR>          .\r\n
+<when>                  <DIR>          ..\r\n
+03/05/2024  11:05 PM                 1 .dot\r\n
+03/13/2024  03:05 AM    <DIR>          empty\r\n
+03/04/2024  12:05 PM            70,000 noext\r\n
+03/11/2024  01:05 AM    <DIR>          one\r\n
+03/12/2024  02:05 AM    <DIR>          two files\r\n
+               2 File(s)         70,001 bytes\r\n
+[               5 Dir(s)] up to 39 bytes free
+code 0
+end

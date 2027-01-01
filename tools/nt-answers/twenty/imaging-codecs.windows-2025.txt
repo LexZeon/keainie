@@ -1,0 +1,34 @@
+ class 8000000e
+6 00000000 {6B462062-7CBF-400D-9FDB-813DD10F2778}
+7 00000000 {9456A480-E88B-43EA-9E73-0B2D9B71B1CA}
+8 00000000 {E018945B-AA86-4008-9BD4-6777A1E40C11}
+9 00000000 {B54E85D9-FE23-499F-8B88-6ACEA713752B}
+10 00000000 {381DDA3C-9CE9-4834-A23E-1F98F8FC52BE}
+11 00000000 {A26CEC36-234C-4950-AE16-E34AACE71D0D}
+12 00000000 {C61BFCDF-2E0F-4AAD-A8D7-E06BAFEBCDFE}
+6 00000000 {E9A4A80A-44FE-4DE4-8971-7150B10A5199}
+7 00000000 {7693E886-51C9-4070-8419-9F70738EC8FA}
+6 00000000 {69BE8BB4-D66D-47C8-865A-ED1589433782}
+7 00000000 {1A34F5C1-4A5A-46DC-B644-1F4567E7A676}
+8 00000000 {27949969-876A-41D7-9447-568F6A35A4DC}
+9 00000000 {0131BE10-2001-4C5F-A9B0-CC88FAB64CE8}
+10 00000000 {114F5598-0B22-40A0-86A1-C83EA495ADBD}
+11 00000000 {AC4CE3CB-E1C1-44CD-8215-5A1665509EC2}
+6 00000000 {0DBECEC1-9EB3-4860-9C6F-DDBE86634575}
+list 00000000 at least seven 1
+ "Windows.Graphics.Imaging.BitmapCodecInformation"
+  codec 6b462062 ext 00000000 ".bmp",".dib",".rle" name 00000000 "BMP Decoder" mime 00000000 "image/bmp"
+  codec 381dda3c ext 00000000 ".gif" name 00000000 "GIF Decoder" mime 00000000 "image/gif"
+  codec c61bfcdf ext 00000000 ".ico",".icon" name 00000000 "ICO Decoder" mime 00000000 "image/ico","image/x-icon"
+  codec 9456a480 ext 00000000 ".jpeg",".jpe",".jpg",".jfif",".exif" name 00000000 "JPEG Decoder" mime 00000000 "image/jpeg","image/jpe","image/jpg"
+  codec b54e85d9 ext 00000000 ".tiff",".tif" name 00000000 "TIFF Decoder" mime 00000000 "image/tiff","image/tif"
+  codec a26cec36 ext 00000000 ".wdp",".jxr" name 00000000 "WMPhoto Decoder" mime 00000000 "image/vnd.ms-photo"
+list 00000000 at least seven 1
+ "Windows.Graphics.Imaging.BitmapCodecInformation"
+  codec 69be8bb4 ext 00000000 ".bmp",".dib",".rle" name 00000000 "BMP Encoder" mime 00000000 "image/bmp"
+  codec 114f5598 ext 00000000 ".gif" name 00000000 "GIF Encoder" mime 00000000 "image/gif"
+  codec 1a34f5c1 ext 00000000 ".jpeg",".jpe",".jpg",".jfif",".exif" name 00000000 "JPEG Encoder" mime 00000000 "image/jpeg","image/jpe","image/jpg"
+  codec 27949969 ext 00000000 ".png" name 00000000 "PNG Encoder" mime 00000000 "image/png"
+  codec 0131be10 ext 00000000 ".tiff",".tif" name 00000000 "TIFF Encoder" mime 00000000 "image/tiff","image/tif"
+  codec ac4ce3cb ext 00000000 ".wdp",".jxr" name 00000000 "WMPhoto Encoder" mime 00000000 "image/vnd.ms-photo"
+end

@@ -185,11 +185,18 @@ pub(super) fn looks_abroad(name: &str) -> bool {
 pub(crate) const BRANCH: &str = "KeainieWindowBranch";
 pub(super) const BRANCH_SHAPE: &[Kind] = &[Kind::Value; 6];
 
+/// 整个进程挂起、恢复：挂起还是恢复、哪条线程不算（twenty/pausing.c）
+pub(super) const EVERY_THREAD: &str = "KeainieEveryThread";
+pub(super) const EVERY_THREAD_SHAPE: &[Kind] = &[Kind::Value; 2];
+
 /// 别的进程能要这里跑的窗口调用
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 pub(super) fn known(name: &str) -> bool {
     looks_abroad(name)
-        || matches!(name, REGISTER | POST_THREAD | GUI_THREAD | idle::NAME | front::NAME | stage::NAME | BRANCH)
+        || matches!(
+            name,
+            REGISTER | POST_THREAD | GUI_THREAD | idle::NAME | front::NAME | stage::NAME | BRANCH | EVERY_THREAD
+        )
         || matches!(name, shape::SET_RECTS | shape::GET_RECTS)
 }
 
@@ -232,6 +239,7 @@ pub(super) fn arrives(name: &str, a: &Arguments) -> Option<Vec<Kind>> {
         idle::NAME => idle::SHAPE,
         front::NAME => front::SHAPE,
         BRANCH => BRANCH_SHAPE,
+        EVERY_THREAD => EVERY_THREAD_SHAPE,
         stage::NAME => stage::SHAPE,
         shape::SET_RECTS => shape::SET_SHAPE,
         shape::GET_RECTS => shape::GET_SHAPE,

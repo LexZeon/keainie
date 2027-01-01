@@ -1992,3 +1992,189 @@ twenty/effmore.cpp	twenty/effmore-frame.windows-2025.txt	2066	-ld2d1 -ld3d11 -lo
 twenty/effmore.cpp	twenty/effmore-frame.windows-2025.txt	2066	-m32 -ld2d1 -ld3d11 -lole32 -ldxguid -luuid -luser32	frame
 twenty/effmore.cpp	twenty/effmore-corner.windows-2025.txt	839	-ld2d1 -ld3d11 -lole32 -ldxguid -luuid -luser32	corner
 twenty/effmore.cpp	twenty/effmore-corner.windows-2025.txt	839	-m32 -ld2d1 -ld3d11 -lole32 -ldxguid -luuid -luser32	corner
+twenty/sensors.cpp	twenty/sensors-factories.windows-2025.txt	34	-lole32 -luuid -lruntimeobject	factories
+twenty/sensors.cpp	twenty/sensors-factories.windows-2025.txt	34	-m32 -lole32 -luuid -lruntimeobject	factories
+twenty/sensors.cpp	twenty/sensors-calls.windows-2025.txt	93	-lole32 -luuid -lruntimeobject	calls
+twenty/sensors.cpp	twenty/sensors-calls.windows-2025.txt	93	-m32 -lole32 -luuid -lruntimeobject	calls
+twenty/sensors.cpp	twenty/sensors-wrong.windows-2025.txt	96	-lole32 -luuid -lruntimeobject	wrong
+twenty/sensors.cpp	twenty/sensors-wrong.windows-2025.txt	96	-m32 -lole32 -luuid -lruntimeobject	wrong
+twenty/sensors.cpp	twenty/sensors-trace.windows-2025.txt	43	-lole32 -luuid -lruntimeobject	trace
+twenty/sensors.cpp	twenty/sensors-trace.windows-2025.txt	43	-m32 -lole32 -luuid -lruntimeobject	trace
+twenty/wicscale.cpp	twenty/wicscale-weights-0.windows-2025.txt	2	-lole32 -luuid -lwindowscodecs	weights-0
+twenty/wicscale.cpp	twenty/wicscale-weights-0.windows-2025.txt	2	-m32 -lole32 -luuid -lwindowscodecs	weights-0
+twenty/wicscale.cpp	twenty/wicscale-weights-1.windows-2025.txt	2	-lole32 -luuid -lwindowscodecs	weights-1
+twenty/wicscale.cpp	twenty/wicscale-weights-1.windows-2025.txt	2	-m32 -lole32 -luuid -lwindowscodecs	weights-1
+twenty/wicscale.cpp	twenty/wicscale-weights-2.windows-2025.txt	2	-lole32 -luuid -lwindowscodecs	weights-2
+twenty/wicscale.cpp	twenty/wicscale-weights-2.windows-2025.txt	2	-m32 -lole32 -luuid -lwindowscodecs	weights-2
+twenty/wicscale.cpp	twenty/wicscale-weights-3.windows-2025.txt	56	-lole32 -luuid -lwindowscodecs	weights-3
+twenty/wicscale.cpp	twenty/wicscale-weights-3.windows-2025.txt	56	-m32 -lole32 -luuid -lwindowscodecs	weights-3
+twenty/wicscale.cpp	twenty/wicscale-weights-4.windows-2025.txt	56	-lole32 -luuid -lwindowscodecs	weights-4
+twenty/wicscale.cpp	twenty/wicscale-weights-4.windows-2025.txt	56	-m32 -lole32 -luuid -lwindowscodecs	weights-4
+twenty/wicscale.cpp	twenty/wicscale-formats.windows-2025.txt	94	-lole32 -luuid -lwindowscodecs	formats
+twenty/wicscale.cpp	twenty/wicscale-formats.windows-2025.txt	94	-m32 -lole32 -luuid -lwindowscodecs	formats
+twenty/wicscale.cpp	twenty/wicscale-small.windows-2025.txt	250	-lole32 -luuid -lwindowscodecs	small
+twenty/wicscale.cpp	twenty/wicscale-small.windows-2025.txt	250	-m32 -lole32 -luuid -lwindowscodecs	small
+twenty/wicscale.cpp	twenty/wicscale-part.windows-2025.txt	11	-lole32 -luuid -lwindowscodecs	part
+twenty/wicscale.cpp	twenty/wicscale-part.windows-2025.txt	11	-m32 -lole32 -luuid -lwindowscodecs	part
+twenty/wicscale.cpp	twenty/wicscale-wrong.windows-2025.txt	5	-lole32 -luuid -lwindowscodecs	wrong
+twenty/wicscale.cpp	twenty/wicscale-wrong.windows-2025.txt	5	-m32 -lole32 -luuid -lwindowscodecs	wrong
+twenty/imaging.cpp	twenty/imaging-soft.windows-2025.txt	199	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	soft
+twenty/imaging.cpp	twenty/imaging-soft.windows-2025.txt	199	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	soft
+twenty/imaging.cpp	twenty/imaging-lock.windows-2025.txt	141	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	lock
+twenty/imaging.cpp	twenty/imaging-lock.windows-2025.txt	141	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	lock
+twenty/imaging.cpp	twenty/imaging-copy.windows-2025.txt	239	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	copy
+twenty/imaging.cpp	twenty/imaging-copy.windows-2025.txt	239	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	copy
+twenty/imaging.cpp	twenty/imaging-convert.windows-2025.txt	484	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	convert
+twenty/imaging.cpp	twenty/imaging-convert.windows-2025.txt	484	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	convert
+twenty/imaging.cpp	twenty/imaging-codecs.windows-2025.txt	34	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	codecs
+twenty/imaging.cpp	twenty/imaging-codecs.windows-2025.txt	34	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	codecs
+twenty/imaging.cpp	twenty/imaging-decode.windows-2025.txt	153	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	decode
+twenty/imaging.cpp	twenty/imaging-decode.windows-2025.txt	153	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	decode
+twenty/imaging.cpp	twenty/imaging-pixels.windows-2025.txt	846	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	pixels
+twenty/imaging.cpp	twenty/imaging-pixels.windows-2025.txt	846	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	pixels
+twenty/imaging.cpp	twenty/imaging-trans.windows-2025.txt	97	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	trans
+twenty/imaging.cpp	twenty/imaging-trans.windows-2025.txt	97	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	trans
+twenty/imaging.cpp	twenty/imaging-scale.windows-2025.txt	25	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	scale
+twenty/imaging.cpp	twenty/imaging-scale.windows-2025.txt	25	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	scale
+twenty/imaging.cpp	twenty/imaging-typed.windows-2025.txt	8	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	typed
+twenty/imaging.cpp	twenty/imaging-typed.windows-2025.txt	8	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	typed
+twenty/imaging.cpp	twenty/imaging-enc-bmp.windows-2025.txt	56	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	enc-bmp
+twenty/imaging.cpp	twenty/imaging-enc-bmp.windows-2025.txt	56	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	enc-bmp
+twenty/imaging.cpp	twenty/imaging-enc-png.windows-2025.txt	56	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	enc-png
+twenty/imaging.cpp	twenty/imaging-enc-png.windows-2025.txt	56	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	enc-png
+twenty/imaging.cpp	twenty/imaging-enc-tiff.windows-2025.txt	58	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	enc-tiff
+twenty/imaging.cpp	twenty/imaging-enc-tiff.windows-2025.txt	58	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	enc-tiff
+twenty/imaging.cpp	twenty/imaging-enc-gif.windows-2025.txt	50	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	enc-gif
+twenty/imaging.cpp	twenty/imaging-enc-gif.windows-2025.txt	50	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	enc-gif
+twenty/imaging.cpp	twenty/imaging-enc-jpeg.windows-2025.txt	48	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	enc-jpeg
+twenty/imaging.cpp	twenty/imaging-enc-jpeg.windows-2025.txt	48	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	enc-jpeg
+twenty/imaging.cpp	twenty/imaging-enc-odd.windows-2025.txt	3	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	enc-odd
+twenty/imaging.cpp	twenty/imaging-enc-odd.windows-2025.txt	3	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	enc-odd
+twenty/imaging.cpp	twenty/imaging-props.windows-2025.txt	104	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	props
+twenty/imaging.cpp	twenty/imaging-props.windows-2025.txt	104	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	props
+twenty/imaging.cpp	twenty/imaging-more.windows-2025.txt	72	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	more
+twenty/imaging.cpp	twenty/imaging-more.windows-2025.txt	72	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	more
+twenty/imaging.cpp	twenty/imaging-transcode.windows-2025.txt	83	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	transcode
+twenty/imaging.cpp	twenty/imaging-transcode.windows-2025.txt	83	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	transcode
+twenty/imaging.cpp	twenty/imaging-native.windows-2025.txt	40	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	native
+twenty/imaging.cpp	twenty/imaging-native.windows-2025.txt	40	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	native
+twenty/imaging.cpp	twenty/imaging-place.windows-2025.txt	77	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	place
+twenty/imaging.cpp	twenty/imaging-place.windows-2025.txt	77	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	place
+twenty/imaging.cpp	twenty/imaging-opts.windows-2025.txt	20	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	opts
+twenty/imaging.cpp	twenty/imaging-opts.windows-2025.txt	20	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	opts
+twenty/imaging.cpp	twenty/imaging-metas.windows-2025.txt	162	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	metas
+twenty/imaging.cpp	twenty/imaging-metas.windows-2025.txt	162	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	metas
+twenty/imaging.cpp	twenty/imaging-thumbs.windows-2025.txt	38	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	thumbs
+twenty/imaging.cpp	twenty/imaging-thumbs.windows-2025.txt	38	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	thumbs
+twenty/imaging.cpp	twenty/imaging-late.windows-2025.txt	160	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	late
+twenty/imaging.cpp	twenty/imaging-late.windows-2025.txt	160	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	late
+twenty/imaging.cpp	twenty/imaging-surface.windows-2025.txt	132	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	surface
+twenty/imaging.cpp	twenty/imaging-surface.windows-2025.txt	132	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	surface
+twenty/imaging.cpp	twenty/imaging-map.windows-2025.txt	23	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	map
+twenty/imaging.cpp	twenty/imaging-map.windows-2025.txt	23	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	map
+twenty/imaging.cpp	twenty/imaging-tall.windows-2025.txt	44	-lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	tall
+twenty/imaging.cpp	twenty/imaging-tall.windows-2025.txt	44	-m32 -lole32 -luuid -lruntimeobject -luser32 -lwindowscodecs -lshcore -ldxguid	tall
+twenty/echoing.c	twenty/echoing-typed.windows-2025.txt	140	-lkernel32	typed
+twenty/echoing.c	twenty/echoing-typed.windows-2025.txt	140	-m32 -lkernel32	typed
+twenty/echoing.c	twenty/echoing-mixed.windows-2025.txt	150	-lkernel32	mixed
+twenty/echoing.c	twenty/echoing-mixed.windows-2025.txt	150	-m32 -lkernel32	mixed
+twenty/echoing.c	twenty/echoing-begin.windows-2025.txt	157	-lkernel32	begin
+twenty/echoing.c	twenty/echoing-begin.windows-2025.txt	157	-m32 -lkernel32	begin
+twenty/echoing.c	twenty/echoing-once.windows-2025.txt	69	-lkernel32	once
+twenty/echoing.c	twenty/echoing-once.windows-2025.txt	69	-m32 -lkernel32	once
+twenty/echoing.c	twenty/echoing-shown.windows-2025.txt	274	-lkernel32	shown
+twenty/echoing.c	twenty/echoing-shown.windows-2025.txt	274	-m32 -lkernel32	shown
+twenty/echoing.c	twenty/echoing-fed.windows-2025.txt	260	-lkernel32	fed
+twenty/echoing.c	twenty/echoing-fed.windows-2025.txt	260	-m32 -lkernel32	fed
+twenty/echoing.c	twenty/echoing-lines.windows-2025.txt	268	-lkernel32	lines
+twenty/echoing.c	twenty/echoing-lines.windows-2025.txt	268	-m32 -lkernel32	lines
+twenty/echoing.c	twenty/echoing-loops.windows-2025.txt	295	-lkernel32	loops
+twenty/echoing.c	twenty/echoing-loops.windows-2025.txt	295	-m32 -lkernel32	loops
+twenty/echoing.c	twenty/echoing-broken.windows-2025.txt	201	-lkernel32	broken
+twenty/echoing.c	twenty/echoing-broken.windows-2025.txt	201	-m32 -lkernel32	broken
+twenty/pausing.c	twenty/pausing-counts.windows-2025.txt	21	-lkernel32	counts
+twenty/pausing.c	twenty/pausing-counts.windows-2025.txt	21	-m32 -lkernel32	counts
+twenty/pausing.c	twenty/pausing-rights.windows-2025.txt	12	-lkernel32	rights
+twenty/pausing.c	twenty/pausing-rights.windows-2025.txt	12	-m32 -lkernel32	rights
+twenty/pausing.c	twenty/pausing-early.windows-2025.txt	7	-lkernel32	early
+twenty/pausing.c	twenty/pausing-early.windows-2025.txt	7	-m32 -lkernel32	early
+twenty/pausing.c	twenty/pausing-late.windows-2025.txt	10	-lkernel32	late
+twenty/pausing.c	twenty/pausing-late.windows-2025.txt	10	-m32 -lkernel32	late
+twenty/pausing.c	twenty/pausing-both.windows-2025.txt	8	-lkernel32	both
+twenty/pausing.c	twenty/pausing-both.windows-2025.txt	8	-m32 -lkernel32	both
+twenty/listing.c	twenty/listing-plain.windows-2025.txt	213	-lkernel32	plain
+twenty/listing.c	twenty/listing-plain.windows-2025.txt	213	-m32 -lkernel32	plain
+twenty/listing.c	twenty/listing-ways.windows-2025.txt	343	-lkernel32	ways
+twenty/listing.c	twenty/listing-ways.windows-2025.txt	343	-m32 -lkernel32	ways
+twenty/listing.c	twenty/listing-order.windows-2025.txt	248	-lkernel32	order
+twenty/listing.c	twenty/listing-order.windows-2025.txt	248	-m32 -lkernel32	order
+twenty/lineedit.c	twenty/lineedit-move.windows-2025.txt	101	-luser32	move
+twenty/lineedit.c	twenty/lineedit-move.windows-2025.txt	101	-m32 -luser32	move
+twenty/lineedit.c	twenty/lineedit-cut.windows-2025.txt	104	-luser32	cut
+twenty/lineedit.c	twenty/lineedit-cut.windows-2025.txt	104	-m32 -luser32	cut
+twenty/lineedit.c	twenty/lineedit-over.windows-2025.txt	76	-luser32	over
+twenty/lineedit.c	twenty/lineedit-over.windows-2025.txt	76	-m32 -luser32	over
+twenty/lineedit.c	twenty/lineedit-past.windows-2025.txt	85	-luser32	past
+twenty/lineedit.c	twenty/lineedit-past.windows-2025.txt	85	-m32 -luser32	past
+twenty/lineedit.c	twenty/lineedit-copy.windows-2025.txt	102	-luser32	copy
+twenty/lineedit.c	twenty/lineedit-copy.windows-2025.txt	102	-m32 -luser32	copy
+twenty/lineedit.c	twenty/lineedit-boxes.windows-2025.txt	89	-luser32	boxes
+twenty/lineedit.c	twenty/lineedit-boxes.windows-2025.txt	89	-m32 -luser32	boxes
+twenty/lineedit.c	twenty/lineedit-wrap.windows-2025.txt	109	-luser32	wrap
+twenty/lineedit.c	twenty/lineedit-wrap.windows-2025.txt	109	-m32 -luser32	wrap
+twenty/lineedit.c	twenty/lineedit-odd.windows-2025.txt	113	-luser32	odd
+twenty/lineedit.c	twenty/lineedit-odd.windows-2025.txt	113	-m32 -luser32	odd
+twenty/lineedit.c	twenty/lineedit-room.windows-2025.txt	46	-luser32	room
+twenty/lineedit.c	twenty/lineedit-room.windows-2025.txt	46	-m32 -luser32	room
+twenty/lineedit.c	twenty/lineedit-more.windows-2025.txt	172	-luser32	more
+twenty/lineedit.c	twenty/lineedit-more.windows-2025.txt	172	-m32 -luser32	more
+twenty/lineedit.c	twenty/lineedit-bits.windows-2025.txt	84	-luser32	bits
+twenty/lineedit.c	twenty/lineedit-bits.windows-2025.txt	84	-m32 -luser32	bits
+twenty/lineedit.c	twenty/lineedit-wake.windows-2025.txt	60	-luser32	wake
+twenty/lineedit.c	twenty/lineedit-wake.windows-2025.txt	60	-m32 -luser32	wake
+twenty/lineedit.c	twenty/lineedit-many.windows-2025.txt	62	-luser32	many
+twenty/lineedit.c	twenty/lineedit-many.windows-2025.txt	62	-m32 -luser32	many
+twenty/conwide.c	twenty/conwide-wide.windows-2025.txt	141	-luser32	wide
+twenty/conwide.c	twenty/conwide-wide.windows-2025.txt	141	-m32 -luser32	wide
+twenty/conwide.c	twenty/conwide-history.windows-2025.txt	15	-luser32	history
+twenty/conwide.c	twenty/conwide-history.windows-2025.txt	15	-m32 -luser32	history
+twenty/envwhole.c	twenty/envwhole-whole.windows-2025.txt	13	-lkernel32	whole
+twenty/envwhole.c	twenty/envwhole-whole.windows-2025.txt	13	-m32 -lkernel32	whole
+twenty/envwhole.c	twenty/envwhole-back.windows-2025.txt	12	-lkernel32	back
+twenty/envwhole.c	twenty/envwhole-back.windows-2025.txt	12	-m32 -lkernel32	back
+twenty/conwide.c	twenty/conwide-paint.windows-2025.txt	114	-luser32	paint
+twenty/conwide.c	twenty/conwide-paint.windows-2025.txt	114	-m32 -luser32	paint
+twenty/conwide.c	twenty/conwide-modes.windows-2025.txt	18	-luser32	modes
+twenty/conwide.c	twenty/conwide-modes.windows-2025.txt	18	-m32 -luser32	modes
+twenty/slashes.c	twenty/slashes-save.windows-2025.txt	12	-lole32 -lshell32 -lcomdlg32 -luuid	save
+twenty/slashes.c	twenty/slashes-save.windows-2025.txt	12	-m32 -lole32 -lshell32 -lcomdlg32 -luuid	save
+twenty/slashes.c	twenty/slashes-oldsave.windows-2025.txt	12	-lole32 -lshell32 -lcomdlg32 -luuid	oldsave
+twenty/slashes.c	twenty/slashes-oldsave.windows-2025.txt	12	-m32 -lole32 -lshell32 -lcomdlg32 -luuid	oldsave
+twenty/slashes.c	twenty/slashes-open.windows-2025.txt	7	-lole32 -lshell32 -lcomdlg32 -luuid	open
+twenty/slashes.c	twenty/slashes-open.windows-2025.txt	7	-m32 -lole32 -lshell32 -lcomdlg32 -luuid	open
+twenty/slashes.c	twenty/slashes-oldopen.windows-2025.txt	7	-lole32 -lshell32 -lcomdlg32 -luuid	oldopen
+twenty/slashes.c	twenty/slashes-oldopen.windows-2025.txt	7	-m32 -lole32 -lshell32 -lcomdlg32 -luuid	oldopen
+twenty/slashes.c	twenty/slashes-plainsave.windows-2025.txt	11	-lole32 -lshell32 -lcomdlg32 -luuid	plainsave
+twenty/slashes.c	twenty/slashes-plainsave.windows-2025.txt	11	-m32 -lole32 -lshell32 -lcomdlg32 -luuid	plainsave
+twenty/slashes.c	twenty/slashes-plainopen.windows-2025.txt	7	-lole32 -lshell32 -lcomdlg32 -luuid	plainopen
+twenty/slashes.c	twenty/slashes-plainopen.windows-2025.txt	7	-m32 -lole32 -lshell32 -lcomdlg32 -luuid	plainopen
+twenty/fileimage.c	twenty/fileimage-pics.windows-2025.txt	48	-lole32 -lshell32 -lgdi32 -luser32 -lgdiplus -luuid -ladvapi32	pics
+twenty/fileimage.c	twenty/fileimage-pics.windows-2025.txt	48	-m32 -lole32 -lshell32 -lgdi32 -luser32 -lgdiplus -luuid -ladvapi32	pics
+twenty/fileimage.c	twenty/fileimage-flags.windows-2025.txt	49	-lole32 -lshell32 -lgdi32 -luser32 -lgdiplus -luuid -ladvapi32	flags
+twenty/fileimage.c	twenty/fileimage-flags.windows-2025.txt	49	-m32 -lole32 -lshell32 -lgdi32 -luser32 -lgdiplus -luuid -ladvapi32	flags
+twenty/fileimage.c	twenty/fileimage-icons.windows-2025.txt	24	-lole32 -lshell32 -lgdi32 -luser32 -lgdiplus -luuid -ladvapi32	icons
+twenty/fileimage.c	twenty/fileimage-icons.windows-2025.txt	24	-m32 -lole32 -lshell32 -lgdi32 -luser32 -lgdiplus -luuid -ladvapi32	icons
+twenty/fileimage.c	twenty/fileimage-others.windows-2025.txt	122	-lole32 -lshell32 -lgdi32 -luser32 -lgdiplus -luuid -ladvapi32	others
+twenty/fileimage.c	twenty/fileimage-others.windows-2025.txt	122	-m32 -lole32 -lshell32 -lgdi32 -luser32 -lgdiplus -luuid -ladvapi32	others
+twenty/fileimage.c	twenty/fileimage-odd.windows-2025.txt	16	-lole32 -lshell32 -lgdi32 -luser32 -lgdiplus -luuid -ladvapi32	odd
+twenty/fileimage.c	twenty/fileimage-odd.windows-2025.txt	16	-m32 -lole32 -lshell32 -lgdi32 -luser32 -lgdiplus -luuid -ladvapi32	odd
+twenty/fileimage.c	twenty/fileimage-off.windows-2025.txt	34	-lole32 -lshell32 -lgdi32 -luser32 -lgdiplus -luuid -ladvapi32	off
+twenty/fileimage.c	twenty/fileimage-off.windows-2025.txt	34	-m32 -lole32 -lshell32 -lgdi32 -luser32 -lgdiplus -luuid -ladvapi32	off
+twenty/fileimage.c	twenty/fileimage-box.windows-2025.txt	108	-lole32 -lshell32 -lgdi32 -luser32 -lgdiplus -luuid -ladvapi32	box
+twenty/fileimage.c	twenty/fileimage-box.windows-2025.txt	108	-m32 -lole32 -lshell32 -lgdi32 -luser32 -lgdiplus -luuid -ladvapi32	box
+twenty/fileimage.c	twenty/fileimage-bigger.windows-2025.txt	87	-lole32 -lshell32 -lgdi32 -luser32 -lgdiplus -luuid -ladvapi32	bigger
+twenty/fileimage.c	twenty/fileimage-bigger.windows-2025.txt	87	-m32 -lole32 -lshell32 -lgdi32 -luser32 -lgdiplus -luuid -ladvapi32	bigger
+twenty/fileimage.c	twenty/fileimage-turned.windows-2025.txt	18	-lole32 -lshell32 -lgdi32 -luser32 -lgdiplus -luuid -ladvapi32	turned
+twenty/fileimage.c	twenty/fileimage-turned.windows-2025.txt	18	-m32 -lole32 -lshell32 -lgdi32 -luser32 -lgdiplus -luuid -ladvapi32	turned
+twenty/fileimage.c	twenty/fileimage-crop.windows-2025.txt	20	-lole32 -lshell32 -lgdi32 -luser32 -lgdiplus -luuid -ladvapi32	crop
+twenty/fileimage.c	twenty/fileimage-crop.windows-2025.txt	20	-m32 -lole32 -lshell32 -lgdi32 -luser32 -lgdiplus -luuid -ladvapi32	crop

@@ -1,0 +1,7 @@
+held at birth, started 0
+go on 00000000 started 1
+held then pause 00000000 count was 2
+started 0
+count was 1
+started 1
+end

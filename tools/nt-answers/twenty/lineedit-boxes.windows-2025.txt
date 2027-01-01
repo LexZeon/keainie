@@ -1,0 +1,89 @@
+-- 宽 120
+-- 开头的模式 1f7
+## first one
+字	P>first one @11,0 高25
+补回车	P>first one @0,1 高25
+读到 1 错0 11个 first one\r\n
+## second
+字	P>second @8,0 高25
+补回车	P>second @0,1 高25
+读到 1 错0 8个 second\r\n
+## third 3
+字	P>third 3 @9,0 高25
+补回车	P>third 3 @0,1 高25
+读到 1 错0 9个 third 3\r\n
+## <f7><esc>a
+f7	[框] @2,0 高25
+esc	P> @2,0 高25
+字	P>a @3,0 高25
+补回车	P>a @0,1 高25
+读到 1 错0 3个 a\r\n
+## <f7><up><enter>
+f7	[框] @2,0 高25
+up	[框] @2,0 高25
+enter	P>third 3 @0,1 高25
+读到 1 错0 9个 third 3\r\n
+## <f7><up><up><right>x
+f7	[框] @2,0 高25
+up	[框] @2,0 高25
+up	[框] @2,0 高25
+right	P>first one @11,0 高25
+字	P>first onex @12,0 高25
+补回车	P>first onex @0,1 高25
+读到 1 错0 12个 first onex\r\n
+## <f7><home><left>y
+f7	[框] @2,0 高25
+home	[框] @2,0 高25
+left	P>first one @11,0 高25
+字	P>first oney @12,0 高25
+补回车	P>first oney @0,1 高25
+读到 1 错0 12个 first oney\r\n
+## <f2>c<left>!
+f2	[框] @2,0 高25
+字	P> @2,0 高25
+left	P> @2,0 高25
+字	P>! @3,0 高25
+补回车	P>! @0,1 高25
+读到 1 错0 3个 !\r\n
+## <f2><esc>q
+f2	[框] @2,0 高25
+esc	P> @2,0 高25
+字	P>q @3,0 高25
+补回车	P>q @0,1 高25
+读到 1 错0 3个 q\r\n
+## <f3><home><f4>d<end>
+f3	P>q @3,0 高25
+home	P>q @2,0 高25
+f4	[框] @2,0 高25
+字	P> @2,0 高25
+end	P> @2,0 高25
+补回车	P> @0,1 高25
+读到 1 错0 2个 \r\n
+## <f9>1<enter>
+f9	[框] @2,0 高25
+字	[框] @2,0 高25
+enter	P>second @8,0 高25
+补回车	P>second @0,1 高25
+读到 1 错0 8个 second\r\n
+## <f9><esc>z
+f9	[框] @2,0 高25
+esc	P> @2,0 高25
+字	P>z @3,0 高25
+补回车	P>z @0,1 高25
+读到 1 错0 3个 z\r\n
+## <f7><f9>0<enter>
+f7	[框] @2,0 高25
+f9	[框] @2,0 高25
+字	[框] @2,0 高25
+enter	P>first one @11,0 高25
+补回车	P>first one @0,1 高25
+读到 1 错0 11个 first one\r\n
+## <af7>
+af7	P> @2,0 高25
+补回车	P> @0,1 高25
+读到 1 错0 2个 \r\n
+## <up><f7>
+up	P> @2,0 高25
+f7	P> @2,0 高25
+补回车	P> @0,1 高25
+读到 1 错0 2个 \r\n

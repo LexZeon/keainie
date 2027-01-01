@@ -177,6 +177,9 @@ pub const GET_TITLE: u32 = code(17, READ);
 pub const SET_TITLE: u32 = code(18, WRITE);
 pub const FLUSH: u32 = code(21, 0);
 pub const READ_CONTROL: u32 = code(24, READ);
+/// 自己加的两个：GetConsoleHistoryInfo、SetConsoleHistoryInfo（和 kernelbase/console.c 对读）
+pub const GET_HISTORY: u32 = code(26, READ);
+pub const SET_HISTORY: u32 = code(27, WRITE);
 pub const FILL_OUTPUT: u32 = code(37, WRITE);
 pub const GET_INPUT_COUNT: u32 = code(25, READ);
 pub const WRITE_CONSOLE: u32 = code(30, WRITE);
@@ -211,6 +214,10 @@ pub fn non_console(kind: crate::file::Kind, code: u32) -> Status {
 const INPUT_BITS: u32 = 0x3ff;
 const ENABLE_LINE_INPUT: u32 = 0x2;
 const ENABLE_ECHO_INPUT: u32 = 0x4;
+const ENABLE_INSERT_MODE: u32 = 0x20;
+const ENABLE_EXTENDED_FLAGS: u32 = 0x80;
+/// ENABLE_INSERT_MODE、ENABLE_QUICK_EDIT_MODE、ENABLE_AUTO_POSITION
+const NEEDS_EXTENDED: u32 = 0x160;
 /// 输出端的位（ENABLE_PROCESSED_OUTPUT 到 ENABLE_LVB_GRID_WORLDWIDE）
 const OUTPUT_BITS: u32 = 0x1f;
 
@@ -218,6 +225,8 @@ const OUTPUT_BITS: u32 = 0x1f;
 #[derive(Debug)]
 pub struct Console {
     modes: std::sync::Mutex<[u32; 2]>,
+    /// 新打的一行一开始是插入还是改写
+    inserts: std::sync::atomic::AtomicBool,
     /// 往后写的字什么颜色（文档「Console Screen Buffers」的 Character Attributes）
     colour: std::sync::atomic::AtomicU16,
     pending: std::sync::Mutex<Vec<u16>>,
@@ -231,6 +240,7 @@ impl Default for Console {
     fn default() -> Console {
         Console {
             modes: std::sync::Mutex::new([DEFAULT_INPUT_MODE, DEFAULT_OUTPUT_MODE]),
+            inserts: true.into(),
             colour: DEFAULT_COLOUR.into(),
             pending: std::sync::Mutex::default(),
         }
@@ -249,17 +259,36 @@ impl Console {
         self.modes.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[slot(end)]
     }
 
-    /// 设模式：这一端没有的位、回显不带行输入都不行（C000000D，kernelbase 换成 87），模式不变
-    pub fn set_mode(&self, end: End, mode: u32) -> Result<(), Status> {
+    /// 新打的一行一开始是插入（缺省）还是改写
+    pub fn inserts(&self) -> bool {
+        self.inserts.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// 设模式：这一端没有的位不行，回显不带行输入也不行（C000000D，kernelbase 换成 87）。答不行时，输出端的模式不变，
+    /// 输入端的照样换上。插入、快速编辑、自动挪窗口三位带着 ENABLE_EXTENDED_FLAGS 才算数，不带也给补上
+    /// （twenty/lineedit.c 的 bits、conwide.c 的 modes）。
+    pub fn set_mode(&self, end: End, mut mode: u32) -> Result<(), Status> {
         let fits = match end {
             End::Input => mode & !INPUT_BITS == 0 && (mode & ENABLE_ECHO_INPUT == 0 || mode & ENABLE_LINE_INPUT != 0),
             End::Output => mode & !OUTPUT_BITS == 0,
         };
-        if !fits {
+        if end == End::Output && !fits {
             return Err(Status::INVALID_PARAMETER);
         }
+        if end == End::Input {
+            if mode & NEEDS_EXTENDED != 0 {
+                mode |= ENABLE_EXTENDED_FLAGS;
+            }
+            if mode & ENABLE_EXTENDED_FLAGS != 0 {
+                self.inserts.store(mode & ENABLE_INSERT_MODE != 0, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
         self.modes.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[slot(end)] = mode;
-        Ok(())
+        if fits {
+            Ok(())
+        } else {
+            Err(Status::INVALID_PARAMETER)
+        }
     }
 
     pub fn colour(&self) -> u16 {
@@ -541,8 +570,14 @@ mod tests {
         assert_eq!(console.mode(End::Output), 0x7, "设不成的不改");
         assert_eq!(console.set_mode(End::Input, 0x3), Ok(()));
         assert_eq!(console.set_mode(End::Input, ENABLE_ECHO_INPUT), Err(Status::INVALID_PARAMETER));
+        assert_eq!(console.mode(End::Input), ENABLE_ECHO_INPUT, "答不行，可是换上了（lineedit.c 的 bits）");
         assert_eq!(console.set_mode(End::Input, 0x10000), Err(Status::INVALID_PARAMETER));
-        assert_eq!(console.mode(End::Input), 0x3);
+        assert_eq!(console.mode(End::Input), 0x10000, "不认识的位也一样（conwide.c 的 modes）");
+        assert!(console.inserts());
+        assert_eq!(console.set_mode(End::Input, 0x47), Ok(()));
+        assert_eq!((console.mode(End::Input), console.inserts()), (0xc7, false));
+        assert_eq!(console.set_mode(End::Input, 0x7), Ok(()));
+        assert!(!console.inserts(), "不带 ENABLE_EXTENDED_FLAGS 就照旧");
     }
 
     #[test]

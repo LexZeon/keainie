@@ -1,0 +1,85 @@
+-- 宽 120
+-- 开头的模式 1f7
+-- 历史设定 开头 1 错0 条50 份4 标0
+## first one
+字	P>first one @11,0 高25
+补回车	P>first one @0,1 高25
+读到 1 错0 11个 first one\r\n
+## second
+字	P>second @8,0 高25
+补回车	P>second @0,1 高25
+读到 1 错0 8个 second\r\n
+## third 3
+字	P>third 3 @9,0 高25
+补回车	P>third 3 @0,1 高25
+读到 1 错0 9个 third 3\r\n
+## <up><up><up><up><down><down><down><down>
+up	P>third 3 @9,0 高25
+up	P>second @8,0 高25
+up	P>first one @11,0 高25
+up	P>first one @11,0 高25
+down	P>second @8,0 高25
+down	P>third 3 @9,0 高25
+down	P>third 3 @9,0 高25
+down	P>third 3 @9,0 高25
+补回车	P>third 3 @0,1 高25
+读到 1 错0 9个 third 3\r\n
+## <up><up><enter>
+up	P>third 3 @9,0 高25
+up	P>second @8,0 高25
+enter	P>second @0,1 高25
+读到 1 错0 8个 second\r\n
+## <down><up><up>
+down	P>third 3 @9,0 高25
+up	P>third 3 @9,0 高25
+up	P>second @8,0 高25
+补回车	P>second @0,1 高25
+读到 1 错0 8个 second\r\n
+## <pgup><pgdn><up>!
+pgup	P>first one @11,0 高25
+pgdn	P>second @8,0 高25
+up	P>second @8,0 高25
+字	P>second! @9,0 高25
+补回车	P>second! @0,1 高25
+读到 1 错0 9个 second!\r\n
+## half<up><down><esc><up>
+字	P>half @6,0 高25
+up	P>second! @9,0 高25
+down	P>second! @9,0 高25
+esc	P> @2,0 高25
+up	P>second @8,0 高25
+补回车	P>second @0,1 高25
+读到 1 错0 8个 second\r\n
+## third 3
+字	P>third 3 @9,0 高25
+补回车	P>third 3 @0,1 高25
+读到 1 错0 9个 third 3\r\n
+## third 3
+字	P>third 3 @9,0 高25
+补回车	P>third 3 @0,1 高25
+读到 1 错0 9个 third 3\r\n
+## <up><up><up><up><up>
+up	P>third 3 @9,0 高25
+up	P>second @8,0 高25
+up	P>second! @9,0 高25
+up	P>second @8,0 高25
+up	P>third 3 @9,0 高25
+补回车	P>third 3 @0,1 高25
+读到 1 错0 9个 third 3\r\n
+##   
+字	P> @4,0 高25
+补回车	P> @0,1 高25
+读到 1 错0 4个   \r\n
+## <enter>
+enter	P> @0,1 高25
+读到 1 错0 2个 \r\n
+## <up><up>
+up	P> @4,0 高25
+up	P>third 3 @9,0 高25
+补回车	P>third 3 @0,1 高25
+读到 1 错0 9个 third 3\r\n
+## <down><down>
+down	P> @4,0 高25
+down	P>third 3 @9,0 高25
+补回车	P>third 3 @0,1 高25
+读到 1 错0 9个 third 3\r\n

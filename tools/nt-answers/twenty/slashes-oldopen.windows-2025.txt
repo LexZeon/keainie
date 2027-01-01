@@ -1,0 +1,7 @@
+老开 c:/windows/win.ini	没关，开着 2 扇
+老开 /windows/win.ini	没关，开着 2 扇
+老开 ../win.ini	没关，开着 2 扇
+老开 c:/windows	没关，开着 2 扇
+老开 "c:/windows/win.ini"	没关，开着 2 扇
+老开 c:/none/x.txt	没关，开着 2 扇
+老开 c:\windows\win.ini	得 c:\windows\win.ini

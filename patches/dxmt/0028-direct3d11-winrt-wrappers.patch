@@ -1,0 +1,263 @@
+From: Keainie contributors
+Subject: [PATCH] d3d11：把显卡设备、贴图包成 WinRT 的对象
+
+CreateDirect3D11DeviceFromDXGIDevice 和 CreateDirect3D11SurfaceFromDXGISurface，公开文档在 Learn 的
+「Direct3D11 interop」。屏幕录制、SoftwareBitmap 从贴图抄、WinUI 3 的画布都从这两个函数开头，以前 d3d11.dll 里没有，
+静态链着它们的程序整个起不来。两个接口的类名、弱引用、关掉以后答什么照 Windows Server 2022、2025
+（tools/nt-answers/twenty/imaging.cpp 的 surface 段，132 行一字不差）。
+
+License: LGPL-2.1-or-later
+---
+--- a/src/d3d11/d3d11.def
++++ b/src/d3d11/d3d11.def
+@@ -1,6 +1,8 @@
+ LIBRARY D3D11.DLL
+ EXPORTS  
++    CreateDirect3D11DeviceFromDXGIDevice
++    CreateDirect3D11SurfaceFromDXGISurface
+     D3D11CoreCreateDevice @18
+     D3D11CreateDevice @22
+     D3D11CreateDeviceAndSwapChain @23
+-    D3D11On12CreateDevice @24
+\ No newline at end of file
++    D3D11On12CreateDevice @24
+--- /dev/null
++++ b/src/d3d11/d3d11_winrt.cpp
+@@ -0,0 +1,227 @@
++/*
++ * This file is part of Keainie's changes to DXMT.
++ *
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ *
++ * Windows.Graphics.DirectX.Direct3D11: a DXGI device or surface as an object of the Windows Runtime, which
++ * is how screen capture, bitmaps and composition take one. Documented in "Direct3D11 interop" on Learn
++ * (windows.graphics.directx.direct3d11.interop.h); what the answers are in odd cases was asked of Windows.
++ */
++#include <atomic>
++#include <cstring>
++#include <dxgi1_3.h>
++#include <d3d11_1.h>
++#include <inspectable.h>
++#include <weakreference.h>
++
++namespace {
++
++constexpr HRESULT kClosed = HRESULT(0x80000013); /* RO_E_CLOSED */
++
++constexpr GUID IID_Inspectable_ = {0xaf86e2e0, 0xb12d, 0x4c6a, {0x9c, 0x5a, 0xd7, 0xaa, 0x65, 0x10, 0x1e, 0x90}};
++constexpr GUID IID_Agile_ = {0x94ea2b94, 0xe9cc, 0x49e0, {0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}};
++constexpr GUID IID_WeakSource_ = {0x00000038, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}};
++constexpr GUID IID_Weak_ = {0x00000037, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}};
++constexpr GUID IID_Closable_ = {0x30d5a829, 0x7fa4, 0x4026, {0x83, 0xbb, 0xd7, 0x5b, 0xae, 0x4e, 0xa9, 0x9e}};
++constexpr GUID IID_Access_ = {0xa9b3d012, 0x3df2, 0x4ee3, {0xb8, 0xd1, 0x86, 0x95, 0xf4, 0x57, 0xd3, 0xc1}};
++constexpr GUID IID_Device_ = {0xa37624ab, 0x8d5f, 0x4650, {0x9d, 0x3e, 0x9e, 0xae, 0x3d, 0x9b, 0xc6, 0x70}};
++constexpr GUID IID_Surface_ = {0x0bf4a146, 0x13c1, 0x4694, {0xbe, 0xe3, 0x7a, 0xbf, 0x15, 0xea, 0xf5, 0x86}};
++
++struct SurfaceDescription {
++  INT32 width, height, format, samples, quality;
++};
++
++struct IWinrtDevice : IInspectable {
++  virtual HRESULT STDMETHODCALLTYPE Trim() = 0;
++};
++struct IWinrtSurface : IInspectable {
++  virtual HRESULT STDMETHODCALLTYPE get_Description(SurfaceDescription *value) = 0;
++};
++struct IWinrtClosable : IInspectable {
++  virtual HRESULT STDMETHODCALLTYPE Close() = 0;
++};
++struct IWinrtAccess : IUnknown {
++  virtual HRESULT STDMETHODCALLTYPE GetInterface(REFIID iid, void **object) = 0;
++};
++
++class Wrapped;
++
++/* Outlives the object, and knows when it is gone. */
++class Weak final : public IWeakReference {
++public:
++  explicit Weak(Wrapped *object) : object_(object) {}
++  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **out) override;
++  ULONG STDMETHODCALLTYPE AddRef() override { return ++refs_; }
++  ULONG STDMETHODCALLTYPE Release() override {
++    ULONG left = --refs_;
++    if (!left) delete this;
++    return left;
++  }
++  HRESULT STDMETHODCALLTYPE Resolve(REFIID iid, IInspectable **out) override;
++
++  /* of the object; here so that it can be read after the object is gone */
++  std::atomic<ULONG> strong{1};
++
++private:
++  std::atomic<ULONG> refs_{1};
++  Wrapped *object_;
++};
++
++class Wrapped final : public IWinrtDevice, public IWinrtSurface, public IWinrtClosable, public IWinrtAccess, public IWeakReferenceSource {
++public:
++  Wrapped(IUnknown *inner, bool surface) : weak_(new Weak(this)), inner_(inner), surface_(surface) { inner->AddRef(); }
++
++  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **out) override {
++    if (!out) return E_POINTER;
++    *out = nullptr;
++    if (iid == IID_IUnknown || iid == IID_Inspectable_ || iid == IID_Agile_ || iid == (surface_ ? IID_Surface_ : IID_Device_))
++      *out = main();
++    else if (iid == IID_Closable_)
++      *out = static_cast<IWinrtClosable *>(this);
++    else if (iid == IID_Access_)
++      *out = static_cast<IWinrtAccess *>(this);
++    else if (iid == IID_WeakSource_)
++      *out = static_cast<IWeakReferenceSource *>(this);
++    else
++      return E_NOINTERFACE;
++    AddRef();
++    return S_OK;
++  }
++  ULONG STDMETHODCALLTYPE AddRef() override { return ++weak_->strong; }
++  ULONG STDMETHODCALLTYPE Release() override {
++    ULONG left = --weak_->strong;
++    if (!left) delete this;
++    return left;
++  }
++
++  HRESULT STDMETHODCALLTYPE GetIids(ULONG *count, IID **iids) override {
++    const IID all[] = {surface_ ? IID_Surface_ : IID_Device_, IID_WeakSource_, IID_Closable_};
++    if (!count || !iids) return E_POINTER;
++    *count = 0;
++    if (!(*iids = static_cast<IID *>(CoTaskMemAlloc(sizeof(all))))) return E_OUTOFMEMORY;
++    memcpy(*iids, all, sizeof(all));
++    *count = ARRAYSIZE(all);
++    return S_OK;
++  }
++  HRESULT STDMETHODCALLTYPE GetRuntimeClassName(HSTRING *name) override {
++    static constexpr WCHAR device[] = L"Windows.Graphics.DirectX.Direct3D11.IDirect3DDevice";
++    static constexpr WCHAR surface[] = L"Windows.Graphics.DirectX.Direct3D11.IDirect3DSurface";
++    using create_fn = HRESULT(WINAPI *)(const WCHAR *, UINT32, HSTRING *);
++    if (!name) return E_POINTER;
++    *name = nullptr;
++    /* who asks has it loaded */
++    HMODULE combase = GetModuleHandleW(L"combase.dll");
++    auto create = combase ? reinterpret_cast<create_fn>(reinterpret_cast<void *>(GetProcAddress(combase, "WindowsCreateString"))) : nullptr;
++    if (!create) return E_FAIL;
++    return surface_ ? create(surface, ARRAYSIZE(surface) - 1, name) : create(device, ARRAYSIZE(device) - 1, name);
++  }
++  HRESULT STDMETHODCALLTYPE GetTrustLevel(TrustLevel *level) override {
++    if (!level) return E_POINTER;
++    *level = BaseTrust;
++    return S_OK;
++  }
++
++  HRESULT STDMETHODCALLTYPE Trim() override {
++    IDXGIDevice3 *device = nullptr;
++    HRESULT hr = take(__uuidof(IDXGIDevice3), reinterpret_cast<void **>(&device));
++    if (hr == kClosed) return hr;
++    if (device) {
++      device->Trim();
++      device->Release();
++    }
++    return S_OK;
++  }
++  HRESULT STDMETHODCALLTYPE get_Description(SurfaceDescription *value) override {
++    DXGI_SURFACE_DESC desc;
++    IDXGISurface *surface;
++    if (!value) return E_POINTER;
++    HRESULT hr = take(__uuidof(IDXGISurface), reinterpret_cast<void **>(&surface));
++    if (FAILED(hr)) return hr;
++    hr = surface->GetDesc(&desc);
++    surface->Release();
++    if (SUCCEEDED(hr)) *value = {INT32(desc.Width), INT32(desc.Height), INT32(desc.Format), INT32(desc.SampleDesc.Count), INT32(desc.SampleDesc.Quality)};
++    return hr;
++  }
++  HRESULT STDMETHODCALLTYPE Close() override {
++    AcquireSRWLockExclusive(&lock_);
++    IUnknown *inner = inner_;
++    inner_ = nullptr;
++    ReleaseSRWLockExclusive(&lock_);
++    if (inner) inner->Release();
++    return S_OK;
++  }
++  HRESULT STDMETHODCALLTYPE GetInterface(REFIID iid, void **object) override {
++    if (!object) return E_POINTER;
++    return take(iid, object);
++  }
++  HRESULT STDMETHODCALLTYPE GetWeakReference(IWeakReference **reference) override {
++    if (!reference) return E_POINTER;
++    weak_->AddRef();
++    *reference = weak_;
++    return S_OK;
++  }
++
++private:
++  ~Wrapped() {
++    if (inner_) inner_->Release();
++    weak_->Release();
++  }
++  IInspectable *main() { return surface_ ? static_cast<IInspectable *>(static_cast<IWinrtSurface *>(this)) : static_cast<IWinrtDevice *>(this); }
++  /* What is inside, unless it was let go of; then `out` is left as it is. */
++  HRESULT take(REFIID iid, void **out) {
++    AcquireSRWLockShared(&lock_);
++    IUnknown *inner = inner_;
++    if (inner) inner->AddRef();
++    ReleaseSRWLockShared(&lock_);
++    if (!inner) return kClosed;
++    HRESULT hr = inner->QueryInterface(iid, out);
++    inner->Release();
++    return hr;
++  }
++
++  Weak *weak_;
++  SRWLOCK lock_ = SRWLOCK_INIT;
++  IUnknown *inner_;
++  const bool surface_;
++};
++
++HRESULT STDMETHODCALLTYPE Weak::QueryInterface(REFIID iid, void **out) {
++  if (!out) return E_POINTER;
++  if (iid == IID_IUnknown || iid == IID_Agile_ || iid == IID_Weak_) {
++    *out = static_cast<IWeakReference *>(this);
++    AddRef();
++    return S_OK;
++  }
++  *out = nullptr;
++  return E_NOINTERFACE;
++}
++
++HRESULT STDMETHODCALLTYPE Weak::Resolve(REFIID iid, IInspectable **out) {
++  if (!out) return E_POINTER;
++  *out = nullptr;
++  ULONG now = strong.load();
++  do {
++    if (!now) return S_OK;
++  } while (!strong.compare_exchange_weak(now, now + 1));
++  HRESULT hr = object_->QueryInterface(iid, reinterpret_cast<void **>(out));
++  object_->Release();
++  return hr;
++}
++
++HRESULT wrap(IUnknown *inner, bool surface, IInspectable **out) {
++  if (!inner || !out) return E_INVALIDARG;
++  auto *wrapped = new Wrapped(inner, surface);
++  HRESULT hr = wrapped->QueryInterface(IID_Inspectable_, reinterpret_cast<void **>(out));
++  wrapped->Release();
++  return hr;
++}
++
++} // namespace
++
++extern "C" HRESULT WINAPI CreateDirect3D11DeviceFromDXGIDevice(IDXGIDevice *device, IInspectable **out) {
++  return wrap(device, false, out);
++}
++
++extern "C" HRESULT WINAPI CreateDirect3D11SurfaceFromDXGISurface(IDXGISurface *surface, IInspectable **out) {
++  return wrap(surface, true, out);
++}
+--- a/src/d3d11/meson.build
++++ b/src/d3d11/meson.build
+@@ -2,6 +2,7 @@
+ 
+ d3d11_src = [
+   'd3d11_class_linkage.cpp',
++  'd3d11_winrt.cpp',
+   'd3d11_device.cpp',
+   'd3d11_input_layout.cpp',
+   'd3d11_inspection.cpp',

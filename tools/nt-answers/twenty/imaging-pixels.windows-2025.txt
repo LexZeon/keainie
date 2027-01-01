@@ -1,0 +1,846 @@
+bmp24 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.PixelDataProvider>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.PixelDataProvider"
+  data 00000000 24 ff140aff e11432ff c3145aff f5500aff d75032ff b9505aff
+  again 80004005 99 none
+  bitmap 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.SoftwareBitmap"
+  00000000 format 87 alpha 1 3x2 readonly 0 dpi 119.99 119.99 bytes 24 | ff140aff e11432ff c3145aff | f5500aff d75032ff b9505aff
+ rgba16 0 00000000 48 0a0a1414 ffffffff 32321414 e1e1ffff 5a5a1414 c3c3ffff 0a0a5050 f5f5ffff 32325050 d7d7ffff 5a5a5050 b9b9ffff
+  bitmap   00000000 format 12 alpha 0 3x2 readonly 0 dpi 119.99 119.99 bytes 48 | 0a0a1414 ffffffff 32321414 e1e1ffff 5a5a1414 c3c3ffff | 0a0a5050 f5f5ffff 32325050 d7d7ffff 5a5a5050 b9b9ffff
+ rgba16 1 00000000 48 0a0a1414 ffffffff 32321414 e1e1ffff 5a5a1414 c3c3ffff 0a0a5050 f5f5ffff 32325050 d7d7ffff 5a5a5050 b9b9ffff
+  bitmap   00000000 format 12 alpha 1 3x2 readonly 0 dpi 119.99 119.99 bytes 48 | 0a0a1414 ffffffff 32321414 e1e1ffff 5a5a1414 c3c3ffff | 0a0a5050 f5f5ffff 32325050 d7d7ffff 5a5a5050 b9b9ffff
+ rgba16 2 00000000 48 0a0a1414 ffffffff 32321414 e1e1ffff 5a5a1414 c3c3ffff 0a0a5050 f5f5ffff 32325050 d7d7ffff 5a5a5050 b9b9ffff
+  bitmap   00000000 format 12 alpha 1 3x2 readonly 0 dpi 119.99 119.99 bytes 48 | 0a0a1414 ffffffff 32321414 e1e1ffff 5a5a1414 c3c3ffff | 0a0a5050 f5f5ffff 32325050 d7d7ffff 5a5a5050 b9b9ffff
+ rgba8 0 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  bitmap   00000000 format 30 alpha 0 3x2 readonly 0 dpi 119.99 119.99 bytes 24 | 0a14ffff 3214e1ff 5a14c3ff | 0a50f5ff 3250d7ff 5a50b9ff
+ rgba8 1 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  bitmap   00000000 format 30 alpha 1 3x2 readonly 0 dpi 119.99 119.99 bytes 24 | 0a14ffff 3214e1ff 5a14c3ff | 0a50f5ff 3250d7ff 5a50b9ff
+ rgba8 2 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  bitmap   00000000 format 30 alpha 1 3x2 readonly 0 dpi 119.99 119.99 bytes 24 | 0a14ffff 3214e1ff 5a14c3ff | 0a50f5ff 3250d7ff 5a50b9ff
+ gray16 0 80070057 null
+  bitmap 80070057 null
+ gray16 1 80070057 null
+  bitmap 80070057 null
+ gray16 2 80070057 null
+  bitmap 80070057 null
+ gray8 0 80070057 null
+  bitmap 80070057 null
+ gray8 1 80070057 null
+  bitmap 80070057 null
+ gray8 2 80070057 null
+  bitmap 80070057 null
+ bgra8 0 00000000 24 ff140aff e11432ff c3145aff f5500aff d75032ff b9505aff
+  bitmap   00000000 format 87 alpha 0 3x2 readonly 0 dpi 119.99 119.99 bytes 24 | ff140aff e11432ff c3145aff | f5500aff d75032ff b9505aff
+ bgra8 1 00000000 24 ff140aff e11432ff c3145aff f5500aff d75032ff b9505aff
+  bitmap   00000000 format 87 alpha 1 3x2 readonly 0 dpi 119.99 119.99 bytes 24 | ff140aff e11432ff c3145aff | f5500aff d75032ff b9505aff
+ bgra8 2 00000000 24 ff140aff e11432ff c3145aff f5500aff d75032ff b9505aff
+  bitmap   00000000 format 87 alpha 1 3x2 readonly 0 dpi 119.99 119.99 bytes 24 | ff140aff e11432ff c3145aff | f5500aff d75032ff b9505aff
+ nv12 0 80070057 null
+  bitmap 80070057 null
+ nv12 1 80070057 null
+  bitmap 80070057 null
+ nv12 2 80070057 null
+  bitmap 80070057 null
+ p010 0 80070057 null
+  bitmap 80070057 null
+ p010 1 80070057 null
+  bitmap 80070057 null
+ p010 2 80070057 null
+  bitmap 80070057 null
+ yuy2 0 80070057 null
+  bitmap 80070057 null
+ yuy2 1 80070057 null
+  bitmap 80070057 null
+ yuy2 2 80070057 null
+  bitmap 80070057 null
+ unknown 0 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  bitmap 80070057 null
+ unknown 1 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  bitmap 80070057 null
+ unknown 2 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  bitmap 80070057 null
+ odd 0 80070057 null
+  bitmap 80070057 null
+ odd 1 80070057 null
+  bitmap 80070057 null
+ odd 2 80070057 null
+  bitmap 80070057 null
+bmp32 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.PixelDataProvider>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.PixelDataProvider"
+  data 00000000 24 ff140aff e11432e6 c3145acd f5500acd d75032b4 b9505a9b
+  again 80004005 99 none
+  bitmap 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.SoftwareBitmap"
+  00000000 format 87 alpha 1 3x2 readonly 0 dpi 96 96 bytes 24 | ff140aff e11432e6 c3145acd | f5500acd d75032b4 b9505a9b
+ rgba16 0 00000000 48 0a0a1414 ffffffff 462d1c12 bbcbe6e6 a2482410 5f9dcdcd 12089040 bac5cdcd 6e23b038 5a98b4b4 eb36d130 e3709b9b
+  bitmap   00000000 format 12 alpha 0 3x2 readonly 0 dpi 96 96 bytes 48 | 0a0a1414 ffffffff 462d1c12 bbcbe6e6 a2482410 5f9dcdcd | 12089040 bac5cdcd 6e23b038 5a98b4b4 eb36d130 e3709b9b
+ rgba16 1 00000000 48 0a0a1414 ffffffff 32321414 e1e1e6e6 5a5a1414 c3c3cdcd 0a0a5050 f5f5cdcd 32325050 d7d7b4b4 5a5a5050 b9b99b9b
+  bitmap   00000000 format 12 alpha 1 3x2 readonly 0 dpi 96 96 bytes 48 | 0a0a1414 ffffffff 32321414 e1e1e6e6 5a5a1414 c3c3cdcd | 0a0a5050 f5f5cdcd 32325050 d7d7b4b4 5a5a5050 b9b99b9b
+ rgba16 2 00000000 48 0a0a1414 ffffffff 32321414 e1e1e6e6 5a5a1414 c3c3cdcd 0a0a5050 f5f5cdcd 32325050 d7d7b4b4 5a5a5050 b9b99b9b
+  bitmap   00000000 format 12 alpha 1 3x2 readonly 0 dpi 96 96 bytes 48 | 0a0a1414 ffffffff 32321414 e1e1e6e6 5a5a1414 c3c3cdcd | 0a0a5050 f5f5cdcd 32325050 d7d7b4b4 5a5a5050 b9b99b9b
+ rgba8 0 00000000 24 0a14ffff 2d12cbe6 48109dcd 0840c5cd 233898b4 3731709b
+  bitmap   00000000 format 30 alpha 0 3x2 readonly 0 dpi 96 96 bytes 24 | 0a14ffff 2d12cbe6 48109dcd | 0840c5cd 233898b4 3731709b
+ rgba8 1 00000000 24 0a14ffff 3214e1e6 5a14c3cd 0a50f5cd 3250d7b4 5a50b99b
+  bitmap   00000000 format 30 alpha 1 3x2 readonly 0 dpi 96 96 bytes 24 | 0a14ffff 3214e1e6 5a14c3cd | 0a50f5cd 3250d7b4 5a50b99b
+ rgba8 2 00000000 24 0a14ffff 3214e1e6 5a14c3cd 0a50f5cd 3250d7b4 5a50b99b
+  bitmap   00000000 format 30 alpha 1 3x2 readonly 0 dpi 96 96 bytes 24 | 0a14ffff 3214e1e6 5a14c3cd | 0a50f5cd 3250d7b4 5a50b99b
+ gray16 0 80070057 null
+  bitmap 80070057 null
+ gray16 1 80070057 null
+  bitmap 80070057 null
+ gray16 2 80070057 null
+  bitmap 80070057 null
+ gray8 0 80070057 null
+  bitmap 80070057 null
+ gray8 1 80070057 null
+  bitmap 80070057 null
+ gray8 2 80070057 null
+  bitmap 80070057 null
+ bgra8 0 00000000 24 ff140aff cb122de6 9d1048cd c54008cd 983823b4 7031379b
+  bitmap   00000000 format 87 alpha 0 3x2 readonly 0 dpi 96 96 bytes 24 | ff140aff cb122de6 9d1048cd | c54008cd 983823b4 7031379b
+ bgra8 1 00000000 24 ff140aff e11432e6 c3145acd f5500acd d75032b4 b9505a9b
+  bitmap   00000000 format 87 alpha 1 3x2 readonly 0 dpi 96 96 bytes 24 | ff140aff e11432e6 c3145acd | f5500acd d75032b4 b9505a9b
+ bgra8 2 00000000 24 ff140aff e11432e6 c3145acd f5500acd d75032b4 b9505a9b
+  bitmap   00000000 format 87 alpha 1 3x2 readonly 0 dpi 96 96 bytes 24 | ff140aff e11432e6 c3145acd | f5500acd d75032b4 b9505a9b
+ nv12 0 80070057 null
+  bitmap 80070057 null
+ nv12 1 80070057 null
+  bitmap 80070057 null
+ nv12 2 80070057 null
+  bitmap 80070057 null
+ p010 0 80070057 null
+  bitmap 80070057 null
+ p010 1 80070057 null
+  bitmap 80070057 null
+ p010 2 80070057 null
+  bitmap 80070057 null
+ yuy2 0 80070057 null
+  bitmap 80070057 null
+ yuy2 1 80070057 null
+  bitmap 80070057 null
+ yuy2 2 80070057 null
+  bitmap 80070057 null
+ unknown 0 00000000 24 0a14ffff 2d12cbe6 48109dcd 0840c5cd 233898b4 3731709b
+  bitmap 80070057 null
+ unknown 1 00000000 24 0a14ffff 3214e1e6 5a14c3cd 0a50f5cd 3250d7b4 5a50b99b
+  bitmap 80070057 null
+ unknown 2 00000000 24 0a14ffff 3214e1e6 5a14c3cd 0a50f5cd 3250d7b4 5a50b99b
+  bitmap 80070057 null
+ odd 0 80070057 null
+  bitmap 80070057 null
+ odd 1 80070057 null
+  bitmap 80070057 null
+ odd 2 80070057 null
+  bitmap 80070057 null
+gif 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.PixelDataProvider>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.PixelDataProvider"
+  data 00000000 48 0a141eff c86432ff 00ff0000 ffffffff 0a141eff c86432ff 00ff0000 ffffffff 0a141eff c86432ff 00ff0000 ffffffff
+  again 80004005 99 none
+  bitmap 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.SoftwareBitmap"
+  00000000 format 87 alpha 1 4x3 readonly 0 dpi 96 96 bytes 48 | 1e140aff 3264c8ff 00ff0000 ffffffff | 1e140aff 3264c8ff 00ff0000 ffffffff | 1e140aff 3264c8ff 00ff0000 ffffffff
+ rgba16 0 00000000 96 0a0a1414 1e1effff c8c86464 3232ffff 00000000 00000000 ffffffff ffffffff 0a0a1414 1e1effff c8c86464 3232ffff 00000000 00000000 ffffffff ffffffff 0a0a1414 1e1effff c8c86464 3232ffff 00000000 00000000 ffffffff ffffffff
+  bitmap   00000000 format 12 alpha 0 4x3 readonly 0 dpi 96 96 bytes 96 | 0a0a1414 1e1effff c8c86464 3232ffff 00000000 00000000 ffffffff ffffffff | 0a0a1414 1e1effff c8c86464 3232ffff 00000000 00000000 ffffffff ffffffff | 0a0a1414 1e1effff c8c86464 3232ffff 00000000 00000000 ffffffff ffffffff
+ rgba16 1 00000000 96 0a0a1414 1e1effff c8c86464 3232ffff 0000ffff 00000000 ffffffff ffffffff 0a0a1414 1e1effff c8c86464 3232ffff 0000ffff 00000000 ffffffff ffffffff 0a0a1414 1e1effff c8c86464 3232ffff 0000ffff 00000000 ffffffff ffffffff
+  bitmap   00000000 format 12 alpha 1 4x3 readonly 0 dpi 96 96 bytes 96 | 0a0a1414 1e1effff c8c86464 3232ffff 0000ffff 00000000 ffffffff ffffffff | 0a0a1414 1e1effff c8c86464 3232ffff 0000ffff 00000000 ffffffff ffffffff | 0a0a1414 1e1effff c8c86464 3232ffff 0000ffff 00000000 ffffffff ffffffff
+ rgba16 2 00000000 96 0a0a1414 1e1effff c8c86464 3232ffff 0000ffff 00000000 ffffffff ffffffff 0a0a1414 1e1effff c8c86464 3232ffff 0000ffff 00000000 ffffffff ffffffff 0a0a1414 1e1effff c8c86464 3232ffff 0000ffff 00000000 ffffffff ffffffff
+  bitmap   00000000 format 12 alpha 1 4x3 readonly 0 dpi 96 96 bytes 96 | 0a0a1414 1e1effff c8c86464 3232ffff 0000ffff 00000000 ffffffff ffffffff | 0a0a1414 1e1effff c8c86464 3232ffff 0000ffff 00000000 ffffffff ffffffff | 0a0a1414 1e1effff c8c86464 3232ffff 0000ffff 00000000 ffffffff ffffffff
+ rgba8 0 00000000 48 0a141eff c86432ff 00000000 ffffffff 0a141eff c86432ff 00000000 ffffffff 0a141eff c86432ff 00000000 ffffffff
+  bitmap   00000000 format 30 alpha 0 4x3 readonly 0 dpi 96 96 bytes 48 | 0a141eff c86432ff 00000000 ffffffff | 0a141eff c86432ff 00000000 ffffffff | 0a141eff c86432ff 00000000 ffffffff
+ rgba8 1 00000000 48 0a141eff c86432ff 00ff0000 ffffffff 0a141eff c86432ff 00ff0000 ffffffff 0a141eff c86432ff 00ff0000 ffffffff
+  bitmap   00000000 format 30 alpha 1 4x3 readonly 0 dpi 96 96 bytes 48 | 0a141eff c86432ff 00ff0000 ffffffff | 0a141eff c86432ff 00ff0000 ffffffff | 0a141eff c86432ff 00ff0000 ffffffff
+ rgba8 2 00000000 48 0a141eff c86432ff 00ff0000 ffffffff 0a141eff c86432ff 00ff0000 ffffffff 0a141eff c86432ff 00ff0000 ffffffff
+  bitmap   00000000 format 30 alpha 1 4x3 readonly 0 dpi 96 96 bytes 48 | 0a141eff c86432ff 00ff0000 ffffffff | 0a141eff c86432ff 00ff0000 ffffffff | 0a141eff c86432ff 00ff0000 ffffffff
+ gray16 0 80070057 null
+  bitmap 80070057 null
+ gray16 1 80070057 null
+  bitmap 80070057 null
+ gray16 2 80070057 null
+  bitmap 80070057 null
+ gray8 0 80070057 null
+  bitmap 80070057 null
+ gray8 1 80070057 null
+  bitmap 80070057 null
+ gray8 2 80070057 null
+  bitmap 80070057 null
+ bgra8 0 00000000 48 1e140aff 3264c8ff 00000000 ffffffff 1e140aff 3264c8ff 00000000 ffffffff 1e140aff 3264c8ff 00000000 ffffffff
+  bitmap   00000000 format 87 alpha 0 4x3 readonly 0 dpi 96 96 bytes 48 | 1e140aff 3264c8ff 00000000 ffffffff | 1e140aff 3264c8ff 00000000 ffffffff | 1e140aff 3264c8ff 00000000 ffffffff
+ bgra8 1 00000000 48 1e140aff 3264c8ff 00ff0000 ffffffff 1e140aff 3264c8ff 00ff0000 ffffffff 1e140aff 3264c8ff 00ff0000 ffffffff
+  bitmap   00000000 format 87 alpha 1 4x3 readonly 0 dpi 96 96 bytes 48 | 1e140aff 3264c8ff 00ff0000 ffffffff | 1e140aff 3264c8ff 00ff0000 ffffffff | 1e140aff 3264c8ff 00ff0000 ffffffff
+ bgra8 2 00000000 48 1e140aff 3264c8ff 00ff0000 ffffffff 1e140aff 3264c8ff 00ff0000 ffffffff 1e140aff 3264c8ff 00ff0000 ffffffff
+  bitmap   00000000 format 87 alpha 1 4x3 readonly 0 dpi 96 96 bytes 48 | 1e140aff 3264c8ff 00ff0000 ffffffff | 1e140aff 3264c8ff 00ff0000 ffffffff | 1e140aff 3264c8ff 00ff0000 ffffffff
+ nv12 0 80070057 null
+  bitmap 80070057 null
+ nv12 1 80070057 null
+  bitmap 80070057 null
+ nv12 2 80070057 null
+  bitmap 80070057 null
+ p010 0 80070057 null
+  bitmap 80070057 null
+ p010 1 80070057 null
+  bitmap 80070057 null
+ p010 2 80070057 null
+  bitmap 80070057 null
+ yuy2 0 80070057 null
+  bitmap 80070057 null
+ yuy2 1 80070057 null
+  bitmap 80070057 null
+ yuy2 2 80070057 null
+  bitmap 80070057 null
+ unknown 0 00000000 48 0a141eff c86432ff 00000000 ffffffff 0a141eff c86432ff 00000000 ffffffff 0a141eff c86432ff 00000000 ffffffff
+  bitmap 80070057 null
+ unknown 1 00000000 48 0a141eff c86432ff 00ff0000 ffffffff 0a141eff c86432ff 00ff0000 ffffffff 0a141eff c86432ff 00ff0000 ffffffff
+  bitmap 80070057 null
+ unknown 2 00000000 48 0a141eff c86432ff 00ff0000 ffffffff 0a141eff c86432ff 00ff0000 ffffffff 0a141eff c86432ff 00ff0000 ffffffff
+  bitmap 80070057 null
+ odd 0 80070057 null
+  bitmap 80070057 null
+ odd 1 80070057 null
+  bitmap 80070057 null
+ odd 2 80070057 null
+  bitmap 80070057 null
+tiff1 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.PixelDataProvider>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.PixelDataProvider"
+  data 00000000 24 ff140aff e11432ff c3145aff f5500aff d75032ff b9505aff
+  again 80004005 99 none
+  bitmap 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.SoftwareBitmap"
+  00000000 format 87 alpha 1 3x2 readonly 0 dpi 144 144 bytes 24 | ff140aff e11432ff c3145aff | f5500aff d75032ff b9505aff
+ rgba16 0 00000000 48 0a0a1414 ffffffff 32321414 e1e1ffff 5a5a1414 c3c3ffff 0a0a5050 f5f5ffff 32325050 d7d7ffff 5a5a5050 b9b9ffff
+  bitmap   00000000 format 12 alpha 0 3x2 readonly 0 dpi 144 144 bytes 48 | 0a0a1414 ffffffff 32321414 e1e1ffff 5a5a1414 c3c3ffff | 0a0a5050 f5f5ffff 32325050 d7d7ffff 5a5a5050 b9b9ffff
+ rgba16 1 00000000 48 0a0a1414 ffffffff 32321414 e1e1ffff 5a5a1414 c3c3ffff 0a0a5050 f5f5ffff 32325050 d7d7ffff 5a5a5050 b9b9ffff
+  bitmap   00000000 format 12 alpha 1 3x2 readonly 0 dpi 144 144 bytes 48 | 0a0a1414 ffffffff 32321414 e1e1ffff 5a5a1414 c3c3ffff | 0a0a5050 f5f5ffff 32325050 d7d7ffff 5a5a5050 b9b9ffff
+ rgba16 2 00000000 48 0a0a1414 ffffffff 32321414 e1e1ffff 5a5a1414 c3c3ffff 0a0a5050 f5f5ffff 32325050 d7d7ffff 5a5a5050 b9b9ffff
+  bitmap   00000000 format 12 alpha 1 3x2 readonly 0 dpi 144 144 bytes 48 | 0a0a1414 ffffffff 32321414 e1e1ffff 5a5a1414 c3c3ffff | 0a0a5050 f5f5ffff 32325050 d7d7ffff 5a5a5050 b9b9ffff
+ rgba8 0 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  bitmap   00000000 format 30 alpha 0 3x2 readonly 0 dpi 144 144 bytes 24 | 0a14ffff 3214e1ff 5a14c3ff | 0a50f5ff 3250d7ff 5a50b9ff
+ rgba8 1 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  bitmap   00000000 format 30 alpha 1 3x2 readonly 0 dpi 144 144 bytes 24 | 0a14ffff 3214e1ff 5a14c3ff | 0a50f5ff 3250d7ff 5a50b9ff
+ rgba8 2 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  bitmap   00000000 format 30 alpha 1 3x2 readonly 0 dpi 144 144 bytes 24 | 0a14ffff 3214e1ff 5a14c3ff | 0a50f5ff 3250d7ff 5a50b9ff
+ gray16 0 80070057 null
+  bitmap 80070057 null
+ gray16 1 80070057 null
+  bitmap 80070057 null
+ gray16 2 80070057 null
+  bitmap 80070057 null
+ gray8 0 80070057 null
+  bitmap 80070057 null
+ gray8 1 80070057 null
+  bitmap 80070057 null
+ gray8 2 80070057 null
+  bitmap 80070057 null
+ bgra8 0 00000000 24 ff140aff e11432ff c3145aff f5500aff d75032ff b9505aff
+  bitmap   00000000 format 87 alpha 0 3x2 readonly 0 dpi 144 144 bytes 24 | ff140aff e11432ff c3145aff | f5500aff d75032ff b9505aff
+ bgra8 1 00000000 24 ff140aff e11432ff c3145aff f5500aff d75032ff b9505aff
+  bitmap   00000000 format 87 alpha 1 3x2 readonly 0 dpi 144 144 bytes 24 | ff140aff e11432ff c3145aff | f5500aff d75032ff b9505aff
+ bgra8 2 00000000 24 ff140aff e11432ff c3145aff f5500aff d75032ff b9505aff
+  bitmap   00000000 format 87 alpha 1 3x2 readonly 0 dpi 144 144 bytes 24 | ff140aff e11432ff c3145aff | f5500aff d75032ff b9505aff
+ nv12 0 80070057 null
+  bitmap 80070057 null
+ nv12 1 80070057 null
+  bitmap 80070057 null
+ nv12 2 80070057 null
+  bitmap 80070057 null
+ p010 0 80070057 null
+  bitmap 80070057 null
+ p010 1 80070057 null
+  bitmap 80070057 null
+ p010 2 80070057 null
+  bitmap 80070057 null
+ yuy2 0 80070057 null
+  bitmap 80070057 null
+ yuy2 1 80070057 null
+  bitmap 80070057 null
+ yuy2 2 80070057 null
+  bitmap 80070057 null
+ unknown 0 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  bitmap 80070057 null
+ unknown 1 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  bitmap 80070057 null
+ unknown 2 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  bitmap 80070057 null
+ odd 0 80070057 null
+  bitmap 80070057 null
+ odd 1 80070057 null
+  bitmap 80070057 null
+ odd 2 80070057 null
+  bitmap 80070057 null
+tiff6 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.PixelDataProvider>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.PixelDataProvider"
+  data 00000000 24 f5500aff ff140aff d75032ff e11432ff b9505aff c3145aff
+  again 80004005 99 none
+  bitmap 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.SoftwareBitmap"
+  00000000 format 87 alpha 1 2x3 readonly 0 dpi 144 144 bytes 24 | f5500aff ff140aff | d75032ff e11432ff | b9505aff c3145aff
+ rgba16 0 00000000 48 0a0a5050 f5f5ffff 0a0a1414 ffffffff 32325050 d7d7ffff 32321414 e1e1ffff 5a5a5050 b9b9ffff 5a5a1414 c3c3ffff
+  bitmap   00000000 format 12 alpha 0 2x3 readonly 0 dpi 144 144 bytes 48 | 0a0a5050 f5f5ffff 0a0a1414 ffffffff | 32325050 d7d7ffff 32321414 e1e1ffff | 5a5a5050 b9b9ffff 5a5a1414 c3c3ffff
+ rgba16 1 00000000 48 0a0a5050 f5f5ffff 0a0a1414 ffffffff 32325050 d7d7ffff 32321414 e1e1ffff 5a5a5050 b9b9ffff 5a5a1414 c3c3ffff
+  bitmap   00000000 format 12 alpha 1 2x3 readonly 0 dpi 144 144 bytes 48 | 0a0a5050 f5f5ffff 0a0a1414 ffffffff | 32325050 d7d7ffff 32321414 e1e1ffff | 5a5a5050 b9b9ffff 5a5a1414 c3c3ffff
+ rgba16 2 00000000 48 0a0a5050 f5f5ffff 0a0a1414 ffffffff 32325050 d7d7ffff 32321414 e1e1ffff 5a5a5050 b9b9ffff 5a5a1414 c3c3ffff
+  bitmap   00000000 format 12 alpha 1 2x3 readonly 0 dpi 144 144 bytes 48 | 0a0a5050 f5f5ffff 0a0a1414 ffffffff | 32325050 d7d7ffff 32321414 e1e1ffff | 5a5a5050 b9b9ffff 5a5a1414 c3c3ffff
+ rgba8 0 00000000 24 0a50f5ff 0a14ffff 3250d7ff 3214e1ff 5a50b9ff 5a14c3ff
+  bitmap   00000000 format 30 alpha 0 2x3 readonly 0 dpi 144 144 bytes 24 | 0a50f5ff 0a14ffff | 3250d7ff 3214e1ff | 5a50b9ff 5a14c3ff
+ rgba8 1 00000000 24 0a50f5ff 0a14ffff 3250d7ff 3214e1ff 5a50b9ff 5a14c3ff
+  bitmap   00000000 format 30 alpha 1 2x3 readonly 0 dpi 144 144 bytes 24 | 0a50f5ff 0a14ffff | 3250d7ff 3214e1ff | 5a50b9ff 5a14c3ff
+ rgba8 2 00000000 24 0a50f5ff 0a14ffff 3250d7ff 3214e1ff 5a50b9ff 5a14c3ff
+  bitmap   00000000 format 30 alpha 1 2x3 readonly 0 dpi 144 144 bytes 24 | 0a50f5ff 0a14ffff | 3250d7ff 3214e1ff | 5a50b9ff 5a14c3ff
+ gray16 0 80070057 null
+  bitmap 80070057 null
+ gray16 1 80070057 null
+  bitmap 80070057 null
+ gray16 2 80070057 null
+  bitmap 80070057 null
+ gray8 0 80070057 null
+  bitmap 80070057 null
+ gray8 1 80070057 null
+  bitmap 80070057 null
+ gray8 2 80070057 null
+  bitmap 80070057 null
+ bgra8 0 00000000 24 f5500aff ff140aff d75032ff e11432ff b9505aff c3145aff
+  bitmap   00000000 format 87 alpha 0 2x3 readonly 0 dpi 144 144 bytes 24 | f5500aff ff140aff | d75032ff e11432ff | b9505aff c3145aff
+ bgra8 1 00000000 24 f5500aff ff140aff d75032ff e11432ff b9505aff c3145aff
+  bitmap   00000000 format 87 alpha 1 2x3 readonly 0 dpi 144 144 bytes 24 | f5500aff ff140aff | d75032ff e11432ff | b9505aff c3145aff
+ bgra8 2 00000000 24 f5500aff ff140aff d75032ff e11432ff b9505aff c3145aff
+  bitmap   00000000 format 87 alpha 1 2x3 readonly 0 dpi 144 144 bytes 24 | f5500aff ff140aff | d75032ff e11432ff | b9505aff c3145aff
+ nv12 0 80070057 null
+  bitmap 80070057 null
+ nv12 1 80070057 null
+  bitmap 80070057 null
+ nv12 2 80070057 null
+  bitmap 80070057 null
+ p010 0 80070057 null
+  bitmap 80070057 null
+ p010 1 80070057 null
+  bitmap 80070057 null
+ p010 2 80070057 null
+  bitmap 80070057 null
+ yuy2 0 80070057 null
+  bitmap 80070057 null
+ yuy2 1 80070057 null
+  bitmap 80070057 null
+ yuy2 2 80070057 null
+  bitmap 80070057 null
+ unknown 0 00000000 24 0a50f5ff 0a14ffff 3250d7ff 3214e1ff 5a50b9ff 5a14c3ff
+  bitmap 80070057 null
+ unknown 1 00000000 24 0a50f5ff 0a14ffff 3250d7ff 3214e1ff 5a50b9ff 5a14c3ff
+  bitmap 80070057 null
+ unknown 2 00000000 24 0a50f5ff 0a14ffff 3250d7ff 3214e1ff 5a50b9ff 5a14c3ff
+  bitmap 80070057 null
+ odd 0 80070057 null
+  bitmap 80070057 null
+ odd 1 80070057 null
+  bitmap 80070057 null
+ odd 2 80070057 null
+  bitmap 80070057 null
+tiff3 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.PixelDataProvider>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.PixelDataProvider"
+  data 00000000 24 b9505aff d75032ff f5500aff c3145aff e11432ff ff140aff
+  again 80004005 99 none
+  bitmap 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.SoftwareBitmap"
+  00000000 format 87 alpha 1 3x2 readonly 0 dpi 144 144 bytes 24 | b9505aff d75032ff f5500aff | c3145aff e11432ff ff140aff
+ rgba16 0 00000000 48 5a5a5050 b9b9ffff 32325050 d7d7ffff 0a0a5050 f5f5ffff 5a5a1414 c3c3ffff 32321414 e1e1ffff 0a0a1414 ffffffff
+  bitmap   00000000 format 12 alpha 0 3x2 readonly 0 dpi 144 144 bytes 48 | 5a5a5050 b9b9ffff 32325050 d7d7ffff 0a0a5050 f5f5ffff | 5a5a1414 c3c3ffff 32321414 e1e1ffff 0a0a1414 ffffffff
+ rgba16 1 00000000 48 5a5a5050 b9b9ffff 32325050 d7d7ffff 0a0a5050 f5f5ffff 5a5a1414 c3c3ffff 32321414 e1e1ffff 0a0a1414 ffffffff
+  bitmap   00000000 format 12 alpha 1 3x2 readonly 0 dpi 144 144 bytes 48 | 5a5a5050 b9b9ffff 32325050 d7d7ffff 0a0a5050 f5f5ffff | 5a5a1414 c3c3ffff 32321414 e1e1ffff 0a0a1414 ffffffff
+ rgba16 2 00000000 48 5a5a5050 b9b9ffff 32325050 d7d7ffff 0a0a5050 f5f5ffff 5a5a1414 c3c3ffff 32321414 e1e1ffff 0a0a1414 ffffffff
+  bitmap   00000000 format 12 alpha 1 3x2 readonly 0 dpi 144 144 bytes 48 | 5a5a5050 b9b9ffff 32325050 d7d7ffff 0a0a5050 f5f5ffff | 5a5a1414 c3c3ffff 32321414 e1e1ffff 0a0a1414 ffffffff
+ rgba8 0 00000000 24 5a50b9ff 3250d7ff 0a50f5ff 5a14c3ff 3214e1ff 0a14ffff
+  bitmap   00000000 format 30 alpha 0 3x2 readonly 0 dpi 144 144 bytes 24 | 5a50b9ff 3250d7ff 0a50f5ff | 5a14c3ff 3214e1ff 0a14ffff
+ rgba8 1 00000000 24 5a50b9ff 3250d7ff 0a50f5ff 5a14c3ff 3214e1ff 0a14ffff
+  bitmap   00000000 format 30 alpha 1 3x2 readonly 0 dpi 144 144 bytes 24 | 5a50b9ff 3250d7ff 0a50f5ff | 5a14c3ff 3214e1ff 0a14ffff
+ rgba8 2 00000000 24 5a50b9ff 3250d7ff 0a50f5ff 5a14c3ff 3214e1ff 0a14ffff
+  bitmap   00000000 format 30 alpha 1 3x2 readonly 0 dpi 144 144 bytes 24 | 5a50b9ff 3250d7ff 0a50f5ff | 5a14c3ff 3214e1ff 0a14ffff
+ gray16 0 80070057 null
+  bitmap 80070057 null
+ gray16 1 80070057 null
+  bitmap 80070057 null
+ gray16 2 80070057 null
+  bitmap 80070057 null
+ gray8 0 80070057 null
+  bitmap 80070057 null
+ gray8 1 80070057 null
+  bitmap 80070057 null
+ gray8 2 80070057 null
+  bitmap 80070057 null
+ bgra8 0 00000000 24 b9505aff d75032ff f5500aff c3145aff e11432ff ff140aff
+  bitmap   00000000 format 87 alpha 0 3x2 readonly 0 dpi 144 144 bytes 24 | b9505aff d75032ff f5500aff | c3145aff e11432ff ff140aff
+ bgra8 1 00000000 24 b9505aff d75032ff f5500aff c3145aff e11432ff ff140aff
+  bitmap   00000000 format 87 alpha 1 3x2 readonly 0 dpi 144 144 bytes 24 | b9505aff d75032ff f5500aff | c3145aff e11432ff ff140aff
+ bgra8 2 00000000 24 b9505aff d75032ff f5500aff c3145aff e11432ff ff140aff
+  bitmap   00000000 format 87 alpha 1 3x2 readonly 0 dpi 144 144 bytes 24 | b9505aff d75032ff f5500aff | c3145aff e11432ff ff140aff
+ nv12 0 80070057 null
+  bitmap 80070057 null
+ nv12 1 80070057 null
+  bitmap 80070057 null
+ nv12 2 80070057 null
+  bitmap 80070057 null
+ p010 0 80070057 null
+  bitmap 80070057 null
+ p010 1 80070057 null
+  bitmap 80070057 null
+ p010 2 80070057 null
+  bitmap 80070057 null
+ yuy2 0 80070057 null
+  bitmap 80070057 null
+ yuy2 1 80070057 null
+  bitmap 80070057 null
+ yuy2 2 80070057 null
+  bitmap 80070057 null
+ unknown 0 00000000 24 5a50b9ff 3250d7ff 0a50f5ff 5a14c3ff 3214e1ff 0a14ffff
+  bitmap 80070057 null
+ unknown 1 00000000 24 5a50b9ff 3250d7ff 0a50f5ff 5a14c3ff 3214e1ff 0a14ffff
+  bitmap 80070057 null
+ unknown 2 00000000 24 5a50b9ff 3250d7ff 0a50f5ff 5a14c3ff 3214e1ff 0a14ffff
+  bitmap 80070057 null
+ odd 0 80070057 null
+  bitmap 80070057 null
+ odd 1 80070057 null
+  bitmap 80070057 null
+ odd 2 80070057 null
+  bitmap 80070057 null
+tiff5 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.PixelDataProvider>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.PixelDataProvider"
+  data 00000000 24 ff140aff f5500aff e11432ff d75032ff c3145aff b9505aff
+  again 80004005 99 none
+  bitmap 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.SoftwareBitmap"
+  00000000 format 87 alpha 1 2x3 readonly 0 dpi 144 144 bytes 24 | ff140aff f5500aff | e11432ff d75032ff | c3145aff b9505aff
+ rgba16 0 00000000 48 0a0a1414 ffffffff 0a0a5050 f5f5ffff 32321414 e1e1ffff 32325050 d7d7ffff 5a5a1414 c3c3ffff 5a5a5050 b9b9ffff
+  bitmap   00000000 format 12 alpha 0 2x3 readonly 0 dpi 144 144 bytes 48 | 0a0a1414 ffffffff 0a0a5050 f5f5ffff | 32321414 e1e1ffff 32325050 d7d7ffff | 5a5a1414 c3c3ffff 5a5a5050 b9b9ffff
+ rgba16 1 00000000 48 0a0a1414 ffffffff 0a0a5050 f5f5ffff 32321414 e1e1ffff 32325050 d7d7ffff 5a5a1414 c3c3ffff 5a5a5050 b9b9ffff
+  bitmap   00000000 format 12 alpha 1 2x3 readonly 0 dpi 144 144 bytes 48 | 0a0a1414 ffffffff 0a0a5050 f5f5ffff | 32321414 e1e1ffff 32325050 d7d7ffff | 5a5a1414 c3c3ffff 5a5a5050 b9b9ffff
+ rgba16 2 00000000 48 0a0a1414 ffffffff 0a0a5050 f5f5ffff 32321414 e1e1ffff 32325050 d7d7ffff 5a5a1414 c3c3ffff 5a5a5050 b9b9ffff
+  bitmap   00000000 format 12 alpha 1 2x3 readonly 0 dpi 144 144 bytes 48 | 0a0a1414 ffffffff 0a0a5050 f5f5ffff | 32321414 e1e1ffff 32325050 d7d7ffff | 5a5a1414 c3c3ffff 5a5a5050 b9b9ffff
+ rgba8 0 00000000 24 0a14ffff 0a50f5ff 3214e1ff 3250d7ff 5a14c3ff 5a50b9ff
+  bitmap   00000000 format 30 alpha 0 2x3 readonly 0 dpi 144 144 bytes 24 | 0a14ffff 0a50f5ff | 3214e1ff 3250d7ff | 5a14c3ff 5a50b9ff
+ rgba8 1 00000000 24 0a14ffff 0a50f5ff 3214e1ff 3250d7ff 5a14c3ff 5a50b9ff
+  bitmap   00000000 format 30 alpha 1 2x3 readonly 0 dpi 144 144 bytes 24 | 0a14ffff 0a50f5ff | 3214e1ff 3250d7ff | 5a14c3ff 5a50b9ff
+ rgba8 2 00000000 24 0a14ffff 0a50f5ff 3214e1ff 3250d7ff 5a14c3ff 5a50b9ff
+  bitmap   00000000 format 30 alpha 1 2x3 readonly 0 dpi 144 144 bytes 24 | 0a14ffff 0a50f5ff | 3214e1ff 3250d7ff | 5a14c3ff 5a50b9ff
+ gray16 0 80070057 null
+  bitmap 80070057 null
+ gray16 1 80070057 null
+  bitmap 80070057 null
+ gray16 2 80070057 null
+  bitmap 80070057 null
+ gray8 0 80070057 null
+  bitmap 80070057 null
+ gray8 1 80070057 null
+  bitmap 80070057 null
+ gray8 2 80070057 null
+  bitmap 80070057 null
+ bgra8 0 00000000 24 ff140aff f5500aff e11432ff d75032ff c3145aff b9505aff
+  bitmap   00000000 format 87 alpha 0 2x3 readonly 0 dpi 144 144 bytes 24 | ff140aff f5500aff | e11432ff d75032ff | c3145aff b9505aff
+ bgra8 1 00000000 24 ff140aff f5500aff e11432ff d75032ff c3145aff b9505aff
+  bitmap   00000000 format 87 alpha 1 2x3 readonly 0 dpi 144 144 bytes 24 | ff140aff f5500aff | e11432ff d75032ff | c3145aff b9505aff
+ bgra8 2 00000000 24 ff140aff f5500aff e11432ff d75032ff c3145aff b9505aff
+  bitmap   00000000 format 87 alpha 1 2x3 readonly 0 dpi 144 144 bytes 24 | ff140aff f5500aff | e11432ff d75032ff | c3145aff b9505aff
+ nv12 0 80070057 null
+  bitmap 80070057 null
+ nv12 1 80070057 null
+  bitmap 80070057 null
+ nv12 2 80070057 null
+  bitmap 80070057 null
+ p010 0 80070057 null
+  bitmap 80070057 null
+ p010 1 80070057 null
+  bitmap 80070057 null
+ p010 2 80070057 null
+  bitmap 80070057 null
+ yuy2 0 80070057 null
+  bitmap 80070057 null
+ yuy2 1 80070057 null
+  bitmap 80070057 null
+ yuy2 2 80070057 null
+  bitmap 80070057 null
+ unknown 0 00000000 24 0a14ffff 0a50f5ff 3214e1ff 3250d7ff 5a14c3ff 5a50b9ff
+  bitmap 80070057 null
+ unknown 1 00000000 24 0a14ffff 0a50f5ff 3214e1ff 3250d7ff 5a14c3ff 5a50b9ff
+  bitmap 80070057 null
+ unknown 2 00000000 24 0a14ffff 0a50f5ff 3214e1ff 3250d7ff 5a14c3ff 5a50b9ff
+  bitmap 80070057 null
+ odd 0 80070057 null
+  bitmap 80070057 null
+ odd 1 80070057 null
+  bitmap 80070057 null
+ odd 2 80070057 null
+  bitmap 80070057 null
+png32 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.PixelDataProvider>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.PixelDataProvider"
+  data 00000000 24 ff140aff e11432e6 c3145acd f5500acd d75032b4 b9505a9b
+  again 80004005 99 none
+  bitmap 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.SoftwareBitmap"
+  00000000 format 87 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | ff140aff e11432e6 c3145acd | f5500acd d75032b4 b9505a9b
+ rgba16 0 00000000 48 0a0a1414 ffffffff 462d1c12 bbcbe6e6 a2482410 5f9dcdcd 12089040 bac5cdcd 6e23b038 5a98b4b4 eb36d130 e3709b9b
+  bitmap   00000000 format 12 alpha 0 3x2 readonly 0 dpi 119.99 71.9836 bytes 48 | 0a0a1414 ffffffff 462d1c12 bbcbe6e6 a2482410 5f9dcdcd | 12089040 bac5cdcd 6e23b038 5a98b4b4 eb36d130 e3709b9b
+ rgba16 1 00000000 48 0a0a1414 ffffffff 32321414 e1e1e6e6 5a5a1414 c3c3cdcd 0a0a5050 f5f5cdcd 32325050 d7d7b4b4 5a5a5050 b9b99b9b
+  bitmap   00000000 format 12 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 48 | 0a0a1414 ffffffff 32321414 e1e1e6e6 5a5a1414 c3c3cdcd | 0a0a5050 f5f5cdcd 32325050 d7d7b4b4 5a5a5050 b9b99b9b
+ rgba16 2 00000000 48 0a0a1414 ffffffff 32321414 e1e1e6e6 5a5a1414 c3c3cdcd 0a0a5050 f5f5cdcd 32325050 d7d7b4b4 5a5a5050 b9b99b9b
+  bitmap   00000000 format 12 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 48 | 0a0a1414 ffffffff 32321414 e1e1e6e6 5a5a1414 c3c3cdcd | 0a0a5050 f5f5cdcd 32325050 d7d7b4b4 5a5a5050 b9b99b9b
+ rgba8 0 00000000 24 0a14ffff 2d12cbe6 48109dcd 0840c5cd 233898b4 3731709b
+  bitmap   00000000 format 30 alpha 0 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | 0a14ffff 2d12cbe6 48109dcd | 0840c5cd 233898b4 3731709b
+ rgba8 1 00000000 24 0a14ffff 3214e1e6 5a14c3cd 0a50f5cd 3250d7b4 5a50b99b
+  bitmap   00000000 format 30 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | 0a14ffff 3214e1e6 5a14c3cd | 0a50f5cd 3250d7b4 5a50b99b
+ rgba8 2 00000000 24 0a14ffff 3214e1e6 5a14c3cd 0a50f5cd 3250d7b4 5a50b99b
+  bitmap   00000000 format 30 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | 0a14ffff 3214e1e6 5a14c3cd | 0a50f5cd 3250d7b4 5a50b99b
+ gray16 0 80070057 null
+  bitmap 80070057 null
+ gray16 1 80070057 null
+  bitmap 80070057 null
+ gray16 2 80070057 null
+  bitmap 80070057 null
+ gray8 0 80070057 null
+  bitmap 80070057 null
+ gray8 1 80070057 null
+  bitmap 80070057 null
+ gray8 2 80070057 null
+  bitmap 80070057 null
+ bgra8 0 00000000 24 ff140aff cb122de6 9d1048cd c54008cd 983823b4 7031379b
+  bitmap   00000000 format 87 alpha 0 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | ff140aff cb122de6 9d1048cd | c54008cd 983823b4 7031379b
+ bgra8 1 00000000 24 ff140aff e11432e6 c3145acd f5500acd d75032b4 b9505a9b
+  bitmap   00000000 format 87 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | ff140aff e11432e6 c3145acd | f5500acd d75032b4 b9505a9b
+ bgra8 2 00000000 24 ff140aff e11432e6 c3145acd f5500acd d75032b4 b9505a9b
+  bitmap   00000000 format 87 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | ff140aff e11432e6 c3145acd | f5500acd d75032b4 b9505a9b
+ nv12 0 80070057 null
+  bitmap 80070057 null
+ nv12 1 80070057 null
+  bitmap 80070057 null
+ nv12 2 80070057 null
+  bitmap 80070057 null
+ p010 0 80070057 null
+  bitmap 80070057 null
+ p010 1 80070057 null
+  bitmap 80070057 null
+ p010 2 80070057 null
+  bitmap 80070057 null
+ yuy2 0 80070057 null
+  bitmap 80070057 null
+ yuy2 1 80070057 null
+  bitmap 80070057 null
+ yuy2 2 80070057 null
+  bitmap 80070057 null
+ unknown 0 00000000 24 0a14ffff 2d12cbe6 48109dcd 0840c5cd 233898b4 3731709b
+  bitmap 80070057 null
+ unknown 1 00000000 24 0a14ffff 3214e1e6 5a14c3cd 0a50f5cd 3250d7b4 5a50b99b
+  bitmap 80070057 null
+ unknown 2 00000000 24 0a14ffff 3214e1e6 5a14c3cd 0a50f5cd 3250d7b4 5a50b99b
+  bitmap 80070057 null
+ odd 0 80070057 null
+  bitmap 80070057 null
+ odd 1 80070057 null
+  bitmap 80070057 null
+ odd 2 80070057 null
+  bitmap 80070057 null
+png24 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.PixelDataProvider>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.PixelDataProvider"
+  data 00000000 24 ff140aff e11432ff c3145aff f5500aff d75032ff b9505aff
+  again 80004005 99 none
+  bitmap 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.SoftwareBitmap"
+  00000000 format 87 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | ff140aff e11432ff c3145aff | f5500aff d75032ff b9505aff
+ rgba16 0 00000000 48 0a0a1414 ffffffff 32321414 e1e1ffff 5a5a1414 c3c3ffff 0a0a5050 f5f5ffff 32325050 d7d7ffff 5a5a5050 b9b9ffff
+  bitmap   00000000 format 12 alpha 0 3x2 readonly 0 dpi 119.99 71.9836 bytes 48 | 0a0a1414 ffffffff 32321414 e1e1ffff 5a5a1414 c3c3ffff | 0a0a5050 f5f5ffff 32325050 d7d7ffff 5a5a5050 b9b9ffff
+ rgba16 1 00000000 48 0a0a1414 ffffffff 32321414 e1e1ffff 5a5a1414 c3c3ffff 0a0a5050 f5f5ffff 32325050 d7d7ffff 5a5a5050 b9b9ffff
+  bitmap   00000000 format 12 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 48 | 0a0a1414 ffffffff 32321414 e1e1ffff 5a5a1414 c3c3ffff | 0a0a5050 f5f5ffff 32325050 d7d7ffff 5a5a5050 b9b9ffff
+ rgba16 2 00000000 48 0a0a1414 ffffffff 32321414 e1e1ffff 5a5a1414 c3c3ffff 0a0a5050 f5f5ffff 32325050 d7d7ffff 5a5a5050 b9b9ffff
+  bitmap   00000000 format 12 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 48 | 0a0a1414 ffffffff 32321414 e1e1ffff 5a5a1414 c3c3ffff | 0a0a5050 f5f5ffff 32325050 d7d7ffff 5a5a5050 b9b9ffff
+ rgba8 0 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  bitmap   00000000 format 30 alpha 0 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | 0a14ffff 3214e1ff 5a14c3ff | 0a50f5ff 3250d7ff 5a50b9ff
+ rgba8 1 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  bitmap   00000000 format 30 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | 0a14ffff 3214e1ff 5a14c3ff | 0a50f5ff 3250d7ff 5a50b9ff
+ rgba8 2 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  bitmap   00000000 format 30 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | 0a14ffff 3214e1ff 5a14c3ff | 0a50f5ff 3250d7ff 5a50b9ff
+ gray16 0 80070057 null
+  bitmap 80070057 null
+ gray16 1 80070057 null
+  bitmap 80070057 null
+ gray16 2 80070057 null
+  bitmap 80070057 null
+ gray8 0 80070057 null
+  bitmap 80070057 null
+ gray8 1 80070057 null
+  bitmap 80070057 null
+ gray8 2 80070057 null
+  bitmap 80070057 null
+ bgra8 0 00000000 24 ff140aff e11432ff c3145aff f5500aff d75032ff b9505aff
+  bitmap   00000000 format 87 alpha 0 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | ff140aff e11432ff c3145aff | f5500aff d75032ff b9505aff
+ bgra8 1 00000000 24 ff140aff e11432ff c3145aff f5500aff d75032ff b9505aff
+  bitmap   00000000 format 87 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | ff140aff e11432ff c3145aff | f5500aff d75032ff b9505aff
+ bgra8 2 00000000 24 ff140aff e11432ff c3145aff f5500aff d75032ff b9505aff
+  bitmap   00000000 format 87 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | ff140aff e11432ff c3145aff | f5500aff d75032ff b9505aff
+ nv12 0 80070057 null
+  bitmap 80070057 null
+ nv12 1 80070057 null
+  bitmap 80070057 null
+ nv12 2 80070057 null
+  bitmap 80070057 null
+ p010 0 80070057 null
+  bitmap 80070057 null
+ p010 1 80070057 null
+  bitmap 80070057 null
+ p010 2 80070057 null
+  bitmap 80070057 null
+ yuy2 0 80070057 null
+  bitmap 80070057 null
+ yuy2 1 80070057 null
+  bitmap 80070057 null
+ yuy2 2 80070057 null
+  bitmap 80070057 null
+ unknown 0 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  bitmap 80070057 null
+ unknown 1 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  bitmap 80070057 null
+ unknown 2 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  bitmap 80070057 null
+ odd 0 80070057 null
+  bitmap 80070057 null
+ odd 1 80070057 null
+  bitmap 80070057 null
+ odd 2 80070057 null
+  bitmap 80070057 null
+pnggray 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.PixelDataProvider>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.PixelDataProvider"
+  data 00000000 24 0a0a0aff 323232ff 5a5a5aff 0a0a0aff 323232ff 5a5a5aff
+  again 80004005 99 none
+  bitmap 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.SoftwareBitmap"
+  00000000 format 87 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | 0a0a0aff 323232ff 5a5a5aff | 0a0a0aff 323232ff 5a5a5aff
+ rgba16 0 00000000 48 0a0a0a0a 0a0affff 32323232 3232ffff 5a5a5a5a 5a5affff 0a0a0a0a 0a0affff 32323232 3232ffff 5a5a5a5a 5a5affff
+  bitmap   00000000 format 12 alpha 0 3x2 readonly 0 dpi 119.99 71.9836 bytes 48 | 0a0a0a0a 0a0affff 32323232 3232ffff 5a5a5a5a 5a5affff | 0a0a0a0a 0a0affff 32323232 3232ffff 5a5a5a5a 5a5affff
+ rgba16 1 00000000 48 0a0a0a0a 0a0affff 32323232 3232ffff 5a5a5a5a 5a5affff 0a0a0a0a 0a0affff 32323232 3232ffff 5a5a5a5a 5a5affff
+  bitmap   00000000 format 12 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 48 | 0a0a0a0a 0a0affff 32323232 3232ffff 5a5a5a5a 5a5affff | 0a0a0a0a 0a0affff 32323232 3232ffff 5a5a5a5a 5a5affff
+ rgba16 2 00000000 48 0a0a0a0a 0a0affff 32323232 3232ffff 5a5a5a5a 5a5affff 0a0a0a0a 0a0affff 32323232 3232ffff 5a5a5a5a 5a5affff
+  bitmap   00000000 format 12 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 48 | 0a0a0a0a 0a0affff 32323232 3232ffff 5a5a5a5a 5a5affff | 0a0a0a0a 0a0affff 32323232 3232ffff 5a5a5a5a 5a5affff
+ rgba8 0 00000000 24 0a0a0aff 323232ff 5a5a5aff 0a0a0aff 323232ff 5a5a5aff
+  bitmap   00000000 format 30 alpha 0 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | 0a0a0aff 323232ff 5a5a5aff | 0a0a0aff 323232ff 5a5a5aff
+ rgba8 1 00000000 24 0a0a0aff 323232ff 5a5a5aff 0a0a0aff 323232ff 5a5a5aff
+  bitmap   00000000 format 30 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | 0a0a0aff 323232ff 5a5a5aff | 0a0a0aff 323232ff 5a5a5aff
+ rgba8 2 00000000 24 0a0a0aff 323232ff 5a5a5aff 0a0a0aff 323232ff 5a5a5aff
+  bitmap   00000000 format 30 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | 0a0a0aff 323232ff 5a5a5aff | 0a0a0aff 323232ff 5a5a5aff
+ gray16 0 80070057 null
+  bitmap 80070057 null
+ gray16 1 80070057 null
+  bitmap 80070057 null
+ gray16 2 80070057 null
+  bitmap 80070057 null
+ gray8 0 80070057 null
+  bitmap 80070057 null
+ gray8 1 80070057 null
+  bitmap 80070057 null
+ gray8 2 80070057 null
+  bitmap 80070057 null
+ bgra8 0 00000000 24 0a0a0aff 323232ff 5a5a5aff 0a0a0aff 323232ff 5a5a5aff
+  bitmap   00000000 format 87 alpha 0 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | 0a0a0aff 323232ff 5a5a5aff | 0a0a0aff 323232ff 5a5a5aff
+ bgra8 1 00000000 24 0a0a0aff 323232ff 5a5a5aff 0a0a0aff 323232ff 5a5a5aff
+  bitmap   00000000 format 87 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | 0a0a0aff 323232ff 5a5a5aff | 0a0a0aff 323232ff 5a5a5aff
+ bgra8 2 00000000 24 0a0a0aff 323232ff 5a5a5aff 0a0a0aff 323232ff 5a5a5aff
+  bitmap   00000000 format 87 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | 0a0a0aff 323232ff 5a5a5aff | 0a0a0aff 323232ff 5a5a5aff
+ nv12 0 80070057 null
+  bitmap 80070057 null
+ nv12 1 80070057 null
+  bitmap 80070057 null
+ nv12 2 80070057 null
+  bitmap 80070057 null
+ p010 0 80070057 null
+  bitmap 80070057 null
+ p010 1 80070057 null
+  bitmap 80070057 null
+ p010 2 80070057 null
+  bitmap 80070057 null
+ yuy2 0 80070057 null
+  bitmap 80070057 null
+ yuy2 1 80070057 null
+  bitmap 80070057 null
+ yuy2 2 80070057 null
+  bitmap 80070057 null
+ unknown 0 00000000 24 0a0a0aff 323232ff 5a5a5aff 0a0a0aff 323232ff 5a5a5aff
+  bitmap 80070057 null
+ unknown 1 00000000 24 0a0a0aff 323232ff 5a5a5aff 0a0a0aff 323232ff 5a5a5aff
+  bitmap 80070057 null
+ unknown 2 00000000 24 0a0a0aff 323232ff 5a5a5aff 0a0a0aff 323232ff 5a5a5aff
+  bitmap 80070057 null
+ odd 0 80070057 null
+  bitmap 80070057 null
+ odd 1 80070057 null
+  bitmap 80070057 null
+ odd 2 80070057 null
+  bitmap 80070057 null
+png16 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.PixelDataProvider>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.PixelDataProvider"
+  data 00000000 48 ff0aff14 14ff0aff e632e114 14e132e6 cd5ac314 14c35acd cd0af550 50f50acd b432d750 50d732b4 9b5ab950 50b95a9b
+  again 80004005 99 none
+  bitmap 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.SoftwareBitmap"
+  00000000 format 87 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | ff140aff e11432e6 c3145acd | f5500acd d75032b4 b9505a9b
+ rgba16 0 00000000 48 f40aea14 1efe0aff c42dc612 63ca32e6 d648a710 7b9c5acd a608d740 7ac40acd b023e638 8e9732b4 fb36fc30 74705a9b
+  bitmap   00000000 format 12 alpha 0 3x2 readonly 0 dpi 119.99 71.9836 bytes 48 | f40aea14 1efe0aff c42dc612 63ca32e6 d648a710 7b9c5acd | a608d740 7ac40acd b023e638 8e9732b4 fb36fc30 74705a9b
+ rgba16 1 00000000 48 ff0aff14 14ff0aff e632e114 14e132e6 cd5ac314 14c35acd cd0af550 50f50acd b432d750 50d732b4 9b5ab950 50b95a9b
+  bitmap   00000000 format 12 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 48 | ff0aff14 14ff0aff e632e114 14e132e6 cd5ac314 14c35acd | cd0af550 50f50acd b432d750 50d732b4 9b5ab950 50b95a9b
+ rgba16 2 00000000 48 ff0aff14 14ff0aff e632e114 14e132e6 cd5ac314 14c35acd cd0af550 50f50acd b432d750 50d732b4 9b5ab950 50b95a9b
+  bitmap   00000000 format 12 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 48 | ff0aff14 14ff0aff e632e114 14e132e6 cd5ac314 14c35acd | cd0af550 50f50acd b432d750 50d732b4 9b5ab950 50b95a9b
+ rgba8 0 00000000 24 0a14ffff 2d12cbe6 48109dcd 0840c5cd 233898b4 3731709b
+  bitmap   00000000 format 30 alpha 0 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | 0a14ffff 2d12cbe6 48109dcd | 0840c5cd 233898b4 3731709b
+ rgba8 1 00000000 24 0a14ffff 3214e1e6 5a14c3cd 0a50f5cd 3250d7b4 5a50b99b
+  bitmap   00000000 format 30 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | 0a14ffff 3214e1e6 5a14c3cd | 0a50f5cd 3250d7b4 5a50b99b
+ rgba8 2 00000000 24 0a14ffff 3214e1e6 5a14c3cd 0a50f5cd 3250d7b4 5a50b99b
+  bitmap   00000000 format 30 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | 0a14ffff 3214e1e6 5a14c3cd | 0a50f5cd 3250d7b4 5a50b99b
+ gray16 0 80070057 null
+  bitmap 80070057 null
+ gray16 1 80070057 null
+  bitmap 80070057 null
+ gray16 2 80070057 null
+  bitmap 80070057 null
+ gray8 0 80070057 null
+  bitmap 80070057 null
+ gray8 1 80070057 null
+  bitmap 80070057 null
+ gray8 2 80070057 null
+  bitmap 80070057 null
+ bgra8 0 00000000 24 ff140aff cb122de6 9d1048cd c54008cd 983823b4 7031379b
+  bitmap   00000000 format 87 alpha 0 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | ff140aff cb122de6 9d1048cd | c54008cd 983823b4 7031379b
+ bgra8 1 00000000 24 ff140aff e11432e6 c3145acd f5500acd d75032b4 b9505a9b
+  bitmap   00000000 format 87 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | ff140aff e11432e6 c3145acd | f5500acd d75032b4 b9505a9b
+ bgra8 2 00000000 24 ff140aff e11432e6 c3145acd f5500acd d75032b4 b9505a9b
+  bitmap   00000000 format 87 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | ff140aff e11432e6 c3145acd | f5500acd d75032b4 b9505a9b
+ nv12 0 80070057 null
+  bitmap 80070057 null
+ nv12 1 80070057 null
+  bitmap 80070057 null
+ nv12 2 80070057 null
+  bitmap 80070057 null
+ p010 0 80070057 null
+  bitmap 80070057 null
+ p010 1 80070057 null
+  bitmap 80070057 null
+ p010 2 80070057 null
+  bitmap 80070057 null
+ yuy2 0 80070057 null
+  bitmap 80070057 null
+ yuy2 1 80070057 null
+  bitmap 80070057 null
+ yuy2 2 80070057 null
+  bitmap 80070057 null
+ unknown 0 00000000 24 0a14ffff 2d12cbe6 48109dcd 0840c5cd 233898b4 3731709b
+  bitmap 80070057 null
+ unknown 1 00000000 24 0a14ffff 3214e1e6 5a14c3cd 0a50f5cd 3250d7b4 5a50b99b
+  bitmap 80070057 null
+ unknown 2 00000000 24 0a14ffff 3214e1e6 5a14c3cd 0a50f5cd 3250d7b4 5a50b99b
+  bitmap 80070057 null
+ odd 0 80070057 null
+  bitmap 80070057 null
+ odd 1 80070057 null
+  bitmap 80070057 null
+ odd 2 80070057 null
+  bitmap 80070057 null
+pnggray16 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.PixelDataProvider>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.PixelDataProvider"
+  data 00000000 48 140a140a 140affff 14321432 1432ffff 145a145a 145affff 500a500a 500affff 50325032 5032ffff 505a505a 505affff
+  again 80004005 99 none
+  bitmap 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.SoftwareBitmap"
+  00000000 format 87 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | 0a0a0aff 323232ff 5a5a5aff | 0a0a0aff 323232ff 5a5a5aff
+ rgba16 0 00000000 48 140a140a 140affff 14321432 1432ffff 145a145a 145affff 500a500a 500affff 50325032 5032ffff 505a505a 505affff
+  bitmap   00000000 format 12 alpha 0 3x2 readonly 0 dpi 119.99 71.9836 bytes 48 | 140a140a 140affff 14321432 1432ffff 145a145a 145affff | 500a500a 500affff 50325032 5032ffff 505a505a 505affff
+ rgba16 1 00000000 48 140a140a 140affff 14321432 1432ffff 145a145a 145affff 500a500a 500affff 50325032 5032ffff 505a505a 505affff
+  bitmap   00000000 format 12 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 48 | 140a140a 140affff 14321432 1432ffff 145a145a 145affff | 500a500a 500affff 50325032 5032ffff 505a505a 505affff
+ rgba16 2 00000000 48 140a140a 140affff 14321432 1432ffff 145a145a 145affff 500a500a 500affff 50325032 5032ffff 505a505a 505affff
+  bitmap   00000000 format 12 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 48 | 140a140a 140affff 14321432 1432ffff 145a145a 145affff | 500a500a 500affff 50325032 5032ffff 505a505a 505affff
+ rgba8 0 00000000 24 0a0a0aff 323232ff 5a5a5aff 0a0a0aff 323232ff 5a5a5aff
+  bitmap   00000000 format 30 alpha 0 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | 0a0a0aff 323232ff 5a5a5aff | 0a0a0aff 323232ff 5a5a5aff
+ rgba8 1 00000000 24 0a0a0aff 323232ff 5a5a5aff 0a0a0aff 323232ff 5a5a5aff
+  bitmap   00000000 format 30 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | 0a0a0aff 323232ff 5a5a5aff | 0a0a0aff 323232ff 5a5a5aff
+ rgba8 2 00000000 24 0a0a0aff 323232ff 5a5a5aff 0a0a0aff 323232ff 5a5a5aff
+  bitmap   00000000 format 30 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | 0a0a0aff 323232ff 5a5a5aff | 0a0a0aff 323232ff 5a5a5aff
+ gray16 0 80070057 null
+  bitmap 80070057 null
+ gray16 1 80070057 null
+  bitmap 80070057 null
+ gray16 2 80070057 null
+  bitmap 80070057 null
+ gray8 0 80070057 null
+  bitmap 80070057 null
+ gray8 1 80070057 null
+  bitmap 80070057 null
+ gray8 2 80070057 null
+  bitmap 80070057 null
+ bgra8 0 00000000 24 0a0a0aff 323232ff 5a5a5aff 0a0a0aff 323232ff 5a5a5aff
+  bitmap   00000000 format 87 alpha 0 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | 0a0a0aff 323232ff 5a5a5aff | 0a0a0aff 323232ff 5a5a5aff
+ bgra8 1 00000000 24 0a0a0aff 323232ff 5a5a5aff 0a0a0aff 323232ff 5a5a5aff
+  bitmap   00000000 format 87 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | 0a0a0aff 323232ff 5a5a5aff | 0a0a0aff 323232ff 5a5a5aff
+ bgra8 2 00000000 24 0a0a0aff 323232ff 5a5a5aff 0a0a0aff 323232ff 5a5a5aff
+  bitmap   00000000 format 87 alpha 1 3x2 readonly 0 dpi 119.99 71.9836 bytes 24 | 0a0a0aff 323232ff 5a5a5aff | 0a0a0aff 323232ff 5a5a5aff
+ nv12 0 80070057 null
+  bitmap 80070057 null
+ nv12 1 80070057 null
+  bitmap 80070057 null
+ nv12 2 80070057 null
+  bitmap 80070057 null
+ p010 0 80070057 null
+  bitmap 80070057 null
+ p010 1 80070057 null
+  bitmap 80070057 null
+ p010 2 80070057 null
+  bitmap 80070057 null
+ yuy2 0 80070057 null
+  bitmap 80070057 null
+ yuy2 1 80070057 null
+  bitmap 80070057 null
+ yuy2 2 80070057 null
+  bitmap 80070057 null
+ unknown 0 00000000 24 0a0a0aff 323232ff 5a5a5aff 0a0a0aff 323232ff 5a5a5aff
+  bitmap 80070057 null
+ unknown 1 00000000 24 0a0a0aff 323232ff 5a5a5aff 0a0a0aff 323232ff 5a5a5aff
+  bitmap 80070057 null
+ unknown 2 00000000 24 0a0a0aff 323232ff 5a5a5aff 0a0a0aff 323232ff 5a5a5aff
+  bitmap 80070057 null
+ odd 0 80070057 null
+  bitmap 80070057 null
+ odd 1 80070057 null
+  bitmap 80070057 null
+ odd 2 80070057 null
+  bitmap 80070057 null
+tifftwo 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.PixelDataProvider>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.PixelDataProvider"
+  data 00000000 24 ff140aff e11432ff c3145aff f5500aff d75032ff b9505aff
+  again 80004005 99 none
+  bitmap 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.SoftwareBitmap"
+  00000000 format 87 alpha 1 3x2 readonly 0 dpi 120 72 bytes 24 | ff140aff e11432ff c3145aff | f5500aff d75032ff b9505aff
+ rgba16 0 00000000 48 0a0a1414 ffffffff 32321414 e1e1ffff 5a5a1414 c3c3ffff 0a0a5050 f5f5ffff 32325050 d7d7ffff 5a5a5050 b9b9ffff
+  bitmap   00000000 format 12 alpha 0 3x2 readonly 0 dpi 120 72 bytes 48 | 0a0a1414 ffffffff 32321414 e1e1ffff 5a5a1414 c3c3ffff | 0a0a5050 f5f5ffff 32325050 d7d7ffff 5a5a5050 b9b9ffff
+ rgba16 1 00000000 48 0a0a1414 ffffffff 32321414 e1e1ffff 5a5a1414 c3c3ffff 0a0a5050 f5f5ffff 32325050 d7d7ffff 5a5a5050 b9b9ffff
+  bitmap   00000000 format 12 alpha 1 3x2 readonly 0 dpi 120 72 bytes 48 | 0a0a1414 ffffffff 32321414 e1e1ffff 5a5a1414 c3c3ffff | 0a0a5050 f5f5ffff 32325050 d7d7ffff 5a5a5050 b9b9ffff
+ rgba16 2 00000000 48 0a0a1414 ffffffff 32321414 e1e1ffff 5a5a1414 c3c3ffff 0a0a5050 f5f5ffff 32325050 d7d7ffff 5a5a5050 b9b9ffff
+  bitmap   00000000 format 12 alpha 1 3x2 readonly 0 dpi 120 72 bytes 48 | 0a0a1414 ffffffff 32321414 e1e1ffff 5a5a1414 c3c3ffff | 0a0a5050 f5f5ffff 32325050 d7d7ffff 5a5a5050 b9b9ffff
+ rgba8 0 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  bitmap   00000000 format 30 alpha 0 3x2 readonly 0 dpi 120 72 bytes 24 | 0a14ffff 3214e1ff 5a14c3ff | 0a50f5ff 3250d7ff 5a50b9ff
+ rgba8 1 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  bitmap   00000000 format 30 alpha 1 3x2 readonly 0 dpi 120 72 bytes 24 | 0a14ffff 3214e1ff 5a14c3ff | 0a50f5ff 3250d7ff 5a50b9ff
+ rgba8 2 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  bitmap   00000000 format 30 alpha 1 3x2 readonly 0 dpi 120 72 bytes 24 | 0a14ffff 3214e1ff 5a14c3ff | 0a50f5ff 3250d7ff 5a50b9ff
+ gray16 0 80070057 null
+  bitmap 80070057 null
+ gray16 1 80070057 null
+  bitmap 80070057 null
+ gray16 2 80070057 null
+  bitmap 80070057 null
+ gray8 0 80070057 null
+  bitmap 80070057 null
+ gray8 1 80070057 null
+  bitmap 80070057 null
+ gray8 2 80070057 null
+  bitmap 80070057 null
+ bgra8 0 00000000 24 ff140aff e11432ff c3145aff f5500aff d75032ff b9505aff
+  bitmap   00000000 format 87 alpha 0 3x2 readonly 0 dpi 120 72 bytes 24 | ff140aff e11432ff c3145aff | f5500aff d75032ff b9505aff
+ bgra8 1 00000000 24 ff140aff e11432ff c3145aff f5500aff d75032ff b9505aff
+  bitmap   00000000 format 87 alpha 1 3x2 readonly 0 dpi 120 72 bytes 24 | ff140aff e11432ff c3145aff | f5500aff d75032ff b9505aff
+ bgra8 2 00000000 24 ff140aff e11432ff c3145aff f5500aff d75032ff b9505aff
+  bitmap   00000000 format 87 alpha 1 3x2 readonly 0 dpi 120 72 bytes 24 | ff140aff e11432ff c3145aff | f5500aff d75032ff b9505aff
+ nv12 0 80070057 null
+  bitmap 80070057 null
+ nv12 1 80070057 null
+  bitmap 80070057 null
+ nv12 2 80070057 null
+  bitmap 80070057 null
+ p010 0 80070057 null
+  bitmap 80070057 null
+ p010 1 80070057 null
+  bitmap 80070057 null
+ p010 2 80070057 null
+  bitmap 80070057 null
+ yuy2 0 80070057 null
+  bitmap 80070057 null
+ yuy2 1 80070057 null
+  bitmap 80070057 null
+ yuy2 2 80070057 null
+  bitmap 80070057 null
+ unknown 0 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  bitmap 80070057 null
+ unknown 1 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  bitmap 80070057 null
+ unknown 2 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  bitmap 80070057 null
+ odd 0 80070057 null
+  bitmap 80070057 null
+ odd 1 80070057 null
+  bitmap 80070057 null
+ odd 2 80070057 null
+  bitmap 80070057 null
+end

@@ -1,0 +1,158 @@
+-- cmd /d /k off.cmd  < echo | echo x | 
+in off\r\n
+\r\n
+#>echo\r\n
+ECHO is on.\r\n
+\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d /k on.cmd  < echo | echo x | 
+\r\n
+#>echo in on \r\n
+in on\r\n
+\r\n
+#>echo\r\n
+ECHO is on.\r\n
+\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d /k echo off  < echo | echo x | 
+echo\r\n
+ECHO is off.\r\n
+echo x\r\n
+x\r\n
+code 0
+-- cmd /d /k "off.cmd & echo tail"  < echo | echo x | 
+in off\r\n
+tail\r\n
+\r\n
+#>echo\r\n
+ECHO is on.\r\n
+\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d /k call off.cmd  < echo | echo x | 
+in off\r\n
+\r\n
+#>echo\r\n
+ECHO is on.\r\n
+\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d /q  < echo | echo x | 
+\r\n
+#>ECHO is on.\r\n
+\r\n
+#>x\r\n
+\r\n
+#>
+code 0
+-- cmd /d /q /k on.cmd  < echo | echo x | 
+in on\r\n
+\r\n
+#>ECHO is on.\r\n
+\r\n
+#>x\r\n
+\r\n
+#>
+code 0
+-- cmd /d /q /k off.cmd  < echo | echo x | 
+in off\r\n
+\r\n
+#>ECHO is on.\r\n
+\r\n
+#>x\r\n
+\r\n
+#>
+code 0
+-- cmd /d /q /k bare.cmd  < echo | echo x | 
+plain\r\n
+\r\n
+#>ECHO is on.\r\n
+\r\n
+#>x\r\n
+\r\n
+#>
+code 0
+-- cmd /d /k outer.cmd  < echo | echo x | 
+\r\n
+#>call off.cmd \r\n
+in off\r\n
+after\r\n
+\r\n
+#>echo\r\n
+ECHO is on.\r\n
+\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d /k outer2.cmd  < echo | echo x | 
+\r\n
+#>echo in on \r\n
+in on\r\n
+\r\n
+#>echo after \r\n
+after\r\n
+\r\n
+#>echo\r\n
+ECHO is on.\r\n
+\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d /k leave.cmd  < echo | echo x | 
+\r\n
+#>echo\r\n
+ECHO is on.\r\n
+\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d /k quits.cmd  < echo | echo x | 
+
+code 5
+-- cmd /d /k  < echo | echo x | 
+#>echo\r\n
+ECHO is on.\r\n
+\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d /k "echo off&off.cmd"  < echo | echo x | 
+in off\r\n
+echo\r\n
+ECHO is off.\r\n
+echo x\r\n
+x\r\n
+code 0
+-- cmd /d /k bad.cmd  < echo | echo x | 
+\r\n
+#>echo\r\n
+ECHO is on.\r\n
+\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+end

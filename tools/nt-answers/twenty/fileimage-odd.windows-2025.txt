@@ -1,0 +1,28 @@
+wide.png 0x0 标志0	80070057 空
+note.txt 0x0 标志0	80070057 空
+wide.png 0x64 标志0	0 64x32 32位 行256 DIB 空0 实1536 占 0,0-63,31 没乘透明度 角 ffff0000 ff00ff00 ff0000ff 80ffffff
+note.txt 0x64 标志0	80070057 空
+wide.png 64x0 标志0	0 64x32 32位 行256 DIB 空0 实1536 占 0,0-63,31 没乘透明度 角 ffff0000 ff00ff00 ff0000ff 80ffffff
+note.txt 64x0 标志0	0 64x64 32位 行256 DIB 有透明
+wide.png -1x-1 标志0	0 400x200 32位 行1600 DIB 空0 实60000 占 0,0-399,199 没乘透明度 角 ffff0000 ff00ff00 ff0000ff 80ffffff
+note.txt -1x-1 标志0	80070057 空
+wide.png -64x64 标志0	0 64x32 32位 行256 DIB 空0 实1536 占 0,0-63,31 没乘透明度 角 ffff0000 ff00ff00 ff0000ff 80ffffff
+note.txt -64x64 标志0	80070057 空
+wide.png 1x1 标志0	0 1x1 32位 行4 DIB 空0 实0 占 0,0-0,0 角 df6d6d6d df6d6d6d df6d6d6d df6d6d6d
+note.txt 1x1 标志0	0 1x1 32位 行4 DIB 没透明
+wide.png 5x3 标志0	0 5x3 32位 行20 DIB 空0 实9 占 0,0-4,2 没乘透明度 角 ffff0000 ff00ff00 ff0000ff 80ffffff
+note.txt 5x3 标志0	0 5x5 32位 行20 DIB 没透明
+wide.png 2561x2561 标志0	0 400x200 32位 行1600 DIB 空0 实60000 占 0,0-399,199 没乘透明度 角 ffff0000 ff00ff00 ff0000ff 80ffffff
+note.txt 2561x2561 标志0	0 2561x2561 32位 行10244 DIB
+wide.png 缩略图处理 0 取64 0 透明2 64x32 32位 行256 DIB 空0 实1536 占 0,0-63,31 没乘透明度 角 ffff0000 ff00ff00 ff0000ff 80ffffff | 老接口 0
+wide.png 缓存 0 取 0 标志2 96x48 透明2 96x48 32位 行384 DIB 空0 实3456 占 0,0-95,47 没乘透明度 角 ffff0000 ff00ff00 ff0000ff 80ffffff
+small.bmp 缩略图处理 0 取64 0 透明1 20x12 32位 行80 DIB 空0 实240 占 0,0-19,11 角 ffff0000 ff00ff00 ff0000ff ffffffff | 老接口 0
+small.bmp 缓存 0 取 0 标志2 20x12 透明1 20x12 32位 行80 DIB 空0 实240 占 0,0-19,11 角 ffff0000 ff00ff00 ff0000ff ffffffff
+note.txt 缩略图处理 80004001 | 老接口 80004001
+note.txt 缓存 0 取 8004b200 标志0 
+broken.png 缩略图处理 88982f50 | 老接口 88982f50
+broken.png 缓存 0 取 8004b200 标志0 
+folder 缩略图处理 80004002 | 老接口 0
+folder 缓存 0 取 8004b200 标志0 
+three.ico 缩略图处理 0 取64 0 透明2 48x48 32位 行192 DIB 空0 实2304 占 0,0-47,47 角 ff0000ff ff0000ff ff0000ff ff0000ff | 老接口 0
+three.ico 缓存 0 取 0 标志2 48x48 透明2 48x48 32位 行192 DIB 空0 实2304 占 0,0-47,47 角 ff0000ff ff0000ff ff0000ff ff0000ff

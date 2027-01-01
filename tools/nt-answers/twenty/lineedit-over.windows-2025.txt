@@ -1,0 +1,76 @@
+-- 宽 120
+-- 开头的模式 1f7
+## abcdef<home>12<ins>34<ins>56
+字	P>abcdef @8,0 高25
+home	P>abcdef @2,0 高25
+字	P>12abcdef @4,0 高25
+ins	P>12abcdef @4,0 高25
+字	P>1234cdef @6,0 高25
+ins	P>1234cdef @6,0 高25
+字	P>123456cdef @8,0 高25
+补回车	P>123456cdef @0,1 高25
+读到 1 错0 12个 123456cdef\r\n
+## abcdef<home>XY<ins>
+字	P>abcdef @8,0 高25
+home	P>abcdef @2,0 高25
+字	P>XYabcdef @4,0 高25
+ins	P>XYabcdef @4,0 高25
+补回车	P>XYabcdef @0,1 高25
+读到 1 错0 10个 XYabcdef\r\n
+## abcdef<home>XY
+字	P>abcdef @8,0 高25
+home	P>abcdef @2,0 高25
+字	P>XYabcdef @4,0 高25
+补回车	P>XYabcdef @0,1 高25
+读到 1 错0 10个 XYabcdef\r\n
+-- 模式 1c7 答1 错0 现在1c7
+## abcdef<home>XY<ins>ZW
+字	P>abcdef @8,0 高25
+home	P>abcdef @2,0 高25
+字	P>XYcdef @4,0 高25
+ins	P>XYcdef @4,0 高25
+字	P>XYZWcdef @6,0 高25
+补回车	P>XYZWcdef @0,1 高25
+读到 1 错0 10个 XYZWcdef\r\n
+-- 模式 1e7 答1 错0 现在1e7
+## abcdef<home>XY<ins>ZW
+字	P>abcdef @8,0 高25
+home	P>abcdef @2,0 高25
+字	P>XYabcdef @4,0 高25
+ins	P>XYabcdef @4,0 高25
+字	P>XYZWcdef @6,0 高25
+补回车	P>XYZWcdef @0,1 高25
+读到 1 错0 10个 XYZWcdef\r\n
+-- 模式 7 答1 错0 现在7
+## abcdef<home>XY
+字	P>abcdef @8,0 高25
+home	P>abcdef @2,0 高25
+字	P>XYabcdef @4,0 高25
+补回车	P>XYabcdef @0,1 高25
+读到 1 错0 10个 XYabcdef\r\n
+-- 模式 27 答1 错0 现在a7
+## abcdef<home>XY
+字	P>abcdef @8,0 高25
+home	P>abcdef @2,0 高25
+字	P>XYabcdef @4,0 高25
+补回车	P>XYabcdef @0,1 高25
+读到 1 错0 10个 XYabcdef\r\n
+-- 模式 87 答1 错0 现在87
+## abcdef<home>XY<end>Z<left><left>QRS
+字	P>abcdef @8,0 高25
+home	P>abcdef @2,0 高25
+字	P>XYcdef @4,0 高25
+end	P>XYcdef @8,0 高25
+字	P>XYcdefZ @9,0 高25
+left	P>XYcdefZ @8,0 高25
+left	P>XYcdefZ @7,0 高25
+字	P>XYcdeQRS @10,0 高25
+补回车	P>XYcdeQRS @0,1 高25
+读到 1 错0 10个 XYcdeQRS\r\n
+-- 模式 a7 答1 错0 现在a7
+## abcdef<home>XY
+字	P>abcdef @8,0 高25
+home	P>abcdef @2,0 高25
+字	P>XYabcdef @4,0 高25
+补回车	P>XYabcdef @0,1 高25
+读到 1 错0 10个 XYabcdef\r\n

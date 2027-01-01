@@ -1,0 +1,106 @@
+gif container 00000000
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    4 found
+    /logscrdesc/Width 00000000 type 3 kind 3 4
+    /logscrdesc/Height 00000000 type 3 kind 3 3
+    /logscrdesc/GlobalColorTableFlag 00000000 type 11 kind 11 1
+    /logscrdesc/BackgroundColorIndex 00000000 type 1 kind 1 0
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    /appext/Application 8000000b none
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    1 found
+    /logscrdesc 00000000 type 13 no value
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    Width 8000000b none
+  frame 00000000 object "Windows.Graphics.Imaging.BitmapPropertiesView"
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    6 found
+    /grctlext/Delay 00000000 type 3 kind 3 10
+    /grctlext/Disposal 00000000 type 1 kind 1 2
+    /grctlext/TransparencyFlag 00000000 type 11 kind 11 1
+    /grctlext/TransparentColorIndex 00000000 type 1 kind 1 2
+    /imgdesc/Left 00000000 type 3 kind 3 0
+    /imgdesc/Width 00000000 type 3 kind 3 4
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    2 found
+    /imgdesc/Left 00000000 type 3 kind 3 1
+    /imgdesc/Top 00000000 type 3 kind 3 1
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    System.Photo.Orientation 8000000b none
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    /ifd/{ushort=274} 8000000b none
+    /ifd/{ushort=256} 8000000b none
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 3 code 88982f90 results 88982f90 null
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    not a name 8000000b none
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    System.Image.HorizontalSize 8000000b none
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    2 found
+  nothing 80004003 null
+tiff6 container 88982f81
+  frame 00000000 object "Windows.Graphics.Imaging.BitmapPropertiesView"
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    1 found
+    System.Photo.Orientation 00000000 type 3 kind 3 6
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    2 found
+    /ifd/{ushort=274} 00000000 type 3 kind 3 6
+    /ifd/{ushort=256} 00000000 type 5 kind 5 3
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 3 code 88982f90 results 88982f90 null
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    not a name 8000000b none
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    System.Image.HorizontalSize 8000000b none
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    1 found
+  nothing 80004003 null
+png32 container 88982f81
+  frame 00000000 object "Windows.Graphics.Imaging.BitmapPropertiesView"
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    System.Photo.Orientation 8000000b none
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    /ifd/{ushort=274} 8000000b none
+    /ifd/{ushort=256} 8000000b none
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 3 code 88982f90 results 88982f90 null
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    not a name 8000000b none
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    System.Image.HorizontalSize 8000000b none
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    2 found
+  nothing 80004003 null
+bmp24 container 88982f81
+  frame 88982f81 null
+jpeg container 88982f81
+  frame 00000000 object "Windows.Graphics.Imaging.BitmapPropertiesView"
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    System.Photo.Orientation 8000000b none
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    /ifd/{ushort=274} 8000000b none
+    /ifd/{ushort=256} 8000000b none
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 3 code 88982f90 results 88982f90 null
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    not a name 8000000b none
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    0 found
+    System.Image.HorizontalSize 8000000b none
+00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapPropertySet"
+    3 found
+  nothing 80004003 null
+end

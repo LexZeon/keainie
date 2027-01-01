@@ -1,0 +1,92 @@
+png32 at the end   frame 00000000 format 87 alpha 1 dpi 119.99 71.98 3x2 oriented 3x2
+  has pixels
+  stream 142 at 142
+png32 behind junk  status 3 code 88982f50 results 88982f50 null
+  stream 158 at 16
+png32 one in   frame 00000000 format 87 alpha 1 dpi 119.99 71.98 3x2 oriented 3x2
+  has pixels
+  stream 142 at 1
+bmp24 at the end   frame 00000000 format 87 alpha 2 dpi 119.99 119.99 3x2 oriented 3x2
+  has pixels
+  stream 78 at 78
+bmp24 behind junk  status 3 code 88982f50 results 88982f50 null
+  stream 94 at 16
+bmp24 one in   frame 00000000 format 87 alpha 2 dpi 119.99 119.99 3x2 oriented 3x2
+  has pixels
+  stream 78 at 1
+tiff1 at the end   frame 00000000 format 87 alpha 2 dpi 144.00 144.00 3x2 oriented 3x2
+  has pixels
+  stream 218 at 218
+tiff1 behind junk  status 3 code 88982f50 results 88982f50 null
+  stream 234 at 16
+tiff1 one in   frame 00000000 format 87 alpha 2 dpi 144.00 144.00 3x2 oriented 3x2
+  has pixels
+  stream 218 at 1
+gif at the end   frame 00000000 format 30 alpha 2 dpi 96.00 96.00 4x3 oriented 4x3
+  has pixels
+  stream 79 at 79
+gif behind junk  status 3 code 88982f50 results 88982f50 null
+  stream 95 at 16
+gif one in   frame 00000000 format 30 alpha 2 dpi 96.00 96.00 4x3 oriented 4x3
+  has pixels
+  stream 79 at 1
+jpeg at the end   frame 00000000 format 87 alpha 2 dpi 120.00 72.00 16x8 oriented 16x8
+  has pixels
+  stream 721 at 721
+jpeg behind junk  status 3 code 88982f50 results 88982f50 null
+  stream 737 at 16
+jpeg one in   frame 00000000 format 87 alpha 2 dpi 120.00 72.00 16x8 oriented 16x8
+  has pixels
+  stream 721 at 1
+onto 69be8bb4 from 0   stream 64 at 0
+  set 00000000
+  stream 66 at 0
+  begins  length 8 424d4200 00000000
+onto 69be8bb4 from 16   stream 64 at 16
+  set 00000000
+  stream 66 at 16
+  begins  length 8 424d4200 00000000
+onto 69be8bb4 from 64   stream 64 at 64
+  set 00000000
+  stream 66 at 64
+  begins  length 8 424d4200 00000000
+onto 27949969 from 0   stream 64 at 0
+  set 00000000
+ status 3 code 88982f71 results 88982f71
+  stream 64 at 0
+  begins  length 8 282f363d 444b5259
+onto 27949969 from 16   stream 64 at 16
+  set 00000000
+ status 3 code 88982f71 results 88982f71
+  stream 64 at 16
+  begins  length 8 282f363d 444b5259
+onto 27949969 from 64   stream 64 at 64
+  set 00000000
+ status 3 code 88982f71 results 88982f71
+  stream 64 at 64
+  begins  length 8 282f363d 444b5259
+onto 0131be10 from 0   stream 64 at 0
+  set 00000000
+  stream 298 at 0
+  begins  length 8 49492a00 4c000000
+onto 0131be10 from 16   stream 64 at 16
+  set 00000000
+  stream 298 at 16
+  begins  length 8 49492a00 4c000000
+onto 0131be10 from 64   stream 64 at 64
+  set 00000000
+  stream 298 at 64
+  begins  length 8 49492a00 4c000000
+onto 114f5598 from 0   stream 64 at 0
+  set 00000000
+  stream 64 at 0
+  begins  length 8 47494638 39610300
+onto 114f5598 from 16   stream 64 at 16
+  set 00000000
+  stream 64 at 16
+  begins  length 8 47494638 39610300
+onto 114f5598 from 64   stream 64 at 64
+  set 00000000
+  stream 64 at 64
+  begins  length 8 47494638 39610300
+end

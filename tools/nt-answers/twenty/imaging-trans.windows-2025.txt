@@ -1,0 +1,97 @@
+ "Windows.Graphics.Imaging.BitmapTransform"
+default 0 0 mode 0 flip 0 turn 0 bounds 0 0 0 0
+set -1: 80070057 80070057 80070057 now 0 0 0
+set 0: 00000000 00000000 00000000 now 0 0 0
+set 1: 00000000 00000000 00000000 now 1 1 1
+set 2: 00000000 00000000 00000000 now 2 2 2
+set 3: 00000000 80070057 00000000 now 3 2 3
+set 4: 80070057 80070057 80070057 now 3 2 3
+set 9: 80070057 80070057 80070057 now 3 2 3
+big 00000000
+bounds 00000000
+now 4294967295 1 0 4294967295
+as is   data 00000000 48 ff140aff e11432ff c3145aff a51482ff f5500aff d75032ff b9505aff 9b5082ff eb8c0aff cd8c32ff af8c5aff 918c82ff
+  again 80004005 99 none
+across   data 00000000 48 a51482ff c3145aff e11432ff ff140aff 9b5082ff b9505aff d75032ff f5500aff 918c82ff af8c5aff cd8c32ff eb8c0aff
+  again 80004005 99 none
+down   data 00000000 48 eb8c0aff cd8c32ff af8c5aff 918c82ff f5500aff d75032ff b9505aff 9b5082ff ff140aff e11432ff c3145aff a51482ff
+  again 80004005 99 none
+90   data 00000000 48 eb8c0aff f5500aff ff140aff cd8c32ff d75032ff e11432ff af8c5aff b9505aff c3145aff 918c82ff 9b5082ff a51482ff
+  again 80004005 99 none
+180   data 00000000 48 918c82ff af8c5aff cd8c32ff eb8c0aff 9b5082ff b9505aff d75032ff f5500aff a51482ff c3145aff e11432ff ff140aff
+  again 80004005 99 none
+270   data 00000000 48 a51482ff 9b5082ff 918c82ff c3145aff b9505aff af8c5aff e11432ff d75032ff cd8c32ff ff140aff f5500aff eb8c0aff
+  again 80004005 99 none
+across 90   data 00000000 48 918c82ff 9b5082ff a51482ff af8c5aff b9505aff c3145aff cd8c32ff d75032ff e11432ff eb8c0aff f5500aff ff140aff
+  again 80004005 99 none
+down 270   data 00000000 48 918c82ff 9b5082ff a51482ff af8c5aff b9505aff c3145aff cd8c32ff d75032ff e11432ff eb8c0aff f5500aff ff140aff
+  again 80004005 99 none
+cut   data 00000000 16 d75032ff b9505aff cd8c32ff af8c5aff
+  again 80004005 99 none
+cut 90   data 00000000 8 f5500aff ff140aff
+  again 80004005 99 none
+cut across   data 00000000 12 a51482ff 9b5082ff 918c82ff
+  again 80004005 99 none
+cut too wide  status 3 code 80070057 results 80070057 null
+cut no width  status 3 code 80070057 results 80070057 null
+cut outside  status 3 code 80070057 results 80070057 null
+twice   data 00000000 192 ff140aff ff140aff e11432ff e11432ff c3145aff c3145aff a51482ff a51482ff ff140aff ff140aff e11432ff e11432ff c3145aff c3145aff a51482ff a51482ff f5500aff f5500aff d75032ff d75032ff b9505aff b9505aff 9b5082ff 9b5082ff f5500aff f5500aff d75032ff d75032ff b9505aff b9505aff 9b5082ff 9b5082ff eb8c0aff eb8c0aff cd8c32ff cd8c32ff af8c5aff af8c5aff 918c82ff 918c82ff eb8c0aff eb8c0aff cd8c32ff cd8c32ff af8c5aff af8c5aff 918c82ff 918c82ff
+  again 80004005 99 none
+half   data 00000000 16 d75032ff 9b5082ff cd8c32ff 918c82ff
+  again 80004005 99 none
+only wide   data 00000000 96 ff140aff ff140aff e11432ff e11432ff c3145aff c3145aff a51482ff a51482ff f5500aff f5500aff d75032ff d75032ff b9505aff b9505aff 9b5082ff 9b5082ff eb8c0aff eb8c0aff cd8c32ff cd8c32ff af8c5aff af8c5aff 918c82ff 918c82ff
+  again 80004005 99 none
+only tall   data 00000000 96 ff140aff e11432ff c3145aff a51482ff ff140aff e11432ff c3145aff a51482ff f5500aff d75032ff b9505aff 9b5082ff f5500aff d75032ff b9505aff 9b5082ff eb8c0aff cd8c32ff af8c5aff 918c82ff eb8c0aff cd8c32ff af8c5aff 918c82ff
+  again 80004005 99 none
+twice cut   data 00000000 16 af8c5aff 918c82ff af8c5aff 918c82ff
+  again 80004005 99 none
+twice cut 90 across   data 00000000 24 918c82ff 9b5082ff 9b5082ff 918c82ff 9b5082ff 9b5082ff
+  again 80004005 99 none
+no transform 80004003 null
+exif -1 80070057 null
+colour -1 80070057 null
+alpha -1 80070057 null
+exif 2 80070057 null
+colour 2 80070057 null
+alpha 2 80070057 null
+tiff1 exif 0   data 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  again 80004005 99 none
+  cut   data 00000000 8 3214e1ff 3250d7ff
+  again 80004005 99 none
+  bitmap   00000000 format 87 alpha 1 4x6 readonly 0 dpi 144 144 bytes 96 | ff140aff e11432ff c3145aff c3145aff | ff140aff e11432ff c3145aff c3145aff | ff140aff e11432ff c3145aff c3145aff | f5500aff d75032ff b9505aff b9505aff | f5500aff d75032ff b9505aff b9505aff | f5500aff d75032ff b9505aff b9505aff
+tiff1 exif 1   data 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  again 80004005 99 none
+  cut   data 00000000 8 3214e1ff 3250d7ff
+  again 80004005 99 none
+  bitmap   00000000 format 87 alpha 1 4x6 readonly 0 dpi 144 144 bytes 96 | ff140aff e11432ff c3145aff c3145aff | ff140aff e11432ff c3145aff c3145aff | ff140aff e11432ff c3145aff c3145aff | f5500aff d75032ff b9505aff b9505aff | f5500aff d75032ff b9505aff b9505aff | f5500aff d75032ff b9505aff b9505aff
+tiff3 exif 0   data 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  again 80004005 99 none
+  cut   data 00000000 8 3214e1ff 3250d7ff
+  again 80004005 99 none
+  bitmap   00000000 format 87 alpha 1 4x6 readonly 0 dpi 144 144 bytes 96 | ff140aff e11432ff c3145aff c3145aff | ff140aff e11432ff c3145aff c3145aff | ff140aff e11432ff c3145aff c3145aff | f5500aff d75032ff b9505aff b9505aff | f5500aff d75032ff b9505aff b9505aff | f5500aff d75032ff b9505aff b9505aff
+tiff3 exif 1   data 00000000 24 5a50b9ff 3250d7ff 0a50f5ff 5a14c3ff 3214e1ff 0a14ffff
+  again 80004005 99 none
+  cut   data 00000000 8 3250d7ff 3214e1ff
+  again 80004005 99 none
+  bitmap   00000000 format 87 alpha 1 4x6 readonly 0 dpi 144 144 bytes 96 | b9505aff b9505aff d75032ff f5500aff | b9505aff b9505aff d75032ff f5500aff | b9505aff b9505aff d75032ff f5500aff | c3145aff c3145aff e11432ff ff140aff | c3145aff c3145aff e11432ff ff140aff | c3145aff c3145aff e11432ff ff140aff
+tiff5 exif 0   data 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  again 80004005 99 none
+  cut   data 00000000 8 3214e1ff 3250d7ff
+  again 80004005 99 none
+  bitmap   00000000 format 87 alpha 1 4x6 readonly 0 dpi 144 144 bytes 96 | ff140aff e11432ff c3145aff c3145aff | ff140aff e11432ff c3145aff c3145aff | ff140aff e11432ff c3145aff c3145aff | f5500aff d75032ff b9505aff b9505aff | f5500aff d75032ff b9505aff b9505aff | f5500aff d75032ff b9505aff b9505aff
+tiff5 exif 1   data 00000000 24 0a14ffff 0a50f5ff 3214e1ff 3250d7ff 5a14c3ff 5a50b9ff
+  again 80004005 99 none
+  cut   data 00000000 8 0a50f5ff 3250d7ff
+  again 80004005 99 none
+  bitmap   00000000 format 87 alpha 1 6x4 readonly 0 dpi 144 144 bytes 96 | ff140aff ff140aff ff140aff f5500aff f5500aff f5500aff | e11432ff e11432ff e11432ff d75032ff d75032ff d75032ff | c3145aff c3145aff c3145aff b9505aff b9505aff b9505aff | c3145aff c3145aff c3145aff b9505aff b9505aff b9505aff
+tiff6 exif 0   data 00000000 24 0a14ffff 3214e1ff 5a14c3ff 0a50f5ff 3250d7ff 5a50b9ff
+  again 80004005 99 none
+  cut   data 00000000 8 3214e1ff 3250d7ff
+  again 80004005 99 none
+  bitmap   00000000 format 87 alpha 1 4x6 readonly 0 dpi 144 144 bytes 96 | ff140aff e11432ff c3145aff c3145aff | ff140aff e11432ff c3145aff c3145aff | ff140aff e11432ff c3145aff c3145aff | f5500aff d75032ff b9505aff b9505aff | f5500aff d75032ff b9505aff b9505aff | f5500aff d75032ff b9505aff b9505aff
+tiff6 exif 1   data 00000000 24 0a50f5ff 0a14ffff 3250d7ff 3214e1ff 5a50b9ff 5a14c3ff
+  again 80004005 99 none
+  cut   data 00000000 8 0a14ffff 3214e1ff
+  again 80004005 99 none
+  bitmap   00000000 format 87 alpha 1 6x4 readonly 0 dpi 144 144 bytes 96 | f5500aff f5500aff f5500aff ff140aff ff140aff ff140aff | d75032ff d75032ff d75032ff e11432ff e11432ff e11432ff | b9505aff b9505aff b9505aff c3145aff c3145aff c3145aff | b9505aff b9505aff b9505aff c3145aff c3145aff c3145aff
+end

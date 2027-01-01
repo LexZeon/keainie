@@ -286,7 +286,7 @@ fn read_input(code: u32, room: usize, b: &[u8]) -> Result<Vec<u8>, Status> {
     if !peek {
         let mut t = state();
         if code == READ_CONTROL && b.len() > 4 {
-            t.screen.line = String::from_utf16_lossy(&wide(&b[4..]));
+            t.screen.typing = super::edit::Typing::begin(wide(&b[4..]));
         }
         let answer = t.available(1, code, room, wake)?;
         t.flush(1)?;

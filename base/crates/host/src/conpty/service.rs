@@ -22,6 +22,7 @@ use std::{
     },
 };
 
+mod edit;
 mod grid;
 mod keys;
 mod mouse;
@@ -122,11 +123,10 @@ pub(super) struct Screen {
     seq: String,
     mouse: mouse::Mouse,
     signaled: bool,
-    history: VecDeque<String>,
-    history_at: usize,
+    history: base_nt::cooked::History,
     title: Vec<u8>,
     output: VecDeque<u8>,
-    line: String,
+    typing: edit::Typing,
     partial: Vec<u8>,
     lines: VecDeque<VecDeque<u16>>,
     readers: VecDeque<Pending>,
@@ -191,12 +191,11 @@ impl Screen {
             seq: String::new(),
             mouse: mouse::Mouse::default(),
             signaled: false,
-            history: VecDeque::new(),
-            history_at: 0,
+            history: Default::default(),
             console,
             title: Vec::new(),
             output: VecDeque::new(),
-            line: String::new(),
+            typing: Default::default(),
             partial: Vec::new(),
             lines: VecDeque::new(),
             readers: VecDeque::new(),
@@ -350,6 +349,14 @@ impl Screen {
                 }
                 _ => return Err(Status::INVALID_PARAMETER),
             },
+            (GET_HISTORY, End::Input) => {
+                return Ok(self.history.settings.into_iter().flat_map(u32::to_le_bytes).collect())
+            }
+            (SET_HISTORY, End::Input) => {
+                if !self.history.set([number(b, 0)?, number(b, 4)?, number(b, 8)?]) {
+                    return Err(Status::INVALID_PARAMETER);
+                }
+            }
             (GET_INPUT_COUNT, End::Input) => return Ok((self.events.len() as u32).to_le_bytes().to_vec()),
             (PEEK | READ_INPUT, End::Input) => {
                 let n = self.events.len().min(room / 20);
@@ -371,7 +378,7 @@ impl Screen {
                 self.lines.clear();
                 self.remainder.clear();
                 self.partial.clear();
-                self.line.clear();
+                self.abandon();
             }
             (GET_OUTPUT_INFO, End::Output) => {
                 let mut info = self.info();
@@ -436,7 +443,7 @@ impl Screen {
                 continue;
             }
             if !r.initial.is_empty() {
-                self.line = String::from_utf16_lossy(&std::mem::take(&mut r.initial));
+                self.typing = edit::Typing::begin(std::mem::take(&mut r.initial));
             }
             let wake = r.wake;
             self.cook(wake);
@@ -454,7 +461,12 @@ impl Screen {
     // 文档「ReadConsole」：终端和伪控制台从同一份行缓冲按调用者容量取字。
     fn take_line(&mut self, code: u32, room: usize) -> Option<Vec<u8>> {
         let line = self.lines.front_mut()?;
-        let mut out = if code == console::READ_CONTROL { vec![0; 4] } else { Vec::new() };
+        let mut out = if code == console::READ_CONTROL {
+            // 文档「CONSOLE_READCONSOLE_CONTROL」dwControlKeyState
+            std::mem::take(&mut self.typing.woken).to_le_bytes().to_vec()
+        } else {
+            Vec::new()
+        };
         if code == console::READ_FILE {
             // 文档「ReadConsole」：A、W 共用输入。只转这次拿得走的字，末尾至多留下半个字的字节。
             out.extend(self.remainder.drain(..room.min(self.remainder.len())));
@@ -789,7 +801,8 @@ mod tests {
         s.print("\x1b[38;2;12;34;56;48;5;201;4;7;8m\x1b7\x1b[0m\x1b8😀e\u{301}\x1b[28;24;27;39;49mX");
         assert_eq!(
             s.control(End::Output, console::READ_OUTPUT, 10, &words(&[0, 0, 0, 0]))?,
-            [0xfd, 0xff, 0xfd, 0xff, 101, 0, 1, 3, 88, 0]
+            [0xfd, 0xff, 101, 0, 1, 3, 88, 0],
+            "占两格的只给一次（conwide.c）"
         );
         s.output.clear();
         s.resize(18, 2)?;

@@ -1,0 +1,70 @@
+-- cmd /d /c off.cmd  < 
+in off\r\n
+code 0
+-- cmd /d /c on.cmd  < 
+\r\n
+#>echo in on \r\n
+in on\r\n
+code 0
+-- cmd /d /c bare.cmd  < 
+\r\n
+#>echo plain \r\n
+plain\r\n
+code 0
+-- cmd /d /q /c bare.cmd  < 
+plain\r\n
+code 0
+-- cmd /d /c outer.cmd  < 
+\r\n
+#>call off.cmd \r\n
+in off\r\n
+after\r\n
+code 0
+-- cmd /d /c outer2.cmd  < 
+\r\n
+#>echo in on \r\n
+in on\r\n
+\r\n
+#>echo after \r\n
+after\r\n
+code 0
+-- cmd /d /c "off.cmd & echo"  < 
+in off\r\n
+ECHO is on.\r\n
+code 0
+-- cmd /d /c "bare.cmd & bare.cmd"  < 
+\r\n
+#>echo plain \r\n
+plain\r\n
+\r\n
+#>echo plain \r\n
+plain\r\n
+code 0
+-- cmd /d /c leave.cmd  < 
+
+code 3
+-- cmd /d /c sub.cmd  < 
+\r\n
+#>call :s \r\n
+in s\r\n
+back\r\n
+code 0
+-- cmd /d /c nested.cmd  < 
+\r\n
+#>echo in on \r\n
+in on\r\n
+\r\n
+#>\r\n
+ECHO is off.\r\n
+code 0
+-- cmd /d /c say.cmd  < 
+ECHO is on.\r\n
+code 0
+-- cmd /d /q /c say.cmd  < 
+ECHO is on.\r\n
+code 0
+-- cmd /d /c "echo off & say.cmd & echo"  < 
+ECHO is off.\r\n
+ECHO is off.\r\n
+code 0
+end

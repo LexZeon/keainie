@@ -1,0 +1,277 @@
+[ver>nul] -- cmd /d /c say.cmd  < 
+\r\n
+#>ver1>nul \r\n
+code 0
+[rem hi  there] -- cmd /d /c say.cmd  < 
+\r\n
+#>rem hi  there \r\n
+code 0
+[rem] -- cmd /d /c say.cmd  < 
+\r\n
+#>rem\r\n
+code 0
+[if exist nothing echo a] -- cmd /d /c say.cmd  < 
+\r\n
+#>if exist nothing echo a \r\n
+code 0
+[if not 1==2 (echo a) else echo b] -- cmd /d /c say.cmd  < 
+\r\n
+#>if not 1 == 2 (echo a )  else echo b \r\n
+a\r\n
+code 0
+[if /i A==a echo yes] -- cmd /d /c say.cmd  < 
+\r\n
+#>if /I A == a echo yes \r\n
+yes\r\n
+code 0
+[if 1 lss 2 (echo less) else (echo more)] -- cmd /d /c say.cmd  < 
+\r\n
+#>if 1 LSS 2 (echo less )  else (echo more ) \r\n
+less\r\n
+code 0
+[if errorlevel 1 (echo bad)] -- cmd /d /c say.cmd  < 
+\r\n
+#>if errorlevel 1 (echo bad ) \r\n
+code 0
+[if defined PROMPT echo has] -- cmd /d /c say.cmd  < 
+\r\n
+#>if defined PROMPT echo has \r\n
+has\r\n
+code 0
+[for %%a in (1 2) do echo %%a] -- cmd /d /c say.cmd  < 
+\r\n
+#>for %a in (1 2) do echo %a \r\n
+\r\n
+#>echo 1 \r\n
+1\r\n
+\r\n
+#>echo 2 \r\n
+2\r\n
+code 0
+[for %%a in (1 2) do @echo %%a] -- cmd /d /c say.cmd  < 
+\r\n
+#>for %a in (1 2) do @echo %a \r\n
+1\r\n
+2\r\n
+code 0
+[for /l %%a in (1,1,2) do (echo %%a & echo.)] -- cmd /d /c say.cmd  < 
+\r\n
+#>for /L %a in (1 1 2) do (echo %a   & echo.) \r\n
+\r\n
+#>(echo 1   & echo.) \r\n
+1 \r\n
+\r\n
+\r\n
+#>(echo 2   & echo.) \r\n
+2 \r\n
+\r\n
+code 0
+[for /f "tokens=1,2 delims=," %%a in ("x,y") do echo %%b %%a] -- cmd /d /c say.cmd  < 
+\r\n
+#>for /F "tokens=1,2 delims=," %a in ("x,y") do echo %b %a \r\n
+\r\n
+#>echo y x \r\n
+y x\r\n
+code 0
+[(echo a & echo b)] -- cmd /d /c say.cmd  < 
+\r\n
+#>(echo a   & echo b ) \r\n
+a \r\n
+b\r\n
+code 0
+[(echo a
+echo b)] -- cmd /d /c say.cmd  < 
+\r\n
+#>(\r\n
+echo a  \r\n
+ echo b \r\n
+) \r\n
+a\r\n
+b\r\n
+code 0
+[echo a | sort] -- cmd /d /c say.cmd  < 
+\r\n
+#>echo a   | sort\r\n
+a \r\n
+code 0
+[echo a && echo b] -- cmd /d /c say.cmd  < 
+\r\n
+#>echo a   && echo b \r\n
+a \r\n
+b\r\n
+code 0
+[echo a || echo b] -- cmd /d /c say.cmd  < 
+\r\n
+#>echo a   || echo b \r\n
+a \r\n
+code 0
+[echo a&echo b] -- cmd /d /c say.cmd  < 
+\r\n
+#>echo a  & echo b \r\n
+a\r\n
+b\r\n
+code 0
+[echo a>nul] -- cmd /d /c say.cmd  < 
+\r\n
+#>echo a 1>nul \r\n
+code 0
+[echo a 1>&2] -- cmd /d /c say.cmd  < 
+\r\n
+#>echo a  1>&2 \r\n
+a \r\n
+code 0
+[echo a 2>nul >nul] -- cmd /d /c say.cmd  < 
+\r\n
+#>echo a  2>nul 1>nul \r\n
+code 0
+[>nul echo a] -- cmd /d /c say.cmd  < 
+\r\n
+#>echo a 1>nul \r\n
+code 0
+[set zz=1] -- cmd /d /c say.cmd  < 
+\r\n
+#>set zz=1 \r\n
+code 0
+[set  zz = 1] -- cmd /d /c say.cmd  < 
+\r\n
+#>set  zz = 1 \r\n
+code 0
+[echo %zz%] -- cmd /d /c say.cmd  < 
+\r\n
+#>echo  \r\n
+ECHO is on.\r\n
+code 0
+[call :s 1 2] -- cmd /d /c say.cmd  < 
+\r\n
+#>call :s 1 2 \r\n
+code 0
+[   echo  a   b  ] -- cmd /d /c say.cmd  < 
+\r\n
+#>echo  a   b   \r\n
+ a   b  \r\n
+code 0
+[echo.] -- cmd /d /c say.cmd  < 
+\r\n
+#>echo.\r\n
+\r\n
+code 0
+[echo:a] -- cmd /d /c say.cmd  < 
+\r\n
+#>echo:a\r\n
+a\r\n
+code 0
+[echo] -- cmd /d /c say.cmd  < 
+\r\n
+#>echo\r\n
+ECHO is on.\r\n
+code 0
+[cd] -- cmd /d /c say.cmd  < 
+\r\n
+#>cd\r\n
+<here>\r\n
+code 0
+[cd .] -- cmd /d /c say.cmd  < 
+\r\n
+#>cd . \r\n
+code 0
+[cd \] -- cmd /d /c say.cmd  < 
+\r\n
+#>cd \ \r\n
+code 0
+[@echo quiet] -- cmd /d /c say.cmd  < 
+quiet\r\n
+code 0
+[@(echo a & echo b)] -- cmd /d /c say.cmd  < 
+a \r\n
+b\r\n
+code 0
+[(@echo a & echo b)] -- cmd /d /c say.cmd  < 
+\r\n
+#>() \r\n
+a \r\n
+b\r\n
+code 0
+[echo a^&b] -- cmd /d /c say.cmd  < 
+\r\n
+#>echo a&b \r\n
+a&b\r\n
+code 0
+[echo "a&b"] -- cmd /d /c say.cmd  < 
+\r\n
+#>echo "a&b" \r\n
+"a&b"\r\n
+code 0
+[echo a ^
+b] -- cmd /d /c say.cmd  < 
+\r\n
+#>echo a b \r\n
+a b\r\n
+code 0
+[title t] -- cmd /d /c say.cmd  < 
+\r\n
+#>title t \r\n
+code 0
+[setlocal] -- cmd /d /c say.cmd  < 
+\r\n
+#>setlocal\r\n
+code 0
+[color] -- cmd /d /c say.cmd  < 
+\r\n
+#>color\r\n
+code 0
+[if 1==1 if 2==2 echo both] -- cmd /d /c say.cmd  < 
+\r\n
+#>if 1 == 1 if 2 == 2 echo both \r\n
+both\r\n
+code 0
+[if 1==2 (echo a) else if 1==1 (echo c) else echo d] -- cmd /d /c say.cmd  < 
+\r\n
+#>if 1 == 2 (echo a )  else if 1 == 1 (echo c )  else echo d \r\n
+c\r\n
+code 0
+[cmd /d /c exit 3] -- cmd /d /c say.cmd  < 
+\r\n
+#>cmd /d /c exit 3 \r\n
+code 0
+[  ] -- cmd /d /c say.cmd  < 
+
+code 0
+[:label here] -- cmd /d /c say.cmd  < 
+
+code 0
+[::x] -- cmd /d /c say.cmd  < 
+
+code 0
+[echo a,b;c=d] -- cmd /d /c say.cmd  < 
+\r\n
+#>echo a,b;c=d \r\n
+a,b;c=d\r\n
+code 0
+[dir nothing_here 2>nul] -- cmd /d /c say.cmd  < 
+\r\n
+#>dir nothing_here  2>nul \r\n
+\r\n
+ Directory of <here>\r\n
+\r\n
+code 0
+[(echo a) > nul] -- cmd /d /c say.cmd  < 
+\r\n
+#>(echo a ) 1>nul \r\n
+code 0
+[pushd .] -- cmd /d /c say.cmd  < 
+\r\n
+#>pushd . \r\n
+code 0
+[shift] -- cmd /d /c say.cmd  < 
+\r\n
+#>shift\r\n
+code 0
+[type nul] -- cmd /d /c say.cmd  < 
+\r\n
+#>type nul \r\n
+code 0
+[exit /b] -- cmd /d /c say.cmd  < 
+\r\n
+#>exit /b \r\n
+code 0
+end

@@ -1,0 +1,21 @@
+running                    00000000 ticking 1 busy 1 main 1
+pause                      00000000 ticking 0 busy 0 main 0
+go on                      00000000 ticking 1 busy 1 main 1
+go on when going           00000000 ticking 1 busy 1 main 1
+pause 1                    00000000 ticking 0 busy 0 main 0
+pause 2                    00000000 ticking 0 busy 0 main 0
+go on 1                    00000000 ticking 0 busy 0 main 0
+go on 2                    00000000 ticking 1 busy 1 main 1
+pause                      00000000 ticking 0 busy 0 main 0
+one thread resumes, was 1
+after                      00000000 ticking 1 busy 0 main 0
+again, was 0
+go on                      00000000 ticking 1 busy 1 main 1
+one thread pauses, was 0
+then pause                 00000000 ticking 0 busy 0 main 0
+count was 2
+back, was 3
+go on                      00000000 ticking 1 busy 0 main 1
+go on again                00000000 ticking 1 busy 1 main 1
+left, was 0
+end

@@ -1,0 +1,21 @@
+From: Keainie contributors
+Subject: [PATCH] comdlg32：文件名里打了 c:/名字，按保存要说名字不对
+
+以前从第四个字起才查有没有不能用的字，「c:/note.rs」的斜杠正好在第三个，漏过去以后什么也不说，按保存像没按。
+真 Windows 2022、2025 和 32 位一样：朝右的斜杠一律不收，弹一句话，框还开着。
+答案在 tools/nt-answers/twenty/slashes.c。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/comdlg32/filedlg.c
++++ b/dlls/comdlg32/filedlg.c
+@@ -2444,8 +2444,8 @@
+     LPWSTR lpszTemp, lpszTemp1;
+     LPITEMIDLIST pidl = NULL;
+ 
+-    /* check for invalid chars */
+-    if((wcspbrk(lpstrPathAndFile+3, L"/:<>|") != NULL) && !(flags & OFN_NOVALIDATE))
++    /* check for invalid chars; "c:/name" is refused too (twenty/slashes.c) */
++    if((wcschr(lpstrPathAndFile, '/') || wcspbrk(lpstrPathAndFile+3, L":<>|")) && !(flags & OFN_NOVALIDATE))
+     {
+         FILEDLG95_OnOpenMessage(hwnd, IDS_INVALID_FILENAME_TITLE, IDS_INVALID_FILENAME);
+         return FALSE;

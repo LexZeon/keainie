@@ -1,0 +1,58 @@
+tiff 00000000 object "Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapEncoder>" status 1 code 00000000 results 00000000 object "Windows.Graphics.Imaging.BitmapEncoder"
+  codec 0131be10 ext 00000000 ".tiff",".tif" name 00000000 "TIFF Encoder" mime 00000000 "image/tiff","image/tif"
+  thumbnail 0 160 120
+  flush first 00000000 object "Windows.Foundation.IAsyncAction" status 3 code 80004005 results 80004005
+ rgba16 0 set 00000000 flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 12 alpha 1 dpi 120.00 72.00 3x2 oriented 3x2
+  24 d7af8759 e7ceb591 eedccac9 ffffff01 c1824339 e0c0a071
+ rgba8 0 set 00000000 flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 120.00 72.00 3x2 oriented 3x2
+  24 e1c4a73d ead6c259 efe0d175 f2e6da91 f4eae0ad f6ede4c9
+ rgba8 1 set 00000000 flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 120.00 72.00 3x2 oriented 3x2
+  24 362f283d 524b4459 6e676075 8a837c91 a69f98ad c2bbb4c9
+ rgba8 2 set 00000000 flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 2 dpi 120.00 72.00 3x2 oriented 3x2
+  24 362f28ff 524b44ff 6e6760ff 8a837cff a69f98ff c2bbb4ff
+ gray16 0 set 80070057
+ gray16 1 set 80070057
+ gray16 2 set 80070057
+ gray8 0 set 80070057
+ gray8 1 set 80070057
+ gray8 2 set 80070057
+ bgra8 0 set 00000000 flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 1 dpi 120.00 72.00 3x2 oriented 3x2
+  24 a7c4e13d c2d6ea59 d1e0ef75 dae6f291 e0eaf4ad e4edf6c9
+ bgra8 1 set 00000000 flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  flush again 00000000 object "Windows.Foundation.IAsyncAction" status 3 code 88982f04 results 88982f04
+  1 frames  frame 00000000 format 87 alpha 1 dpi 120.00 72.00 3x2 oriented 3x2
+  24 282f363d 444b5259 60676e75 7c838a91 989fa6ad b4bbc2c9
+ bgra8 2 set 00000000 flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  1 frames  frame 00000000 format 87 alpha 2 dpi 120.00 72.00 3x2 oriented 3x2
+  24 282f36ff 444b52ff 60676eff 7c838aff 989fa6ff b4bbc2ff
+ nv12 0 set 80070057
+ nv12 1 set 80070057
+ nv12 2 set 80070057
+ p010 0 set 80070057
+ p010 1 set 80070057
+ p010 2 set 80070057
+ yuy2 0 set 80070057
+ yuy2 1 set 80070057
+ yuy2 2 set 80070057
+ unknown 0 set 80070057
+ unknown 1 set 80070057
+ unknown 2 set 80070057
+ odd 0 set 80070057
+ odd 1 set 80070057
+ odd 2 set 80070057
+  short 23 88982f8c
+  short 25 00000000
+  short 0 88982f8c
+  from a bitmap 00000000
+  transform 00000000 object
+  next 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  second 00000000
+  flush 00000000 object "Windows.Foundation.IAsyncAction" status 1 code 00000000 results 00000000
+  2 frames  frame 00000000 format 87 alpha 1 dpi 96.00 96.00 2x4 oriented 2x4
+  32 6699ccba ff1e8e54 ffff0626 6b9ccdc0 2d73b987 ffffff21 8ab1d8f3 3679bc8d
+end

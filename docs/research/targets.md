@@ -125,8 +125,10 @@ CrossOver 或者公开的 Windows 实测数字（写明出处）。
 ### 第三批：又二十款没碰过的软件（2026-12-31，v5-125 那份底座，无窗口）
 
 头一次十七款开得到主界面，当天修好一款，十八款。没成的两款：TrafficMonitor 缺 `mfc140u.dll`（B271），STranslate 自己要另装 .NET 10 桌面运行时。
-做成一件平常事的十一款：Notepad3、PicView、ImageGlass、Notepad--、Subtitle Edit、PE-bear、Unciv、CherryTree、LibreSprite、DOSBox Staging、MPC-BE（放得出视频）。
-只看到主界面、还没做事的七款：ScreenToGif、Flow Launcher、UniGetUI、Lapce、Tabby、ConEmu、WindTerm。
+做成一件平常事的十五款：Notepad3、PicView、ImageGlass、Notepad--、Subtitle Edit、PE-bear、Unciv、CherryTree、LibreSprite、DOSBox Staging、MPC-BE（放得出视频），
+v5-127 又多六款：ConEmu、WindTerm、Tabby（带 Clink）里打命令、改命令、翻历史（[命令行](cmdline.md)），Lapce 写一段、存盘、终端里打命令，
+Flow Launcher 按 Alt+空格叫出来、算数、有小图标（[文件的缩略图](file-pictures.md)），UniGetUI 搜 7zip 列出七款。
+只看到主界面、还没做事的一款：ScreenToGif（开始窗好，编辑器要系统里有手势识别库，没有，B302）。
 
 三批合起来：头一次 9/14、14/20、17/20。
 

@@ -1,0 +1,60 @@
+-- 宽 120
+-- 开头的模式 1f7
+## dir fo<tab>
+字	P>dir fo @8,0 高25
+tab	P>dir fo @8,0 高25
+读到 1 错0 7个 dir fo{9} 键0
+## dir fo<left><left><tab>
+字	P>dir fo @8,0 高25
+left	P>dir fo @7,0 高25
+left	P>dir fo @6,0 高25
+tab	P>dir @6,0 高25
+读到 1 错0 5个 dir {9} 键0
+## dir fo<stab>
+字	P>dir fo @8,0 高25
+stab	P>dir fo @8,0 高25
+读到 1 错0 7个 dir fo{9} 键10
+-- 接着 7 个
+P>dir foo @8,0 高25
+P>dir foxo @9,0 高25
+P>dir foxo @2,0 高25
+P>ir foxo @2,0 高25
+读到 1 9个 ir foxo\r\n 键0
+## ab<enter>
+字	P>ab @4,0 高25
+enter	P>ab @4,0 高25
+读到 1 错0 3个 ab\r 键0
+## abc<bs>
+字	P>abc @5,0 高25
+bs	P>abc @5,0 高25
+读到 1 错0 4个 abc{8} 键0
+## abc<esc>
+字	P>abc @5,0 高25
+esc	P> @2,0 高25
+补回车	P> @0,1 高25
+读到 1 错0 2个 \r\n 键0
+## abc<cd>
+字	P>abc @5,0 高25
+cd	P>abc @5,0 高25
+读到 1 错0 4个 abc{4} 键8
+## a<cf>
+字	P>a @3,0 高25
+cf	P>a @3,0 高25
+读到 1 错0 2个 a{6} 键8
+## a<ca>b
+字	P>a @3,0 高25
+ca	P>a^A @5,0 高25
+字	P>a^Ab @6,0 高25
+补回车	P>a^Ab @0,1 高25
+读到 1 错0 5个 a{1}b\r\n 键0
+## abc<tab>d
+字	P>abc @5,0 高25
+tab	P>abc @8,0 高25
+字	P>abc   d @9,0 高25
+补回车	P>abc   d @0,1 高25
+读到 1 错0 7个 abc{9}d\r\n 键0
+## <up><up>
+up	P>abc   d @9,0 高25
+up	P>a^Ab @6,0 高25
+补回车	P>a^Ab @0,1 高25
+读到 1 错0 5个 a{1}b\r\n

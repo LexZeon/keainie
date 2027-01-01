@@ -1,0 +1,11 @@
+缺省存 c:/windows/temp/a1.txt	没关，开着 2 扇
+缺省存 c:\windows/temp\a2.txt	没关，开着 2 扇
+缺省存 c:/windows\temp/a3	没关，开着 2 扇
+缺省存 /windows/temp/a4.txt	没关，开着 2 扇
+缺省存 c:/windows/temp	没关，开着 2 扇
+缺省存 c:/windows/temp/	没关，开着 2 扇
+缺省存 c:\windows\	没关，开着 1 扇
+缺省存 ../a5.txt	没关，开着 2 扇
+缺省存 ./a6.txt	没关，开着 2 扇
+缺省存 "c:/windows/temp/a7.txt"	没关，开着 2 扇
+缺省存 c:/none/a8.txt	没关，开着 2 扇

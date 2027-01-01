@@ -70,6 +70,8 @@ DLL 的实现由项目自己写，网页用系统的 WebKit 公开接口。
   原文随包放着；静态带了 mingw-w64、GCC 的运行库，同上。导出哪些名字是问真 Windows 有没有问来的（`tools/nt-answers/icunames.c`），不看 Windows 的文件里面。
 - 语言标签里旧号换新号的几张表（补丁 1008 的 `language.c`）从 IANA 的语言子标签登记表（Language Subtag Registry，RFC 5646，公开的事实数据）机械取出，
   只留真 Windows 也照办的那些（`tools/nt-answers/twenty/langs.cpp`）。鸣谢 IANA 和 IETF 的编者。
+- 终端里看不到提示符那几件，读过 Clink（GPL-3.0）和 ConEmu（BSD-3-Clause）公开的源码，只用来弄清它们等的是哪个系统函数，没有抄一行；
+  cmd、`dir`、打字编辑的规矩全从真 Windows 的答案来（`docs/research/cmdline.md`）。不看微软公开的终端源码。鸣谢 Martin Ridgers、Christopher Antos、Maximus5。
 - 日历和写日期两个系统类（补丁 1009）的时区名字，运行时从自带的 ICU 问（Unicode-3.0，数据来自 CLDR 和 IANA 时区库）；乌姆古拉历哪个月二十九天、哪个月三十天
   是沙特官方颁布的公开事实，拿自己写的考题在真 Windows 上一天一天问来核对（`tools/nt-answers/twenty/cal.cpp`）。
 - 仓库里的小视频是自己用 ffmpeg 的测试图编的。国际电联的一致性测试流只在开发的机器上下载、测完就删，不进仓库、不分发。

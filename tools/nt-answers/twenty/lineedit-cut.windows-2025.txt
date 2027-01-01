@@ -1,0 +1,104 @@
+-- 宽 120
+-- 开头的模式 1f7
+## abcdef<left><left><del><del><del><bs><bs>X
+字	P>abcdef @8,0 高25
+left	P>abcdef @7,0 高25
+left	P>abcdef @6,0 高25
+del	P>abcdf @6,0 高25
+del	P>abcd @6,0 高25
+del	P>abcd @6,0 高25
+bs	P>abc @5,0 高25
+bs	P>ab @4,0 高25
+字	P>abX @5,0 高25
+补回车	P>abX @0,1 高25
+读到 1 错0 5个 abX\r\n
+## abcdef<home><del><bs><del>
+字	P>abcdef @8,0 高25
+home	P>abcdef @2,0 高25
+del	P>bcdef @2,0 高25
+bs	P>bcdef @2,0 高25
+del	P>cdef @2,0 高25
+补回车	P>cdef @0,1 高25
+读到 1 错0 6个 cdef\r\n
+## abcdef<left><left><esc>new<esc><esc>x
+字	P>abcdef @8,0 高25
+left	P>abcdef @7,0 高25
+left	P>abcdef @6,0 高25
+esc	P> @2,0 高25
+字	P>new @5,0 高25
+esc	P> @2,0 高25
+esc	P> @2,0 高25
+字	P>x @3,0 高25
+补回车	P>x @0,1 高25
+读到 1 错0 3个 x\r\n
+## abcdef<left><left><chome>1
+字	P>abcdef @8,0 高25
+left	P>abcdef @7,0 高25
+left	P>abcdef @6,0 高25
+chome	P>ef @2,0 高25
+字	P>1ef @3,0 高25
+补回车	P>1ef @0,1 高25
+读到 1 错0 5个 1ef\r\n
+## abcdef<left><left><cend>2
+字	P>abcdef @8,0 高25
+left	P>abcdef @7,0 高25
+left	P>abcdef @6,0 高25
+cend	P>abcd @6,0 高25
+字	P>abcd2 @7,0 高25
+补回车	P>abcd2 @0,1 高25
+读到 1 错0 7个 abcd2\r\n
+## abc def ghi<left><cbs>3<cbs><cbs>
+字	P>abc def ghi @13,0 高25
+left	P>abc def ghi @12,0 高25
+cbs	P>abc def i @10,0 高25
+字	P>abc def 3i @11,0 高25
+cbs	P>abc def i @10,0 高25
+cbs	P>abc i @6,0 高25
+补回车	P>abc i @0,1 高25
+读到 1 错0 7个 abc i\r\n
+## abc def ghi<cleft><cleft><cdel>4<cdel>
+字	P>abc def ghi @13,0 高25
+cleft	P>abc def ghi @10,0 高25
+cleft	P>abc def ghi @6,0 高25
+cdel	P>abc def ghi @6,0 高25
+字	P>abc 4def ghi @7,0 高25
+cdel	P>abc 4def ghi @7,0 高25
+补回车	P>abc 4def ghi @0,1 高25
+读到 1 错0 14个 abc 4def ghi\r\n
+## abc<sbs><sesc>x<ch>y<cm>
+字	P>abc @5,0 高25
+sbs	P>ab @4,0 高25
+sesc	P> @2,0 高25
+字	P>x @3,0 高25
+ch	P> @2,0 高25
+字	P>y @3,0 高25
+cm	P>y @0,1 高25
+读到 1 错0 3个 y\r\n
+## abc<cw>d<cu>e<ca>f<cd>g<ca>h<cx>i<cg>j
+字	P>abc @5,0 高25
+cw	P>abc^W @7,0 高25
+字	P>abc^Wd @8,0 高25
+cu	P>abc^Wd^U @10,0 高25
+字	P>abc^Wd^Ue @11,0 高25
+ca	P>abc^Wd^Ue^A @13,0 高25
+字	P>abc^Wd^Ue^Af @14,0 高25
+cd	P>abc^Wd^Ue^Af^D @16,0 高25
+字	P>abc^Wd^Ue^Af^Dg @17,0 高25
+ca	P>abc^Wd^Ue^Af^Dg^A @19,0 高25
+字	P>abc^Wd^Ue^Af^Dg^Ah @20,0 高25
+cx	P>abc^Wd^Ue^Af^Dg^Ah^X @22,0 高25
+字	P>abc^Wd^Ue^Af^Dg^Ah^Xi @23,0 高25
+cg	P>abc^Wd^Ue^Af^Dg^Ah^Xi^G @25,0 高25
+字	P>abc^Wd^Ue^Af^Dg^Ah^Xi^Gj @26,0 高25
+补回车	P>abc^Wd^Ue^Af^Dg^Ah^Xi^Gj @0,1 高25
+读到 1 错0 19个 abc{17}d{15}e{1}f{4}g{1}h{18}i{7}j\r\n
+## ab<cw><left><left>x<del><bs>
+字	P>ab @4,0 高25
+cw	P>ab^W @6,0 高25
+left	P>ab^W @4,0 高25
+left	P>ab^W @3,0 高25
+字	P>axb^W @4,0 高25
+del	P>ax^W @4,0 高25
+bs	P>a^W @3,0 高25
+补回车	P>a^W @0,1 高25
+读到 1 错0 4个 a{17}\r\n

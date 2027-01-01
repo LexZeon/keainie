@@ -1,0 +1,40 @@
+native object
+  get 00000121 00000000 object
+  3x2 0f 96 96 copy 00000000 04294e73 98bde207 375c81a6 cbf0153a 6a8fb4d9 fe23486d
+  get 00000120 00000000 object
+  3x2 0f 96 96 copy 00000000 04294e73 98bde207 375c81a6 cbf0153a 6a8fb4d9 fe23486d
+  get 00000000 00000000 object
+  3x2 0f 96 96 copy 00000000 04294e73 98bde207 375c81a6 cbf0153a 6a8fb4d9 fe23486d
+  get 0000000c 80004002 null
+factory object
+from 10 0 00000000 object
+  00000000 format 87 alpha 0 2x2 readonly 0 dpi 50 60 bytes 16 | 01020304 05060708 | 090a0b0c 0d0e0f10
+from 10 1 00000000 object
+  00000000 format 87 alpha 0 2x2 readonly 1 dpi 50 60 bytes 16 | 01020304 05060708 | 090a0b0c 0d0e0f10
+from 0f 0 00000000 object
+  00000000 format 87 alpha 1 2x2 readonly 0 dpi 50 60 bytes 16 | 01020304 05060708 | 090a0b0c 0d0e0f10
+from 0f 1 00000000 object
+  00000000 format 87 alpha 1 2x2 readonly 1 dpi 50 60 bytes 16 | 01020304 05060708 | 090a0b0c 0d0e0f10
+from 0e 0 00000000 object
+  00000000 format 87 alpha 2 2x2 readonly 0 dpi 50 60 bytes 16 | 01020304 05060708 | 090a0b0c 0d0e0f10
+from 0e 1 00000000 object
+  00000000 format 87 alpha 2 2x2 readonly 1 dpi 50 60 bytes 16 | 01020304 05060708 | 090a0b0c 0d0e0f10
+from 0c 0 80070057 null
+from 0c 1 80070057 null
+from 08 0 00000000 object
+  00000000 format 62 alpha 2 2x2 readonly 0 dpi 50 60 bytes 6 | 0102 | 0506
+from 08 1 00000000 object
+  00000000 format 62 alpha 2 2x2 readonly 1 dpi 50 60 bytes 6 | 0102 | 0506
+from 0b 0 00000000 object
+  00000000 format 57 alpha 2 2x2 readonly 0 dpi 50 60 bytes 8 | 01020304 | 05060708
+from 0b 1 00000000 object
+  00000000 format 57 alpha 2 2x2 readonly 1 dpi 50 60 bytes 8 | 01020304 | 05060708
+from 16 0 00000000 object
+  00000000 format 12 alpha 1 2x2 readonly 0 dpi 50 60 bytes 32 | 01020304 05060708 090a0b0c 0d0e0f10 | 11000000 00000000 00000000 00000000
+from 16 1 00000000 object
+  00000000 format 12 alpha 1 2x2 readonly 1 dpi 50 60 bytes 32 | 01020304 05060708 090a0b0c 0d0e0f10 | 11000000 00000000 00000000 00000000
+from e9 0 00000000 object
+  00000000 format 30 alpha 1 2x2 readonly 0 dpi 50 60 bytes 16 | 01020304 05060708 | 090a0b0c 0d0e0f10
+from e9 1 00000000 object
+  00000000 format 30 alpha 1 2x2 readonly 1 dpi 50 60 bytes 16 | 01020304 05060708 | 090a0b0c 0d0e0f10
+end

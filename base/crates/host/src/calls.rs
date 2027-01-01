@@ -189,6 +189,7 @@ pub use clipboard::matrix::named_board_both_ways;
 mod console;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use abroad::BRANCH;
+use abroad::{EVERY_THREAD, EVERY_THREAD_SHAPE};
 #[cfg(target_arch = "x86_64")]
 pub(crate) use console::HIDDEN as HIDDEN_CONSOLE;
 mod caption;
@@ -1001,6 +1002,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtQuerySemaphore" => Self::query_semaphore,
             "NtResumeThread" => Self::resume_thread,
             "NtSuspendThread" => Self::suspend_thread,
+            "NtSuspendProcess" => |calls, a| calls.every_thread(a, true),
+            "NtResumeProcess" => |calls, a| calls.every_thread(a, false),
             "NtGetContextThread" => Self::get_context_thread,
             "NtSetContextThread" => Self::set_context_thread,
             "NtTerminateThread" => Self::terminate_thread,
@@ -1360,6 +1363,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserSetForegroundWindow" => Self::set_foreground_call,
             front::NAME => Self::front_event,
             abroad::BRANCH => Self::branch_event,
+            EVERY_THREAD => Self::every_thread_but,
             stage::NAME => Self::stage_here,
             "NtUserSetFocus" => Self::set_focus_call,
             "NtUserSetActiveWindow" => Self::set_active_window,
@@ -12585,6 +12589,48 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         if at != 0 {
             self.memory.write(at, &before.to_le_bytes());
+        }
+        Status::SUCCESS
+    }
+
+    /// 整个进程挂起、恢复：没有公开文档，照真 Windows 的答案（twenty/pausing.c）。就是每条线程的次数各加一、各减一，和
+    /// `NtSuspendThread` 记的是同一笔账；挂起以后新建的线程照跑；没挂起的恢复不变。要 PROCESS_SUSPEND_RESUME，结束了的答 C000010A
+    fn every_thread(&self, a: &Arguments, pause: bool) -> Status {
+        let process = match process::which(&self.handles, a.handle(0), process::PROCESS_SUSPEND_RESUME) {
+            Ok(process) => process,
+            Err(status) => return status,
+        };
+        use base_nt::process::Process as _;
+        let one = |thread: &Arc<base_nt::thread::Thread>| match pause {
+            true if thread.suspend() == Ok(0) && !is_this_thread(thread) => crate::suspend::stop(thread),
+            true => {}
+            false => drop(thread.resume()),
+        };
+        if let Some(process) = process {
+            if process.exit_code().is_some() {
+                return Status::PROCESS_IS_TERMINATING;
+            }
+            // 主线程还没放的，次数记在这边，那边就跳过它
+            let main = base_nt::thread::Thread::gate_of(process.id());
+            main.iter().for_each(one);
+            let values = [u64::from(pause), main.map_or(0, |main| main.id())];
+            let Some(elsewhere) = self.elsewhere.get() else { return Status::NOT_IMPLEMENTED };
+            return base_nt::remote::Parcel::pack(EVERY_THREAD_SHAPE, &values, &self.memory)
+                .and_then(|parcel| elsewhere.run(&process, EVERY_THREAD, &parcel, None))
+                .map_or_else(|status| status, |outcome| outcome.status);
+        }
+        base_nt::thread::Thread::all().iter().for_each(one);
+        Status::SUCCESS
+    }
+
+    /// 别的进程叫这里的线程都挂起（头一个参数不是 0）、都恢复，线程号是第二个参数的那条不算
+    fn every_thread_but(&self, a: &Arguments) -> Status {
+        for thread in base_nt::thread::Thread::all().iter().filter(|thread| thread.id() != a.get(1)) {
+            if a.get(0) == 0 {
+                thread.resume();
+            } else if thread.suspend() == Ok(0) {
+                crate::suspend::stop(thread);
+            }
         }
         Status::SUCCESS
     }

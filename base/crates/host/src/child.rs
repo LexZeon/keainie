@@ -575,6 +575,7 @@ pub fn create(ntdll: &Path, exe: &Path, launch: &Launch, inherited: &[BorrowedFd
             let _ = send(&mut gate, RUN, &token.map_or_else(Vec::new, |token| token.encode()));
         }),
     ));
+    thread.keep_gate();
     #[cfg(target_arch = "x86_64")]
     crate::peer::threads::know(&thread);
     {

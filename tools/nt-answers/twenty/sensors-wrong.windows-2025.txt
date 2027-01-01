@@ -1,0 +1,96 @@
+init 00000000
+Accelerometer a5e28b74 00000000
+  D -
+Accelerometer c4c4842f 00000000
+  d -1 80070057 null
+2 00000000 null
+99 80070057 null
+Accelerometer 9de218cf 00000000
+  F odd 80070490 null
+  s -1 80070490 
+2 00000000 "System.Devices.InterfaceClassGuid:="{03B52C73-BB76-463F-9524-38DE76EB700B}" AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True"
+99 80070490 
+ActivitySensor a71e0e9d 00000000
+  A -
+  S -
+  F odd 80070490 null
+Altimeter 9eb4d7c3 00000000
+  D -
+Barometer 286b270a 00000000
+  D -
+Barometer 8fc6b1e7 00000000
+  F odd 80070490 null
+  S -
+Compass 9abc97df 00000000
+  D -
+Compass 0ace0ead 00000000
+  S -
+  F odd 80070490 null
+Custom.CustomSensor 992052cf 00000000
+  g -
+  F odd 80070490 null
+Gyrometer 83b6e7c9 00000000
+  D -
+Gyrometer ef83f7a1 00000000
+  S -
+  F odd 80070490 null
+HingeAngleSensor b7b63910 00000000
+  S -
+  A -
+  P odd 00000000 operation class 00000000 "Windows.Foundation.IAsyncOperation`1<Windows.Devices.Sensors.HingeAngleSensor>" status 1 code 00000000 results 00000000 null
+  F odd 80070490 untouched
+HumanPresenceSensor 2ae89842 00000000
+  S -
+  F odd 00000000 operation class 00000000 "Windows.Foundation.IAsyncOperation`1<Windows.Devices.Sensors.HumanPresenceSensor>" status 1 code 00000000 results 00000000 null
+  A -
+HumanPresenceSensor 5de35843 00000000
+  f odd 00000000 null
+  D -
+Inclinometer f22ec551 00000000
+  D -
+Inclinometer 043f9775 00000000
+  D -
+Inclinometer bd9a4280 00000000
+  d -1 80070057 null
+2 80070057 null
+99 80070057 null
+Inclinometer e8ba96f9 00000000
+  s -1 80070490 
+2 80070490 
+99 80070490 
+  F odd 80070490 null
+LightSensor 45db8c84 00000000
+  D -
+LightSensor 0ec0a650 00000000
+  S -
+  F odd 80070490 null
+Magnetometer 853c64cc 00000000
+  D -
+Magnetometer 2c0819f0 00000000
+  S -
+  F odd 80070490 null
+OrientationSensor 10ef8712 00000000
+  D -
+OrientationSensor 59da0d0b 00000000
+  D -
+OrientationSensor d82ce920 00000000
+  d   e -
+OrientationSensor a67feb55 00000000
+  s -1 80070490 
+2 80070490 
+99 80070490 
+  t -
+  F odd 80070490 null
+Pedometer 82980a2f 00000000
+  F odd 80070490 null
+  A -
+  S -
+ProximitySensor 29186649 00000000
+  S -
+  f odd 00000000 null
+SimpleOrientationSensor 72ed066f 00000000
+  D -
+SimpleOrientationSensor 848f9c7f 00000000
+  S -
+  F odd 80070490 null
+end

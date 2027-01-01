@@ -1,0 +1,265 @@
+-- cmd /d  <  |  | echo x | 
+\r\n
+#>\r\n
+#>\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d  <     | echo x | 
+\r\n
+#>   \r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d  <   echo x | 
+\r\n
+#>  echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < echo x   | 
+\r\n
+#>echo x  \r\n
+x  \r\n
+\r\n
+#>
+code 0
+-- cmd /d  < ( | echo a | echo b | ) | 
+\r\n
+#>(\r\n
+More? echo a\r\n
+More? echo b\r\n
+More? )\r\n
+a\r\n
+b\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < if 1==1 ( | echo a | ) else ( | echo b | ) | 
+\r\n
+#>if 1==1 (\r\n
+More? echo a\r\n
+More? ) else (\r\n
+More? echo b\r\n
+More? )\r\n
+a\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < echo a ^ | b | 
+\r\n
+#>echo a ^\r\n
+More? b\r\n
+a b\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < echo off | ( | echo a | ) | 
+\r\n
+#>echo off\r\n
+(\r\n
+More? echo a\r\n
+More? )\r\n
+a\r\n
+code 0
+-- cmd /d  < set /p v=say | hello | echo %v% | 
+\r\n
+#>set /p v=say\r\n
+say\r\n
+#>
+code 0
+-- cmd /d  < pause | x | echo y | 
+\r\n
+#>pause\r\n
+Press any key to continue . . . \r\n
+\r\n
+#>\r\n
+#>echo y\r\n
+y\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < rem a | :b | echo x | 
+\r\n
+#>rem a\r\n
+\r\n
+#>:b\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < @echo x | 
+\r\n
+#>@echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < echo x
+\r\n
+#>More? 
+code 0
+-- cmd /d  < exit 4 | echo never | 
+\r\n
+#>exit 4\r\n
+code 4
+-- cmd /d  < exit /b 4 | 
+\r\n
+#>exit /b 4\r\n
+code 4
+-- cmd /d  < goto x | echo y | 
+\r\n
+#>goto x\r\n
+\r\n
+#>echo y\r\n
+y\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < echo a | echo b | 
+\r\n
+#>echo a\n
+a\r\n
+\r\n
+#>echo b\n
+b\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < no_such_thing 2>nul | echo %errorlevel% | 
+\r\n
+#>no_such_thing 2>nul\r\n
+\r\n
+#>echo %errorlevel%\r\n
+9009\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < for %a in (1 2) do echo %a | 
+\r\n
+#>for %a in (1 2) do echo %a\r\n
+\r\n
+#>echo 1 \r\n
+1\r\n
+\r\n
+#>echo 2 \r\n
+2\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < for %a in (1 2) do @echo %a | 
+\r\n
+#>for %a in (1 2) do @echo %a\r\n
+1\r\n
+2\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < off.cmd |  |  | echo x | 
+\r\n
+#>off.cmd\r\n
+in off\r\n
+\r\n
+#>\r\n
+#>\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < echo a & echo b | 
+\r\n
+#>echo a & echo b\r\n
+a \r\n
+b\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < cls | echo x | 
+\r\n
+#>cls\r\n
+<0c>\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < prompt Z$G | echo x | 
+\r\n
+#>prompt Z$G\r\n
+\r\n
+Z>echo x\r\n
+x\r\n
+\r\n
+Z>
+code 0
+-- cmd /d  < ver>nul | 
+\r\n
+#>ver>nul\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < (echo a | 
+\r\n
+#>(echo a\r\n
+More? 
+code 0
+-- cmd /d /q  <  |  | echo x | 
+\r\n
+#>#>#>x\r\n
+\r\n
+#>
+code 0
+-- cmd /d /q  <     | echo x | 
+\r\n
+#>#>x\r\n
+\r\n
+#>
+code 0
+-- cmd /d /q  <   echo x | 
+\r\n
+#>x\r\n
+\r\n
+#>
+code 0
+-- cmd /d /q  < echo x   | 
+\r\n
+#>x  \r\n
+\r\n
+#>
+code 0
+-- cmd /d /q  < ( | echo a | echo b | ) | 
+\r\n
+#>More? More? More? a\r\n
+b\r\n
+\r\n
+#>
+code 0
+-- cmd /d /q  < if 1==1 ( | echo a | ) else ( | echo b | ) | 
+\r\n
+#>More? More? More? More? a\r\n
+\r\n
+#>
+code 0
+-- cmd /d /q  < echo a ^ | b | 
+\r\n
+#>More? a b\r\n
+\r\n
+#>
+code 0
+-- cmd /d /q  < echo off | ( | echo a | ) | 
+\r\n
+#>More? More? a\r\n
+code 0
+-- cmd /d /q  < set /p v=say | hello | echo %v% | 
+\r\n
+#>say\r\n
+#>
+code 0
+end

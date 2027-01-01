@@ -1,0 +1,140 @@
+-- cmd /d  < off.cmd | echo x | 
+\r\n
+#>off.cmd\r\n
+in off\r\n
+\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < on.cmd | echo x | 
+\r\n
+#>on.cmd\r\n
+\r\n
+#>echo in on \r\n
+in on\r\n
+\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < echo off | on.cmd | echo | echo on | echo x | 
+\r\n
+#>echo off\r\n
+on.cmd\r\n
+\r\n
+#>echo in on \r\n
+in on\r\n
+echo\r\n
+ECHO is off.\r\n
+echo on\r\n
+\r\n
+#>echo x\r\n
+x\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < echo off | off.cmd | echo | 
+\r\n
+#>echo off\r\n
+off.cmd\r\n
+in off\r\n
+echo\r\n
+ECHO is off.\r\n
+code 0
+-- cmd /d  < outer.cmd | echo | 
+\r\n
+#>outer.cmd\r\n
+\r\n
+#>call off.cmd \r\n
+in off\r\n
+after\r\n
+\r\n
+#>echo\r\n
+ECHO is on.\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < outer2.cmd | echo | 
+\r\n
+#>outer2.cmd\r\n
+\r\n
+#>echo in on \r\n
+in on\r\n
+\r\n
+#>echo after \r\n
+after\r\n
+\r\n
+#>echo\r\n
+ECHO is on.\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < chain.cmd | echo | 
+\r\n
+#>chain.cmd\r\n
+in off\r\n
+\r\n
+#>echo\r\n
+ECHO is on.\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < leave.cmd | echo %errorlevel% | 
+\r\n
+#>leave.cmd\r\n
+\r\n
+#>echo %errorlevel%\r\n
+3\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < eof.cmd | echo | 
+\r\n
+#>eof.cmd\r\n
+\r\n
+#>echo\r\n
+ECHO is on.\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < sub.cmd | echo | 
+\r\n
+#>sub.cmd\r\n
+\r\n
+#>call :s \r\n
+in s\r\n
+back\r\n
+\r\n
+#>echo\r\n
+ECHO is on.\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < say.cmd | 
+\r\n
+#>say.cmd\r\n
+ECHO is on.\r\n
+\r\n
+#>
+code 0
+-- cmd /d  < echo off | say.cmd | bare.cmd | 
+\r\n
+#>echo off\r\n
+say.cmd\r\n
+ECHO is off.\r\n
+bare.cmd\r\n
+plain\r\n
+code 0
+-- cmd /d  < bare.cmd | 
+\r\n
+#>bare.cmd\r\n
+\r\n
+#>echo plain \r\n
+plain\r\n
+\r\n
+#>
+code 0
+end

@@ -1,0 +1,23 @@
+iid 2c70ef8d
+iid 00000038
+iid 05f9430c
+lookup 8000000b null
+remove 8000000b
+insert 00000000 0
+replace 00000000 1
+empty name 00000000 0
+nothing 00000000 0
+size 00000000 4
+has other case 00000000 0
+lookup 00000000 same 1
+first 00000000 "Windows.Foundation.Collections.IIterator`1<Windows.Foundation.Collections.IKeyValuePair`2<String, Windows.Graphics.Imaging.BitmapTypedValue>>"
+  has 1 current 00000000 object "Windows.Foundation.Collections.IKeyValuePair`2<String, Windows.Graphics.Imaging.BitmapTypedValue>" "" b move 00000000 1
+  has 1 current 00000000 object "Windows.Foundation.Collections.IKeyValuePair`2<String, Windows.Graphics.Imaging.BitmapTypedValue>" "nil" null move 00000000 1
+  has 1 current 00000000 object "Windows.Foundation.Collections.IKeyValuePair`2<String, Windows.Graphics.Imaging.BitmapTypedValue>" "one" b move 00000000 1
+  has 1 current 00000000 object "Windows.Foundation.Collections.IKeyValuePair`2<String, Windows.Graphics.Imaging.BitmapTypedValue>" "Two" a move 00000000 0
+  has 0 current 8000000b null move 8000000b 0
+view 00000000 object "Windows.Foundation.Collections.IMapView`2<String, Windows.Graphics.Imaging.BitmapTypedValue>" size 4
+clear 00000000
+size 0
+an iterator afterwards 00000000 1
+end

@@ -1,0 +1,620 @@
+From: Keainie contributors
+Subject: [PATCH] shell32：要得到文件的缩略图和图标
+
+IShellItemImageFactory::GetImage 以前给一张一个点大、空的图，启动器、文件管理一类的软件里图标全是空白。
+照真 Windows 2022、2025 和 32 位的答案写：图片按长的那一边缩进去，不放大；SIIGBF 各标志怎么裁、怎么放、
+什么时候退回图标、错误号；照片按拍摄方向转正；不是图片的给图标，图标没有那么大的放在正中间。
+BHID_ThumbnailHandler 给图片一个 IThumbnailProvider。
+答案在 tools/nt-answers/twenty/fileimage.c。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/shell32/Makefile.in
++++ b/dlls/shell32/Makefile.in
+@@ -2,7 +2,7 @@
+ MODULE    = shell32.dll
+ IMPORTLIB = shell32
+ IMPORTS   = uuid shlwapi user32 gdi32 advapi32
+-DELAYIMPORTS = ole32 oleaut32 shdocvw version comctl32 comdlg32 gdiplus
++DELAYIMPORTS = ole32 oleaut32 shdocvw version comctl32 comdlg32 gdiplus windowscodecs
+ 
+ SOURCES = \
+ 	appbar.c \
+@@ -24,6 +24,7 @@
+ 	enumobjects.c \
+ 	folders.c \
+ 	iconcache.c \
++	itemimage.c \
+ 	new_menu.c \
+ 	pidl.c \
+ 	recyclebin.c \
+--- /dev/null
++++ b/dlls/shell32/itemimage.c
+@@ -0,0 +1,535 @@
++/*
++ * Pictures and icons of shell items
++ *
++ * Copyright 2027 LexZeon
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* The sizes, the flags and the errors follow answers from Windows 10 and 11
++ * (tools/nt-answers/twenty/fileimage.c). */
++
++#include <stdarg.h>
++
++#define COBJMACROS
++#include "windef.h"
++#include "winbase.h"
++#include "wingdi.h"
++#include "winuser.h"
++#include "winreg.h"
++#include "shlobj.h"
++#include "shlwapi.h"
++#include "commoncontrols.h"
++#include "wincodec.h"
++#include "wine/debug.h"
++
++#include "shell32_main.h"
++#include "initguid.h"
++#include "thumbcache.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(shell);
++
++#define NO_THUMBNAIL ((HRESULT)0x8004b200) /* WTS_E_FAILEDEXTRACTION */
++
++/* the sizes that thumbnails are kept in */
++static int kept_size( int side )
++{
++    static const int sizes[] = { 16, 32, 48, 96, 256, 768, 1280, 1920, 2560 };
++    unsigned int i;
++
++    for (i = 0; i < ARRAY_SIZE(sizes); i++) if (side <= sizes[i]) return sizes[i];
++    return side;
++}
++
++static HBITMAP new_picture( int width, int height, DWORD **bits )
++{
++    BITMAPINFO info = {{ sizeof(info.bmiHeader), width, -height, 1, 32, BI_RGB }}; /* the top row first */
++
++    return CreateDIBSection( NULL, &info, DIB_RGB_COLORS, (void **)bits, NULL, 0 );
++}
++
++static BOOL decodes( IWICImagingFactory *factory, const WCHAR *ext )
++{
++    IEnumUnknown *all;
++    IUnknown *one;
++    BOOL found = FALSE;
++
++    if (!*ext || FAILED(IWICImagingFactory_CreateComponentEnumerator( factory, WICDecoder,
++                                                                      WICComponentEnumerateDefault, &all )))
++        return FALSE;
++    while (!found && IEnumUnknown_Next( all, 1, &one, NULL ) == S_OK)
++    {
++        IWICBitmapDecoderInfo *info;
++
++        if (SUCCEEDED(IUnknown_QueryInterface( one, &IID_IWICBitmapDecoderInfo, (void **)&info )))
++        {
++            WCHAR list[256], *p;
++            UINT len;
++
++            if (SUCCEEDED(IWICBitmapDecoderInfo_GetFileExtensions( info, ARRAY_SIZE(list), list, &len )))
++            {
++                size_t n = lstrlenW( ext );
++
++                for (p = list; (p = StrStrIW( p, ext )); p += n)
++                    if ((found = !p[n] || p[n] == ',')) break;
++            }
++            IWICBitmapDecoderInfo_Release( info );
++        }
++        IUnknown_Release( one );
++    }
++    IEnumUnknown_Release( all );
++    return found;
++}
++
++/* photographs say which way the camera was held */
++static void turn_upright( IWICImagingFactory *factory, IWICBitmapFrameDecode *frame, IWICBitmapSource **source )
++{
++    static const WICBitmapTransformOptions turns[] =
++    {
++        WICBitmapTransformRotate0, WICBitmapTransformRotate0, WICBitmapTransformFlipHorizontal,
++        WICBitmapTransformRotate180, WICBitmapTransformFlipVertical,
++        WICBitmapTransformRotate270 | WICBitmapTransformFlipHorizontal, WICBitmapTransformRotate90,
++        WICBitmapTransformRotate90 | WICBitmapTransformFlipHorizontal, WICBitmapTransformRotate270,
++    };
++    static const WCHAR *const names[] = { L"/app1/ifd/{ushort=274}", L"/ifd/{ushort=274}" };
++    IWICMetadataQueryReader *reader;
++    IWICBitmapFlipRotator *turned;
++    IWICBitmap *whole;
++    UINT way = 0;
++    unsigned int i;
++
++    if (FAILED(IWICBitmapFrameDecode_GetMetadataQueryReader( frame, &reader ))) return;
++    for (i = 0; i < ARRAY_SIZE(names) && !way; i++)
++    {
++        PROPVARIANT value;
++
++        PropVariantInit( &value );
++        if (SUCCEEDED(IWICMetadataQueryReader_GetMetadataByName( reader, names[i], &value )) && value.vt == VT_UI2)
++            way = value.uiVal;
++        PropVariantClear( &value );
++    }
++    IWICMetadataQueryReader_Release( reader );
++    if (way < 2 || way >= ARRAY_SIZE(turns)) return;
++
++    /* turning asks for the rows in an odd order, have them all at hand */
++    if (FAILED(IWICImagingFactory_CreateBitmapFromSource( factory, *source, WICBitmapCacheOnLoad, &whole ))) return;
++    if (SUCCEEDED(IWICImagingFactory_CreateBitmapFlipRotator( factory, &turned )))
++    {
++        if (SUCCEEDED(IWICBitmapFlipRotator_Initialize( turned, (IWICBitmapSource *)whole, turns[way] )))
++        {
++            IWICBitmapSource_Release( *source );
++            *source = (IWICBitmapSource *)turned;
++        }
++        else IWICBitmapFlipRotator_Release( turned );
++    }
++    IWICBitmap_Release( whole );
++}
++
++/* an icon file has several frames, take the one that fits best */
++static UINT choose_frame( IWICBitmapDecoder *decoder, int side )
++{
++    UINT count, i, best = 0, best_size = 0, width, height;
++    GUID format;
++
++    if (FAILED(IWICBitmapDecoder_GetContainerFormat( decoder, &format )) ||
++        !IsEqualGUID( &format, &GUID_ContainerFormatIco ) ||
++        FAILED(IWICBitmapDecoder_GetFrameCount( decoder, &count )))
++        return 0;
++    for (i = 0; i < count; i++)
++    {
++        IWICBitmapFrameDecode *frame;
++
++        if (FAILED(IWICBitmapDecoder_GetFrame( decoder, i, &frame ))) continue;
++        if (SUCCEEDED(IWICBitmapFrameDecode_GetSize( frame, &width, &height )) &&
++            (best_size < side ? width > best_size : width >= side && width < best_size))
++        {
++            best = i;
++            best_size = width;
++        }
++        IWICBitmapFrameDecode_Release( frame );
++    }
++    return best;
++}
++
++/* the picture at its own size, upright, with straight alpha */
++static HRESULT open_picture( const WCHAR *path, int side, IWICImagingFactory **factory, IWICBitmapSource **source )
++{
++    IWICBitmapFrameDecode *frame = NULL;
++    IWICBitmapDecoder *decoder = NULL;
++    HRESULT hr;
++
++    *source = NULL;
++    if (FAILED(hr = CoCreateInstance( &CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER,
++                                      &IID_IWICImagingFactory, (void **)factory )))
++        return hr;
++    if (!decodes( *factory, PathFindExtensionW( path ))) hr = E_NOTIMPL;
++    else hr = IWICImagingFactory_CreateDecoderFromFilename( *factory, path, NULL, GENERIC_READ,
++                                                            WICDecodeMetadataCacheOnDemand, &decoder );
++    if (SUCCEEDED(hr)) hr = IWICBitmapDecoder_GetFrame( decoder, choose_frame( decoder, side ), &frame );
++    if (SUCCEEDED(hr)) hr = WICConvertBitmapSource( &GUID_WICPixelFormat32bppBGRA, (IWICBitmapSource *)frame, source );
++    if (SUCCEEDED(hr)) turn_upright( *factory, frame, source );
++    if (frame) IWICBitmapFrameDecode_Release( frame );
++    if (decoder) IWICBitmapDecoder_Release( decoder );
++    if (FAILED(hr)) IWICImagingFactory_Release( *factory );
++    return hr;
++}
++
++/* cut a piece out of the picture and make it the given size */
++static HRESULT fit_picture( IWICImagingFactory *factory, IWICBitmapSource *source, const WICRect *piece,
++                            int width, int height, HBITMAP *bitmap )
++{
++    IWICBitmapClipper *clipper = NULL;
++    IWICBitmapScaler *scaler = NULL;
++    DWORD *bits;
++    HRESULT hr;
++
++    if (SUCCEEDED(hr = IWICImagingFactory_CreateBitmapClipper( factory, &clipper )))
++        hr = IWICBitmapClipper_Initialize( clipper, source, piece );
++    if (SUCCEEDED(hr) && SUCCEEDED(hr = IWICImagingFactory_CreateBitmapScaler( factory, &scaler )))
++        hr = IWICBitmapScaler_Initialize( scaler, (IWICBitmapSource *)clipper, width, height,
++                                          WICBitmapInterpolationModeFant );
++    if (SUCCEEDED(hr))
++    {
++        if (!(*bitmap = new_picture( width, height, &bits ))) hr = E_OUTOFMEMORY;
++        else if (FAILED(hr = IWICBitmapScaler_CopyPixels( scaler, NULL, width * 4, width * height * 4, (BYTE *)bits )))
++        {
++            DeleteObject( *bitmap );
++            *bitmap = NULL;
++        }
++    }
++    if (scaler) IWICBitmapScaler_Release( scaler );
++    if (clipper) IWICBitmapClipper_Release( clipper );
++    return hr;
++}
++
++static int share( int side, int part, int whole )
++{
++    return max( 1, MulDiv( side, part, whole ));
++}
++
++static HRESULT get_thumbnail( const WCHAR *path, int side, SIIGBF flags, HBITMAP *bitmap )
++{
++    int width, height, want = flags & SIIGBF_BIGGERSIZEOK ? kept_size( side ) : side;
++    IWICImagingFactory *factory;
++    IWICBitmapSource *source;
++    WICRect piece = { 0 };
++    HRESULT hr;
++
++    if (FAILED(hr = open_picture( path, want, &factory, &source ))) return hr;
++    if (SUCCEEDED(hr = IWICBitmapSource_GetSize( source, (UINT *)&piece.Width, (UINT *)&piece.Height )))
++    {
++        int longest = max( piece.Width, piece.Height );
++
++        if (flags & (SIIGBF_CROPTOSQUARE | SIIGBF_WIDETHUMBNAILS))
++        {
++            int across = flags & SIIGBF_CROPTOSQUARE ? 1 : 16, down = flags & SIIGBF_CROPTOSQUARE ? 1 : 11;
++            WICRect all = piece;
++
++            if ((LONGLONG)all.Width * down > (LONGLONG)all.Height * across)
++                piece.Width = (all.Height * across + down - 1) / down;
++            else
++                piece.Height = max( 1, all.Width * down / across );
++            /* people are more often in the upper part */
++            piece.X = (all.Width - piece.Width) / 2;
++            piece.Y = (all.Height - piece.Height) / 3;
++            width = side;
++            height = ((LONGLONG)side * piece.Height + piece.Width - 1) / piece.Width;
++        }
++        else
++        {
++            /* other sizes are made from the next larger one that is kept, and its rounding shows */
++            int kept = min( kept_size( want ), longest );
++
++            width = share( kept, piece.Width, longest );
++            height = share( kept, piece.Height, longest );
++            if (want > longest) want = flags & SIIGBF_SCALEUP ? max( longest, side ) : longest;
++            if (want != kept)
++            {
++                width = share( want, width, kept );
++                height = share( want, height, kept );
++            }
++        }
++        hr = fit_picture( factory, source, &piece, width, height, bitmap );
++    }
++    IWICBitmapSource_Release( source );
++    IWICImagingFactory_Release( factory );
++    return hr;
++}
++
++static BOOL CALLBACK count_group( HMODULE module, const WCHAR *type, WCHAR *name, LONG_PTR param )
++{
++    int *left = (int *)param;
++    HRSRC found;
++    const WORD *dir;
++    int i;
++
++    if (*left < -1 ? !IS_INTRESOURCE(name) || LOWORD(name) != -*left : (*left)-- > 0) return TRUE;
++    *left = 0;
++    if ((found = FindResourceW( module, name, type )) && (dir = LockResource( LoadResource( module, found ))))
++        for (i = 0; i < dir[2]; i++)
++        {
++            int size = *((const BYTE *)dir + 6 + i * 14);
++            *left = max( *left, size ? size : 256 );
++        }
++    *left |= 0x10000;
++    return FALSE;
++}
++
++/* how large the largest picture of an icon is */
++static int largest_icon( const WCHAR *path, int index )
++{
++    BYTE head[6 + 64 * 16];
++    DWORD got = 0, i;
++    int size = 0;
++    HMODULE module;
++    HANDLE file;
++
++    file = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
++                        OPEN_EXISTING, 0, NULL );
++    if (file == INVALID_HANDLE_VALUE) return 256;
++    ReadFile( file, head, sizeof(head), &got, NULL );
++    CloseHandle( file );
++    if (got >= 6 && !head[0] && !head[1] && head[2] == 1 && !head[3])
++    {
++        for (i = 0; i < *(WORD *)(head + 4) && 6 + i * 16 < got; i++)
++            size = max( size, head[6 + i * 16] ? head[6 + i * 16] : 256 );
++        return size ? size : 256;
++    }
++    if (!(module = LoadLibraryExW( path, NULL, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE ))) return 256;
++    size = index;
++    EnumResourceNamesW( module, (WCHAR *)RT_GROUP_ICON, count_group, (LONG_PTR)&size );
++    FreeLibrary( module );
++    return size & 0x10000 && size > 0 && (size & 0xffff) ? size & 0xffff : 256;
++}
++
++static HICON load_icon( const ITEMIDLIST *pidl, int side, int *drawn )
++{
++    const ITEMIDLIST *child;
++    IExtractIconW *extract;
++    WCHAR location[MAX_PATH];
++    IShellFolder *parent;
++    HICON icon = NULL;
++    SHFILEINFOW info;
++    IImageList *list;
++    int index;
++    UINT flags = 0;
++
++    *drawn = side;
++    if (pidl->mkid.cb && SUCCEEDED(SHBindToParent( pidl, &IID_IShellFolder, (void **)&parent, &child )))
++    {
++        if (SUCCEEDED(IShellFolder_GetUIObjectOf( parent, NULL, 1, &child, &IID_IExtractIconW, NULL, (void **)&extract )))
++        {
++            if (IExtractIconW_GetIconLocation( extract, GIL_FORSHELL, location, ARRAY_SIZE(location), &index, &flags ) == S_OK &&
++                !(flags & GIL_NOTFILENAME))
++            {
++                if (side > 48)
++                {
++                    int largest = largest_icon( location, index );
++                    if (largest <= 48) *drawn = largest;
++                }
++                if (PrivateExtractIconsW( location, index, *drawn, *drawn, &icon, NULL, 1, 0 ) != 1) icon = NULL;
++            }
++            IExtractIconW_Release( extract );
++        }
++        IShellFolder_Release( parent );
++    }
++    if (icon) return icon;
++
++    *drawn = side;
++    if (!SHGetFileInfoW( (const WCHAR *)pidl, 0, &info, sizeof(info), SHGFI_PIDL | SHGFI_SYSICONINDEX )) return NULL;
++    if (FAILED(SHGetImageList( side <= 16 ? SHIL_SMALL : side <= 32 ? SHIL_LARGE : side <= 48 ? SHIL_EXTRALARGE : SHIL_JUMBO,
++                               &IID_IImageList, (void **)&list )))
++        return NULL;
++    if (SUCCEEDED(IImageList_GetIcon( list, info.iIcon, ILD_TRANSPARENT, &icon )))
++    {
++        HICON sized = CopyImage( icon, IMAGE_ICON, side, side, 0 );
++
++        if (sized)
++        {
++            DestroyIcon( icon );
++            icon = sized;
++        }
++    }
++    IImageList_Release( list );
++    return icon;
++}
++
++static HRESULT get_icon( const ITEMIDLIST *pidl, int side, HBITMAP *bitmap )
++{
++    BITMAPINFO info = {{ sizeof(info.bmiHeader) }};
++    DWORD *bits, *colour = NULL, *mask = NULL;
++    int drawn, offset, x, y;
++    HRESULT hr = E_FAIL;
++    ICONINFO parts;
++    HICON icon;
++    HDC dc;
++
++    if (!(icon = load_icon( pidl, side, &drawn ))) return E_FAIL;
++    if (!GetIconInfo( icon, &parts ))
++    {
++        DestroyIcon( icon );
++        return E_FAIL;
++    }
++    info.bmiHeader.biWidth = drawn;
++    info.bmiHeader.biHeight = -drawn;
++    info.bmiHeader.biPlanes = 1;
++    info.bmiHeader.biBitCount = 32;
++    dc = GetDC( NULL );
++    if (parts.hbmColor && (colour = calloc( drawn * drawn, 4 )) && (mask = calloc( drawn * drawn, 4 )) &&
++        GetDIBits( dc, parts.hbmColor, 0, drawn, colour, &info, DIB_RGB_COLORS ) &&
++        GetDIBits( dc, parts.hbmMask, 0, drawn, mask, &info, DIB_RGB_COLORS ))
++    {
++        BOOL has_alpha = FALSE;
++
++        for (x = 0; x < drawn * drawn && !has_alpha; x++) has_alpha = colour[x] >> 24 != 0;
++        if (!has_alpha)
++            for (x = 0; x < drawn * drawn; x++) colour[x] = mask[x] & 0xffffff ? 0 : colour[x] | 0xff000000;
++        if ((*bitmap = new_picture( side, side, &bits )))
++        {
++            offset = (side - drawn) / 2;
++            for (y = 0; y < drawn; y++) memcpy( bits + (y + offset) * side + offset, colour + y * drawn, drawn * 4 );
++            hr = S_OK;
++        }
++        else hr = E_OUTOFMEMORY;
++    }
++    ReleaseDC( NULL, dc );
++    free( colour );
++    free( mask );
++    DeleteObject( parts.hbmColor );
++    DeleteObject( parts.hbmMask );
++    DestroyIcon( icon );
++    return hr;
++}
++
++static BOOL icons_only(void)
++{
++    DWORD value = 0, size = sizeof(value);
++
++    RegGetValueW( HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
++                  L"IconsOnly", RRF_RT_REG_DWORD, NULL, &value, &size );
++    return value != 0;
++}
++
++HRESULT get_item_image( const ITEMIDLIST *pidl, SIZE size, SIIGBF flags, HBITMAP *bitmap )
++{
++    WCHAR path[MAX_PATH];
++    int side = max( size.cx, size.cy );
++
++    *bitmap = NULL;
++    if (side <= 0) return E_INVALIDARG;
++    if ((flags & SIIGBF_ICONONLY) && (flags & SIIGBF_THUMBNAILONLY)) return E_PENDING;
++
++    if (!(flags & (SIIGBF_ICONONLY | SIIGBF_MEMORYONLY)) && ((flags & SIIGBF_THUMBNAILONLY) || !icons_only()) &&
++        SHGetPathFromIDListW( pidl, path ) && !PathIsDirectoryW( path ) &&
++        SUCCEEDED(get_thumbnail( path, side, flags, bitmap )))
++        return S_OK;
++    if (flags & SIIGBF_THUMBNAILONLY) return NO_THUMBNAIL;
++    if (size.cx <= 0) return E_INVALIDARG;
++    return get_icon( pidl, size.cx, bitmap );
++}
++
++struct thumbnail_provider
++{
++    IThumbnailProvider IThumbnailProvider_iface;
++    LONG ref;
++    WCHAR path[1];
++};
++
++static struct thumbnail_provider *impl_from_IThumbnailProvider( IThumbnailProvider *iface )
++{
++    return CONTAINING_RECORD( iface, struct thumbnail_provider, IThumbnailProvider_iface );
++}
++
++static HRESULT WINAPI provider_QueryInterface( IThumbnailProvider *iface, REFIID iid, void **out )
++{
++    *out = NULL;
++    if (!IsEqualIID( iid, &IID_IUnknown ) && !IsEqualIID( iid, &IID_IThumbnailProvider )) return E_NOINTERFACE;
++    IThumbnailProvider_AddRef( iface );
++    *out = iface;
++    return S_OK;
++}
++
++static ULONG WINAPI provider_AddRef( IThumbnailProvider *iface )
++{
++    return InterlockedIncrement( &impl_from_IThumbnailProvider( iface )->ref );
++}
++
++static ULONG WINAPI provider_Release( IThumbnailProvider *iface )
++{
++    struct thumbnail_provider *provider = impl_from_IThumbnailProvider( iface );
++    ULONG ref = InterlockedDecrement( &provider->ref );
++
++    if (!ref) free( provider );
++    return ref;
++}
++
++static HRESULT WINAPI provider_GetThumbnail( IThumbnailProvider *iface, UINT side, HBITMAP *bitmap, WTS_ALPHATYPE *alpha )
++{
++    struct thumbnail_provider *provider = impl_from_IThumbnailProvider( iface );
++    HRESULT hr;
++    DIBSECTION dib;
++
++    TRACE( "%s %u %p %p\n", debugstr_w(provider->path), side, bitmap, alpha );
++
++    if (!bitmap || !alpha) return E_INVALIDARG;
++    *bitmap = NULL;
++    *alpha = WTSAT_UNKNOWN;
++    if (FAILED(hr = get_thumbnail( provider->path, side, 0, bitmap ))) return hr;
++    *alpha = WTSAT_RGB;
++    if (GetObjectW( *bitmap, sizeof(dib), &dib ) == sizeof(dib))
++    {
++        const DWORD *bits = dib.dsBm.bmBits;
++        int i;
++
++        for (i = 0; i < dib.dsBm.bmWidth * dib.dsBm.bmHeight; i++)
++            if (bits[i] >> 24 != 0xff)
++            {
++                *alpha = WTSAT_ARGB;
++                break;
++            }
++    }
++    return S_OK;
++}
++
++static const IThumbnailProviderVtbl provider_vtbl =
++{
++    provider_QueryInterface,
++    provider_AddRef,
++    provider_Release,
++    provider_GetThumbnail,
++};
++
++HRESULT bind_thumbnail_handler( const ITEMIDLIST *pidl, REFIID iid, void **out )
++{
++    struct thumbnail_provider *provider;
++    IWICImagingFactory *factory;
++    IWICBitmapSource *source;
++    WCHAR path[MAX_PATH];
++    HRESULT hr;
++
++    if (!SHGetPathFromIDListW( pidl, path )) return E_NOTIMPL;
++    if (PathIsDirectoryW( path )) return E_NOINTERFACE;
++    if (FAILED(hr = open_picture( path, 256, &factory, &source ))) return hr;
++    IWICBitmapSource_Release( source );
++    IWICImagingFactory_Release( factory );
++
++    if (!(provider = malloc( offsetof( struct thumbnail_provider, path[lstrlenW( path ) + 1] )))) return E_OUTOFMEMORY;
++    provider->IThumbnailProvider_iface.lpVtbl = &provider_vtbl;
++    provider->ref = 1;
++    lstrcpyW( provider->path, path );
++    hr = IThumbnailProvider_QueryInterface( &provider->IThumbnailProvider_iface, iid, out );
++    IThumbnailProvider_Release( &provider->IThumbnailProvider_iface );
++    return hr;
++}
+--- a/dlls/shell32/shell32_main.h
++++ b/dlls/shell32/shell32_main.h
+@@ -279,4 +279,7 @@
+ 
+ WCHAR *shell_get_resource_string(UINT id);
+ 
++HRESULT get_item_image(const ITEMIDLIST *pidl, SIZE size, SIIGBF flags, HBITMAP *bitmap);
++HRESULT bind_thumbnail_handler(const ITEMIDLIST *pidl, REFIID iid, void **out);
++
+ #endif
+--- a/dlls/shell32/shellitem.c
++++ b/dlls/shell32/shellitem.c
+@@ -235,6 +235,10 @@
+     {
+         return ShellItem_BindToHandler(&This->IShellItem2_iface, pbc, &BHID_SFUIObject,
+                                        &IID_IDataObject, ppvOut);
++    }
++    else if (IsEqualGUID(rbhid, &BHID_ThumbnailHandler))
++    {
++        return bind_thumbnail_handler(This->pidl, riid, ppvOut);
+     }
+ 
+     FIXME("Unsupported BHID %s.\n", debugstr_guid(rbhid));
+@@ -567,26 +571,11 @@
+     SIZE size, SIIGBF flags, HBITMAP *phbm)
+ {
+     struct shell_item *This = impl_from_IShellItemImageFactory(iface);
+-    static const BITMAPINFOHEADER dummy_bmi_header = {
+-        .biSize = sizeof(dummy_bmi_header),
+-        .biWidth = 1,
+-        .biHeight = 1,
+-        .biPlanes = 1,
+-        .biBitCount = 32,
+-        .biCompression = BI_RGB
+-    };
+-    static int once;
+ 
+-    if (!once++)
+-        FIXME("%p ({%lu, %lu} %d %p): stub\n", This, size.cx, size.cy, flags, phbm);
++    TRACE("%p, {%ld, %ld}, %#x, %p\n", iface, size.cx, size.cy, flags, phbm);
+ 
+-    if (!(*phbm = CreateDIBSection(NULL, (const BITMAPINFO *)&dummy_bmi_header,
+-                                   DIB_RGB_COLORS, NULL, NULL, 0)))
+-    {
+-        return E_OUTOFMEMORY;
+-    }
+-
+-    return S_OK;
++    if (!phbm) return E_POINTER;
++    return get_item_image(This->pidl, size, flags, phbm);
+ }
+ 
+ static const IShellItemImageFactoryVtbl ShellItem_IShellItemImageFactory_Vtbl = {

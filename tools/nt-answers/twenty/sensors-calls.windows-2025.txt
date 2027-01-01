@@ -1,0 +1,93 @@
+init 00000000
+Accelerometer a5e28b74 00000000
+  D 00000000 null
+Accelerometer c4c4842f 00000000
+  d 0 00000000 null
+1 00000000 null
+Accelerometer 9de218cf 00000000
+  F empty 80070057 null
+  s 0 00000000 "System.Devices.InterfaceClassGuid:="{C2FB0F5F-E2D2-4C78-BCD0-352A9582819D}" AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True"
+1 00000000 "System.Devices.InterfaceClassGuid:="{038B0283-97B4-41C8-BC24-5FF1AA48FEC7}" AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True"
+ActivitySensor a71e0e9d 00000000
+  A 00000000 operation class 00000000 "Windows.Devices.Sensors.Activity.ActivitySensorAsyncOperation" status 1 code 00000000 results 00000000 null
+  S 00000000 "System.Devices.InterfaceClassGuid:="{9d9e0118-1807-4f2e-96e4-2ce57142e196}" AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True"
+  F empty 80070057 null
+Altimeter 9eb4d7c3 00000000
+  D 00000000 null
+Barometer 286b270a 00000000
+  D 00000000 null
+Barometer 8fc6b1e7 00000000
+  F empty 80070057 null
+  S 00000000 "System.Devices.InterfaceClassGuid:="{0E903829-FF8A-4A93-97DF-3DCBDE402288}" AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True"
+Compass 9abc97df 00000000
+  D 00000000 null
+Compass 0ace0ead 00000000
+  S 00000000 "System.Devices.InterfaceClassGuid:="{CDB5D8F7-3CFD-41C8-8542-CCE622CF5D6E}" AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True"
+  F empty 80070057 null
+Custom.CustomSensor 992052cf 00000000
+  g 00000000 "System.Devices.InterfaceClassGuid:="{12345678-1234-1234-1234-123456789ABC}" AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True"
+  F empty 80070490 null
+Gyrometer 83b6e7c9 00000000
+  D 00000000 null
+Gyrometer ef83f7a1 00000000
+  S 00000000 "System.Devices.InterfaceClassGuid:="{09485F5A-759E-42C2-BD4B-A349B75C8643}" AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True"
+  F empty 80070057 null
+HingeAngleSensor b7b63910 00000000
+  S 00000000 "System.Devices.InterfaceClassGuid:="{82358065-F4C4-4DA1-B272-13C23332A207}" AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True"
+  A 00000000 operation class 00000000 "Windows.Foundation.IAsyncOperation`1<Windows.Devices.Sensors.HingeAngleSensor>" status 1 code 00000000 results 00000000 null
+  P empty 00000000 operation class 00000000 "Windows.Foundation.IAsyncOperation`1<Windows.Devices.Sensors.HingeAngleSensor>" status 1 code 00000000 results 00000000 null
+  F empty 80070057 untouched
+HumanPresenceSensor 2ae89842 00000000
+  S 00000000 "System.Devices.InterfaceClassGuid:="{5220DAE9-3179-4430-9F90-06266D2A34DE}" AND System.DeviceInterface.Sensors.SensorCategory:="{CA19690F-A2C7-477D-A99E-99EC6E2B5648}" AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True"
+  F empty 00000000 operation class 00000000 "Windows.Foundation.IAsyncOperation`1<Windows.Devices.Sensors.HumanPresenceSensor>" status 3 code 80070057 results 80070057 null
+  A 00000000 operation class 00000000 "Windows.Foundation.IAsyncOperation`1<Windows.Devices.Sensors.HumanPresenceSensor>" status 1 code 00000000 results 00000000 null
+HumanPresenceSensor 5de35843 00000000
+  f empty 80070057 null
+  D 00000000 null
+Inclinometer f22ec551 00000000
+  D 00000000 null
+Inclinometer 043f9775 00000000
+  D 00000000 null
+Inclinometer bd9a4280 00000000
+  d 0 00000000 null
+1 00000000 null
+Inclinometer e8ba96f9 00000000
+  s 0 00000000 "System.Devices.InterfaceClassGuid:="{CDB5D8F7-3CFD-41C8-8542-CCE622CF5D6E}" AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True"
+1 00000000 "System.Devices.InterfaceClassGuid:="{40993B51-4706-44DC-98D5-C920C037FFAB}" AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True"
+  F empty 80070057 null
+LightSensor 45db8c84 00000000
+  D 00000000 null
+LightSensor 0ec0a650 00000000
+  S 00000000 "System.Devices.InterfaceClassGuid:="{97F115C8-599A-4153-8894-D2D12899918A}" AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True"
+  F empty 80070057 null
+Magnetometer 853c64cc 00000000
+  D 00000000 null
+Magnetometer 2c0819f0 00000000
+  S 00000000 "System.Devices.InterfaceClassGuid:="{55E5EFFB-15C7-40df-8698-A84B7C863C53}" AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True"
+  F empty 80070057 null
+OrientationSensor 10ef8712 00000000
+  D 00000000 null
+OrientationSensor 59da0d0b 00000000
+  D 00000000 null
+OrientationSensor d82ce920 00000000
+  d 0 00000000 null
+1 00000000 null
+  e 00000000 null
+OrientationSensor a67feb55 00000000
+  s 0 00000000 "System.Devices.InterfaceClassGuid:="{CDB5D8F7-3CFD-41C8-8542-CCE622CF5D6E}" AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True"
+1 00000000 "System.Devices.InterfaceClassGuid:="{40993B51-4706-44DC-98D5-C920C037FFAB}" AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True"
+  t 00000000 "System.Devices.InterfaceClassGuid:="{CDB5D8F7-3CFD-41C8-8542-CCE622CF5D6E}" AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True"
+  F empty 80070057 null
+Pedometer 82980a2f 00000000
+  F empty 80070057 null
+  A 00000000 operation class 00000000 "Windows.Devices.Sensors.Activity.PedometerAsyncOperation" status 1 code 00000000 results 00000000 null
+  S 00000000 "System.Devices.InterfaceClassGuid:="{B19F89AF-E3EB-444B-8DEA-202575A71599}" AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True"
+ProximitySensor 29186649 00000000
+  S 00000000 "System.Devices.InterfaceClassGuid:="{5220DAE9-3179-4430-9F90-06266D2A34DE}" AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True"
+  f empty 80070057 null
+SimpleOrientationSensor 72ed066f 00000000
+  D 00000000 null
+SimpleOrientationSensor 848f9c7f 00000000
+  S 00000000 "System.Devices.InterfaceClassGuid:="{86A19291-0482-402C-BF4C-ADDAC52B1C39}" AND System.DeviceInterface.Sensors.PersistentUniqueId:="{5298b528-05e7-466c-bb1d-3a03862756c9}" AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True"
+  F empty 80070057 null
+end

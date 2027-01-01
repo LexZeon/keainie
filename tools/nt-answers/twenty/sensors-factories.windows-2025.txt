@@ -1,0 +1,34 @@
+init 00000000
+Accelerometer factory 00000000 class 8000000e "" (slot 6 fails) agile 00000000
+  activate 80004001
+ActivitySensor factory 00000000 class 8000000e "" (slot 6 fails) agile 00000000
+  activate 80004001
+Altimeter factory 00000000 class 8000000e "" (slot 6 fails) agile 00000000
+  activate 80004001
+Barometer factory 00000000 class 8000000e "" (slot 6 fails) agile 00000000
+  activate 80004001
+Compass factory 00000000 class 8000000e "" (slot 6 fails) agile 00000000
+  activate 80004001
+Custom.CustomSensor factory 00000000 class 8000000e "" (slot 6 fails) agile 00000000
+  activate 80004001
+Gyrometer factory 00000000 class 8000000e "" (slot 6 fails) agile 00000000
+  activate 80004001
+HingeAngleSensor factory 00000000 class 8000000e "" (slot 6 fails) agile 00000000
+  activate 80004001
+HumanPresenceSensor factory 00000000 class 8000000e "" (slot 6 fails) agile 00000000
+  activate 80004001
+Inclinometer factory 00000000 class 8000000e "" (slot 6 fails) agile 00000000
+  activate 80004001
+LightSensor factory 00000000 class 8000000e "" (slot 6 fails) agile 00000000
+  activate 80004001
+Magnetometer factory 00000000 class 8000000e "" (slot 6 fails) agile 00000000
+  activate 80004001
+OrientationSensor factory 00000000 class 8000000e "" (slot 6 fails) agile 00000000
+  activate 80004001
+Pedometer factory 00000000 class 8000000e "" (slot 6 fails) agile 00000000
+  activate 80004001
+ProximitySensor factory 00000000 class 8000000e "" (slot 6 fails) agile 00000000
+  activate 80004001
+SimpleOrientationSensor factory 00000000 class 8000000e "" (slot 6 fails) agile 00000000
+  activate 80004001
+end

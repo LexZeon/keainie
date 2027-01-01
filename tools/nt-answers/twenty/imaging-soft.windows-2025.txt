@@ -1,0 +1,199 @@
+ class 8000000e
+rgba16 3x2 00000000 object
+  00000000 format 12 alpha 1 3x2 readonly 0 dpi 96 96
+rgba16 4x2 00000000 object
+  00000000 format 12 alpha 1 4x2 readonly 0 dpi 96 96
+rgba16 2x3 00000000 object
+  00000000 format 12 alpha 1 2x3 readonly 0 dpi 96 96
+rgba16 0x2 80070057 null
+rgba16 2x0 80070057 null
+rgba16 -1x2 80070057 null
+rgba16 1x1 00000000 object
+  00000000 format 12 alpha 1 1x1 readonly 0 dpi 96 96
+rgba16 alpha -1 80070057 null
+rgba16 alpha 0 00000000 object
+  00000000 format 12 alpha 0 4x2 readonly 0 dpi 96 96
+rgba16 alpha 1 00000000 object
+  00000000 format 12 alpha 1 4x2 readonly 0 dpi 96 96
+rgba16 alpha 2 00000000 object
+  00000000 format 12 alpha 2 4x2 readonly 0 dpi 96 96
+rgba16 alpha 3 80070057 null
+rgba8 3x2 00000000 object
+  00000000 format 30 alpha 1 3x2 readonly 0 dpi 96 96
+rgba8 4x2 00000000 object
+  00000000 format 30 alpha 1 4x2 readonly 0 dpi 96 96
+rgba8 2x3 00000000 object
+  00000000 format 30 alpha 1 2x3 readonly 0 dpi 96 96
+rgba8 0x2 80070057 null
+rgba8 2x0 80070057 null
+rgba8 -1x2 80070057 null
+rgba8 1x1 00000000 object
+  00000000 format 30 alpha 1 1x1 readonly 0 dpi 96 96
+rgba8 alpha -1 80070057 null
+rgba8 alpha 0 00000000 object
+  00000000 format 30 alpha 0 4x2 readonly 0 dpi 96 96
+rgba8 alpha 1 00000000 object
+  00000000 format 30 alpha 1 4x2 readonly 0 dpi 96 96
+rgba8 alpha 2 00000000 object
+  00000000 format 30 alpha 2 4x2 readonly 0 dpi 96 96
+rgba8 alpha 3 80070057 null
+gray16 3x2 00000000 object
+  00000000 format 57 alpha 2 3x2 readonly 0 dpi 96 96
+gray16 4x2 00000000 object
+  00000000 format 57 alpha 2 4x2 readonly 0 dpi 96 96
+gray16 2x3 00000000 object
+  00000000 format 57 alpha 2 2x3 readonly 0 dpi 96 96
+gray16 0x2 80070057 null
+gray16 2x0 80070057 null
+gray16 -1x2 80070057 null
+gray16 1x1 00000000 object
+  00000000 format 57 alpha 2 1x1 readonly 0 dpi 96 96
+gray16 alpha -1 80070057 null
+gray16 alpha 0 80070057 null
+gray16 alpha 1 80070057 null
+gray16 alpha 2 00000000 object
+  00000000 format 57 alpha 2 4x2 readonly 0 dpi 96 96
+gray16 alpha 3 80070057 null
+gray8 3x2 00000000 object
+  00000000 format 62 alpha 2 3x2 readonly 0 dpi 96 96
+gray8 4x2 00000000 object
+  00000000 format 62 alpha 2 4x2 readonly 0 dpi 96 96
+gray8 2x3 00000000 object
+  00000000 format 62 alpha 2 2x3 readonly 0 dpi 96 96
+gray8 0x2 80070057 null
+gray8 2x0 80070057 null
+gray8 -1x2 80070057 null
+gray8 1x1 00000000 object
+  00000000 format 62 alpha 2 1x1 readonly 0 dpi 96 96
+gray8 alpha -1 80070057 null
+gray8 alpha 0 80070057 null
+gray8 alpha 1 80070057 null
+gray8 alpha 2 00000000 object
+  00000000 format 62 alpha 2 4x2 readonly 0 dpi 96 96
+gray8 alpha 3 80070057 null
+bgra8 3x2 00000000 object
+  00000000 format 87 alpha 1 3x2 readonly 0 dpi 96 96
+bgra8 4x2 00000000 object
+  00000000 format 87 alpha 1 4x2 readonly 0 dpi 96 96
+bgra8 2x3 00000000 object
+  00000000 format 87 alpha 1 2x3 readonly 0 dpi 96 96
+bgra8 0x2 80070057 null
+bgra8 2x0 80070057 null
+bgra8 -1x2 80070057 null
+bgra8 1x1 00000000 object
+  00000000 format 87 alpha 1 1x1 readonly 0 dpi 96 96
+bgra8 alpha -1 80070057 null
+bgra8 alpha 0 00000000 object
+  00000000 format 87 alpha 0 4x2 readonly 0 dpi 96 96
+bgra8 alpha 1 00000000 object
+  00000000 format 87 alpha 1 4x2 readonly 0 dpi 96 96
+bgra8 alpha 2 00000000 object
+  00000000 format 87 alpha 2 4x2 readonly 0 dpi 96 96
+bgra8 alpha 3 80070057 null
+nv12 3x2 00000000 object
+  00000000 format 103 alpha 2 3x2 readonly 0 dpi 96 96
+nv12 4x2 00000000 object
+  00000000 format 103 alpha 2 4x2 readonly 0 dpi 96 96
+nv12 2x3 00000000 object
+  00000000 format 103 alpha 2 2x3 readonly 0 dpi 96 96
+nv12 0x2 80070057 null
+nv12 2x0 80070057 null
+nv12 -1x2 80070057 null
+nv12 1x1 00000000 object
+  00000000 format 103 alpha 2 1x1 readonly 0 dpi 96 96
+nv12 alpha -1 80070057 null
+nv12 alpha 0 80070057 null
+nv12 alpha 1 80070057 null
+nv12 alpha 2 00000000 object
+  00000000 format 103 alpha 2 4x2 readonly 0 dpi 96 96
+nv12 alpha 3 80070057 null
+p010 3x2 00000000 object
+  00000000 format 104 alpha 2 3x2 readonly 0 dpi 96 96
+p010 4x2 00000000 object
+  00000000 format 104 alpha 2 4x2 readonly 0 dpi 96 96
+p010 2x3 00000000 object
+  00000000 format 104 alpha 2 2x3 readonly 0 dpi 96 96
+p010 0x2 80070057 null
+p010 2x0 80070057 null
+p010 -1x2 80070057 null
+p010 1x1 00000000 object
+  00000000 format 104 alpha 2 1x1 readonly 0 dpi 96 96
+p010 alpha -1 80070057 null
+p010 alpha 0 80070057 null
+p010 alpha 1 80070057 null
+p010 alpha 2 00000000 object
+  00000000 format 104 alpha 2 4x2 readonly 0 dpi 96 96
+p010 alpha 3 80070057 null
+yuy2 3x2 00000000 object
+  00000000 format 107 alpha 2 3x2 readonly 0 dpi 96 96
+yuy2 4x2 00000000 object
+  00000000 format 107 alpha 2 4x2 readonly 0 dpi 96 96
+yuy2 2x3 00000000 object
+  00000000 format 107 alpha 2 2x3 readonly 0 dpi 96 96
+yuy2 0x2 80070057 null
+yuy2 2x0 80070057 null
+yuy2 -1x2 80070057 null
+yuy2 1x1 00000000 object
+  00000000 format 107 alpha 2 1x1 readonly 0 dpi 96 96
+yuy2 alpha -1 80070057 null
+yuy2 alpha 0 80070057 null
+yuy2 alpha 1 80070057 null
+yuy2 alpha 2 00000000 object
+  00000000 format 107 alpha 2 4x2 readonly 0 dpi 96 96
+yuy2 alpha 3 80070057 null
+unknown 3x2 80070057 null
+unknown 4x2 80070057 null
+unknown 2x3 80070057 null
+unknown 0x2 80070057 null
+unknown 2x0 80070057 null
+unknown -1x2 80070057 null
+unknown 1x1 80070057 null
+unknown alpha -1 80070057 null
+unknown alpha 0 80070057 null
+unknown alpha 1 80070057 null
+unknown alpha 2 80070057 null
+unknown alpha 3 80070057 null
+odd 3x2 80070057 null
+odd 4x2 80070057 null
+odd 2x3 80070057 null
+odd 0x2 80070057 null
+odd 2x0 80070057 null
+odd -1x2 80070057 null
+odd 1x1 80070057 null
+odd alpha -1 80070057 null
+odd alpha 0 80070057 null
+odd alpha 1 80070057 null
+odd alpha 2 80070057 null
+odd alpha 3 80070057 null
+wide 16384 00000000 object tall 00000000 object
+wide 32768 00000000 object tall 00000000 object
+wide 65536 00000000 object tall 00000000 object
+wide 1048576 00000000 object tall 00000000 object
+wide 268435456 80070216 null tall 00000000 object
+wide 2147483647 80070216 null tall 80070216 null
+ "Windows.Graphics.Imaging.SoftwareBitmap"
+agile 00000000 closable object
+iid 689e0708
+iid 00000038
+iid 30d5a829
+set dpi 0 00000000 00000000  00000000 format 87 alpha 1 3x2 readonly 0 dpi 0 1
+set dpi -5 80070057 80070057  00000000 format 87 alpha 1 3x2 readonly 0 dpi 0 1
+set dpi 1e+09 00000000 00000000  00000000 format 87 alpha 1 3x2 readonly 0 dpi 1e+09 1e+09
+set dpi 144.5 00000000 00000000  00000000 format 87 alpha 1 3x2 readonly 0 dpi 144.5 145.5
+view 00000000 object
+  00000000 format 87 alpha 1 3x2 readonly 1 dpi 144.5 145.5 bytes 24 | 00000000 00000000 00000000 | 00000000 00000000 00000000
+same object 0
+view dpi 80070005
+lock view 0 00000000 object
+lock view 1 80070005 null
+lock view 2 80070005 null
+  00000000 format 87 alpha 1 3x2 readonly 1 dpi 144.5 145.5 bytes 24 | 052a4f74 99bee308 385d82a7 | ccf1163b 6b90b5da ff24496e
+view of view 00000000 object same 0
+close 00000000 again 00000000
+  00000000 format 0 alpha 2 0x0 readonly 0 dpi 96 96lock 80000013 bytes 0 none
+  00000000 format 87 alpha 1 3x2 readonly 1 dpi 144.5 145.5 bytes 24 | 052a4f74 99bee308 385d82a7 | ccf1163b 6b90b5da ff24496e
+lock closed 80000013 null
+view closed 80000013 null
+dpi closed 80000013
+null out 80070057
+end

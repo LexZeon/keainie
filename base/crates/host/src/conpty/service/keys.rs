@@ -62,7 +62,7 @@ impl Screen {
     }
     pub(super) fn character(&mut self, c: char, alt: bool) {
         if c == '\x03' && self.console.mode(End::Input) & 1 != 0 {
-            self.line.clear();
+            self.abandon();
             self.interrupted = self.local;
             self.notify(0);
             if let Some(r) = self.readers.pop_front() {
@@ -210,70 +210,6 @@ impl Screen {
     pub(super) fn flush_escape(&mut self) {
         for c in std::mem::take(&mut self.seq).chars() {
             self.character(c, false)
-        }
-    }
-
-    // 文档「ReadConsole」「CONSOLE_READCONSOLE_CONTROL」：和 ReadConsoleInput 共用一份记录。
-    // 等到有人要一行才回显，唤醒字符也随行交回去。
-    pub(super) fn cook(&mut self, wake: u32) {
-        let mode = self.console.mode(End::Input);
-        let echo = mode & 4 != 0;
-        while self.lines.is_empty() && self.output.len() < LIMIT {
-            let Some(a) = self.events.pop_front() else { break };
-            if a[0] != 1 || a[4] == 0 {
-                continue;
-            }
-            let vk = u16::from_le_bytes([a[10], a[11]]);
-            let word = u16::from_le_bytes([a[14], a[15]]);
-            if mode & 2 != 0 && matches!(vk, 38 | 40) && word == 0 {
-                if vk == 38 {
-                    self.history_at = self.history_at.saturating_sub(1)
-                } else {
-                    self.history_at = (self.history_at + 1).min(self.history.len())
-                }
-                let next = self.history.get(self.history_at).cloned().unwrap_or_default();
-                if echo {
-                    let n: usize = self.line.chars().map(|c| columns(c) as usize).sum();
-                    self.print(&"\x08 \x08".repeat(n));
-                    self.print(&next);
-                }
-                self.line = next;
-                continue;
-            }
-            if word == 0 {
-                continue;
-            }
-            let c = char::from_u32(word.into()).unwrap_or(char::REPLACEMENT_CHARACTER);
-            if word < 32 && wake & (1 << word) != 0 {
-                self.line.push(c);
-            } else if mode & 2 != 0 && word == 8 {
-                if let Some(c) = self.line.pop().filter(|_| echo) {
-                    self.print(&"\x08 \x08".repeat(columns(c).into()));
-                }
-                continue;
-            } else if mode & 2 != 0 && matches!(word, 10 | 13) {
-                if echo {
-                    self.print("\r\n")
-                }
-                if !self.line.is_empty() {
-                    if self.history.len() >= 32 {
-                        self.history.pop_front();
-                    }
-                    self.history.push_back(self.line.clone());
-                }
-                self.history_at = self.history.len();
-                self.line.push_str("\r\n");
-            } else {
-                if echo && !c.is_control() {
-                    self.print(c.encode_utf8(&mut [0; 4]))
-                }
-                self.line.push(c);
-                if mode & 2 != 0 && self.line.len() < 65536 {
-                    continue;
-                }
-            }
-            self.lines.push_back(self.line.encode_utf16().collect());
-            self.line.clear();
         }
     }
 }

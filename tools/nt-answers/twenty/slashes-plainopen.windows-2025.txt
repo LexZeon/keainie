@@ -1,0 +1,7 @@
+缺省开 c:/windows/win.ini	没关，开着 2 扇
+缺省开 /windows/win.ini	没关，开着 2 扇
+缺省开 ../win.ini	没关，开着 2 扇
+缺省开 c:/windows	没关，开着 2 扇
+缺省开 "c:/windows/win.ini"	没关，开着 2 扇
+缺省开 c:/none/x.txt	没关，开着 2 扇
+缺省开 c:\windows\win.ini	得 c:\windows\win.ini
