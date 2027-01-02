@@ -558,6 +558,23 @@ pub fn single_click(message: u32) -> u32 {
     }
 }
 
+/// PM_NOREMOVE 看到的鼠标消息，wParam 里按着的键说的是这一下以前的（tools/nt-answers/twenty/msgbuf.c）：
+/// 按下的还没算上，松开的还算着；别的原样
+pub fn flags_before(message: u32, wparam: u64) -> u64 {
+    let x = if wparam >> 16 & 0xffff == 2 { MK_XBUTTON2 } else { MK_XBUTTON1 };
+    match single_click(message) {
+        0x0201 => wparam & !MK_LBUTTON,
+        0x0204 => wparam & !MK_RBUTTON,
+        0x0207 => wparam & !MK_MBUTTON,
+        0x020B => wparam & !x,
+        0x0202 => wparam | MK_LBUTTON,
+        0x0205 => wparam | MK_RBUTTON,
+        0x0208 => wparam | MK_MBUTTON,
+        0x020C => wparam | x,
+        _ => wparam,
+    }
+}
+
 /// 键盘上的浏览器键、音量键、媒体键、开程序的键（VK_BROWSER_BACK 0xA6 到 VK_LAUNCH_APP2 0xB7，文档「Virtual-Key Codes」）对应的
 /// APPCOMMAND_*（文档「WM_APPCOMMAND」：APPCOMMAND_BROWSER_BACKWARD 1 到 APPCOMMAND_LAUNCH_APP2 18，两张表次序一样；
 /// `Window/sd_back_key`、`sd_forward_key`）；别的键答 None。三个音量键（0xAD 到 0xAF）真 Windows 自己拿去调音量，
@@ -618,6 +635,17 @@ impl Clicks {
 #[cfg(test)]
 mod tests {
     /// 侧键（`Window/sd_x1`、`sd_caption`）、浏览器键（`sd_back_key`）
+    /// 真机 msgbuf.c：只看不取，按下说 0、松开说 1
+    #[test]
+    fn a_peeked_click_tells_the_buttons_before_it() {
+        assert_eq!(flags_before(0x0201, MK_LBUTTON | MK_SHIFT), MK_SHIFT);
+        assert_eq!(flags_before(0x0203, MK_LBUTTON), 0);
+        assert_eq!(flags_before(0x0202, 0), MK_LBUTTON);
+        assert_eq!(flags_before(0x020B, 2 << 16 | MK_XBUTTON2), 2 << 16);
+        assert_eq!(flags_before(0x020C, 1 << 16), 1 << 16 | MK_XBUTTON1);
+        assert_eq!(flags_before(0x0200, MK_LBUTTON), MK_LBUTTON);
+    }
+
     #[test]
     fn side_buttons_say_which() {
         use super::{app_command_key, non_client, Button};

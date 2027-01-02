@@ -157,7 +157,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         m: &base_nt::queue::Message,
         (turn, again): (bool, bool),
         (window, world): (u32, [f32; 16]),
-        at: u64,
+        out: &mut base_nt::queue::Message,
     ) -> bool {
         use base_nt::window::*;
         const WM_XBUTTONDOWN: u32 = 0x020B;
@@ -176,10 +176,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
         }
         if !turn {
-            return self.mouse_hook(m.message, self.message_screen(m.pt), m.hwnd, HTCLIENT as u32);
+            return self.mouse_hook((m.message, m.wparam), self.message_screen(m.pt), m.hwnd, HTCLIENT as u32);
         }
         self.leave_pointer(m.hwnd);
-        self.give_pointer(m, false, at);
+        self.give_pointer(m, false, out);
         self.with_queue_left(|q| q.pointer.moved_by(world));
         true
     }

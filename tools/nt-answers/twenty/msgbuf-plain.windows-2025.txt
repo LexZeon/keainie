@@ -1,0 +1,56 @@
+scribble 0
+move 0: hittest:untouched setcursor:untouched -> move hwnd 1 w 0 l 1 pt 1 time 1 none-kept 1
+down 0: hittest:untouched setcursor:untouched -> down hwnd 1 w 1 l 1 pt 1 time 1 none-kept 1
+up 0: hittest:untouched setcursor:untouched -> up hwnd 1 w 0 l 1 pt 1 time 1 none-kept 1
+wheel 0: hittest:untouched -> wheel hwnd 1 w 780000 l 1 pt 1 time 1 none-kept 1
+keydown 0: -> keydown hwnd 1 w 51 l 1 pt 1 time 1 none-kept 1
+keyup 0: -> keyup hwnd 1 w 51 l 1 pt 1 time 1 none-kept 1
+move 1: hittest:untouched -> move hwnd 1 w 0 l 1 pt 1 time 1 none-kept 1
+  then hittest:untouched setcursor:untouched -> move
+down 1: hittest:untouched -> down hwnd 1 w 0 l 1 pt 1 time 1 none-kept 1
+  then hittest:untouched setcursor:untouched -> down
+up 1: hittest:untouched -> up hwnd 1 w 1 l 1 pt 1 time 1 none-kept 1
+  then hittest:untouched setcursor:untouched -> up
+wheel 1: hittest:untouched -> wheel hwnd 1 w 780000 l 1 pt 1 time 1 none-kept 1
+  then hittest:untouched -> wheel
+keydown 1: -> keydown hwnd 1 w 51 l 1 pt 1 time 1 none-kept 1
+  then -> keydown
+keyup 1: -> keyup hwnd 1 w 51 l 1 pt 1 time 1 none-kept 1
+  then -> keyup
+move 2: hittest:untouched setcursor:untouched -> move hwnd 1 w 0 l 1 pt 1 time 1 none-kept 1
+down 2: hittest:untouched setcursor:untouched -> down hwnd 1 w 1 l 1 pt 1 time 1 none-kept 1
+up 2: hittest:untouched setcursor:untouched -> up hwnd 1 w 0 l 1 pt 1 time 1 none-kept 1
+wheel 2: hittest:untouched -> wheel hwnd 1 w 780000 l 1 pt 1 time 1 none-kept 1
+keydown 2: -> keydown hwnd 1 w 51 l 1 pt 1 time 1 none-kept 1
+keyup 2: -> keyup hwnd 1 w 51 l 1 pt 1 time 1 none-kept 1
+scribble 1
+move 0: hittest:untouched setcursor:mine -> move hwnd 1 w 0 l 1 pt 1 time 1 none-kept 1
+down 0: hittest:untouched setcursor:mine -> down hwnd 1 w 1 l 1 pt 1 time 1 none-kept 1
+up 0: hittest:untouched setcursor:mine -> up hwnd 1 w 0 l 1 pt 1 time 1 none-kept 1
+wheel 0: hittest:untouched -> wheel hwnd 1 w 780000 l 1 pt 1 time 1 none-kept 1
+keydown 0: -> keydown hwnd 1 w 51 l 1 pt 1 time 1 none-kept 1
+keyup 0: -> keyup hwnd 1 w 51 l 1 pt 1 time 1 none-kept 1
+move 1: hittest:untouched -> move hwnd 1 w 0 l 1 pt 1 time 1 none-kept 1
+  then hittest:untouched setcursor:mine -> move
+down 1: hittest:untouched -> down hwnd 1 w 0 l 1 pt 1 time 1 none-kept 1
+  then hittest:untouched setcursor:mine -> down
+up 1: hittest:untouched -> up hwnd 1 w 1 l 1 pt 1 time 1 none-kept 1
+  then hittest:untouched setcursor:mine -> up
+wheel 1: hittest:untouched -> wheel hwnd 1 w 780000 l 1 pt 1 time 1 none-kept 1
+  then hittest:untouched -> wheel
+keydown 1: -> keydown hwnd 1 w 51 l 1 pt 1 time 1 none-kept 1
+  then -> keydown
+keyup 1: -> keyup hwnd 1 w 51 l 1 pt 1 time 1 none-kept 1
+  then -> keyup
+move 2: hittest:untouched setcursor:mine -> move hwnd 1 w 0 l 1 pt 1 time 1 none-kept 1
+down 2: hittest:untouched setcursor:mine -> down hwnd 1 w 1 l 1 pt 1 time 1 none-kept 1
+up 2: hittest:untouched setcursor:mine -> up hwnd 1 w 0 l 1 pt 1 time 1 none-kept 1
+wheel 2: hittest:untouched -> wheel hwnd 1 w 780000 l 1 pt 1 time 1 none-kept 1
+keydown 2: -> keydown hwnd 1 w 51 l 1 pt 1 time 1 none-kept 1
+keyup 2: -> keyup hwnd 1 w 51 l 1 pt 1 time 1 none-kept 1
+inactive 1
+down 0: hittest:untouched mouseactivate:untouched setcursor:untouched -> down hwnd 1 w 1 l 1 pt 1 time 1 none-kept 1
+up 0: hittest:untouched setcursor:untouched -> up hwnd 1 w 0 l 1 pt 1 time 1 none-kept 1
+inactive 1
+down 0: hittest:untouched mouseactivate:mine setcursor:mine -> down hwnd 1 w 1 l 1 pt 1 time 1 none-kept 1
+up 0: hittest:untouched setcursor:mine -> up hwnd 1 w 0 l 1 pt 1 time 1 none-kept 1

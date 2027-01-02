@@ -514,6 +514,8 @@ pub const TEB_LAST_ERROR: u64 = 0x68;
 pub const TEB_WIN32_CLIENT_INFO: u64 = 0x800;
 pub const CLIENT_INFO_MESSAGE_TIME: u64 = 8;
 pub const CLIENT_INFO_MESSAGE_POS: u64 = 12;
+/// GetMessageExtraInfo 直接读的那 8 字节（补丁 1052）
+pub const CLIENT_INFO_MESSAGE_EXTRA: u64 = 16;
 /// 正在做的是谁发来的（`receive_flags`）：user32 的 InSendMessageEx 直接读它
 pub const CLIENT_INFO_RECEIVE_FLAGS: u64 = 36;
 /// Wine 的 `ntuser_thread_info.dpi_context`，在 default_imc 前一个 UINT。

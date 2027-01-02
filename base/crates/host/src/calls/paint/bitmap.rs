@@ -288,7 +288,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if dc.window == 0 && !dc.memory && !dc.printing && !dc.recording {
             return Some((Target::Screen, dc.shift, self.caller_screen().all));
         }
-        let (target, device, bounds) = self.base_pixels(dc)?;
+        // 正在画的（BeginPaint、擦背景的 DC），要重画的那块只管画，不管读：那块以外的照样读得到（twenty/readback.c 的 paint outside）。
+        // Java 的 Swing 在窗口自己的 DC 上先读回、混好再写，读不到就把上一回的内容写上去了。锁着不画的窗口照旧读不到
+        let (target, device, bounds) = match dc.painting && !self.is_locked(dc.window) {
+            true => self.base_pixels(&Dc { clip: None, ..*dc })?,
+            false => self.base_pixels(dc)?,
+        };
         Some((target, (device.0.wrapping_add(dc.shift.0), device.1.wrapping_add(dc.shift.1)), bounds))
     }
 

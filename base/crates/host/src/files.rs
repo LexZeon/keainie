@@ -3584,11 +3584,13 @@ pub fn standard(fd: BorrowedFd) -> io::Result<Option<(File<MacFile>, u32)>> {
     let file = wrap(fd, true)?.with_mode(base_nt::file::FILE_SYNCHRONOUS_IO_NONALERT);
     // 终端是控制台：标准输入是它的输入端，输出、错误是输出端
     let file = if input { file.as_console_input() } else { file };
-    // 追加这一位对管道是别的意思（NtWriteFile/pipe_append_only），只给普通文件。能读写属性、能等：真 Windows 上父进程拿 CreatePipe、
-    // CreateFile 开来当标准句柄的都带着，程序（libuv 这些）照着查第 8、16、23、24 类
-    let write = base_nt::file::file_access(0x4000_0000);
-    let write = if file.is_disk() { write } else { write & !FILE_APPEND_DATA };
-    let read = base_nt::file::file_access(0x8000_0000);
+    let file_write = base_nt::file::file_access(0x4000_0000);
+    // 真 Windows 上父进程拿 CreatePipe、CreateFile 开来当标准句柄的，写端也读得到属性，管道的读端也改得了（twenty/stdaccess.c）：
+    // 程序照着查第 4、8、16、23、24 类（libuv、Python 这些）。追加那一位对管道是别的意思（NtWriteFile/pipe_append_only），
+    // 我们只给普通文件
+    let pipe = !file.is_disk();
+    let write = base_nt::file::FILE_READ_ATTRIBUTES | if pipe { file_write & !FILE_APPEND_DATA } else { file_write };
+    let read = base_nt::file::file_access(0x8000_0000) | if pipe { base_nt::file::FILE_WRITE_ATTRIBUTES } else { 0 };
     let access = match mode {
         // 控制台的两端都又能读又能写：问模式要读、设模式要写（文档「GetConsoleMode」「SetConsoleMode」）
         _ if matches!(file.kind(), Kind::Stream(Stream::Console(_))) => read | write,
@@ -6433,6 +6435,19 @@ mod tests {
     }
 
     /// 第四十一批 NtQueryInformationFile/standard_file、standard_dir（四份真 Windows 一样）：
+    /// Mac 交进来的标准输入输出和真 Windows 上 CreateFile、CreatePipe 开的一样能问属性（twenty/stdaccess.c：写端 120196、
+    /// 读文件 120089、管道读端 120189）。管道写端少追加那一位，见 [`super::standard`]
+    #[test]
+    fn what_the_mac_hands_over_can_be_asked_about() {
+        let path = std::env::temp_dir().join(format!("keainie-base-handed-{}", std::process::id()));
+        let access = |fd: &OwnedFd| super::standard(fd.as_fd()).unwrap().unwrap().1;
+        assert_eq!(access(&std::fs::File::create(&path).unwrap().into()), 0x12_0196);
+        assert_eq!(access(&std::fs::File::open(&path).unwrap().into()), 0x12_0089);
+        std::fs::remove_file(&path).unwrap();
+        let (read, write) = std::io::pipe().unwrap();
+        assert_eq!((access(&read.into()), access(&write.into())), (0x12_0189, 0x12_0192));
+    }
+
     /// 8 字节的文件分配量 0x1000、文件尾 8、1 个链接；文件夹 0、0、1 个链接、是文件夹。管道等第四十二批
     #[test]
     fn standard_information_of_a_file_and_a_folder() {

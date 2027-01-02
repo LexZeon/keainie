@@ -1,0 +1,50 @@
+scribble 0
+move 0: hittest:untouched mousehook:untouched setcursor:untouched gethook:other:move buffer-in-gethook:untouched -> move hwnd 1 w 0 l 1 pt 1 time 1 none-kept 1
+down 0: hittest:untouched mousehook:untouched setcursor:untouched gethook:other:down buffer-in-gethook:untouched -> down hwnd 1 w 1 l 1 pt 1 time 1 none-kept 1
+up 0: hittest:untouched mousehook:untouched setcursor:untouched gethook:other:up buffer-in-gethook:untouched -> up hwnd 1 w 0 l 1 pt 1 time 1 none-kept 1
+wheel 0: hittest:untouched mousehook:untouched gethook:other:wheel buffer-in-gethook:untouched -> wheel hwnd 1 w 780000 l 1 pt 1 time 1 none-kept 1
+keydown 0: keyhook:untouched gethook:other:keydown buffer-in-gethook:untouched -> keydown hwnd 1 w 51 l 1 pt 1 time 1 none-kept 1
+keyup 0: keyhook:untouched gethook:other:keyup buffer-in-gethook:untouched -> keyup hwnd 1 w 51 l 1 pt 1 time 1 none-kept 1
+move 1: hittest:untouched mousehook:untouched gethook:other:move buffer-in-gethook:untouched -> move hwnd 1 w 0 l 1 pt 1 time 1 none-kept 1
+  then hittest:untouched mousehook:untouched setcursor:untouched gethook:other:move buffer-in-gethook:untouched -> move
+down 1: hittest:untouched mousehook:untouched gethook:other:down buffer-in-gethook:untouched -> down hwnd 1 w 0 l 1 pt 1 time 1 none-kept 1
+  then hittest:untouched mousehook:untouched setcursor:untouched gethook:other:down buffer-in-gethook:untouched -> down
+up 1: hittest:untouched mousehook:untouched gethook:other:up buffer-in-gethook:untouched -> up hwnd 1 w 1 l 1 pt 1 time 1 none-kept 1
+  then hittest:untouched mousehook:untouched setcursor:untouched gethook:other:up buffer-in-gethook:untouched -> up
+wheel 1: hittest:untouched mousehook:untouched gethook:other:wheel buffer-in-gethook:untouched -> wheel hwnd 1 w 780000 l 1 pt 1 time 1 none-kept 1
+  then hittest:untouched mousehook:untouched gethook:other:wheel buffer-in-gethook:untouched -> wheel
+keydown 1: keyhook:untouched gethook:other:keydown buffer-in-gethook:untouched -> keydown hwnd 1 w 51 l 1 pt 1 time 1 none-kept 1
+  then keyhook:untouched gethook:other:keydown buffer-in-gethook:untouched -> keydown
+keyup 1: keyhook:untouched gethook:other:keyup buffer-in-gethook:untouched -> keyup hwnd 1 w 51 l 1 pt 1 time 1 none-kept 1
+  then keyhook:untouched gethook:other:keyup buffer-in-gethook:untouched -> keyup
+move 2: hittest:untouched mousehook:untouched setcursor:untouched gethook:other:move buffer-in-gethook:untouched -> move hwnd 1 w 0 l 1 pt 1 time 1 none-kept 1
+down 2: hittest:untouched mousehook:untouched setcursor:untouched gethook:other:down buffer-in-gethook:untouched -> down hwnd 1 w 1 l 1 pt 1 time 1 none-kept 1
+up 2: hittest:untouched mousehook:untouched setcursor:untouched gethook:other:up buffer-in-gethook:untouched -> up hwnd 1 w 0 l 1 pt 1 time 1 none-kept 1
+wheel 2: hittest:untouched mousehook:untouched gethook:other:wheel buffer-in-gethook:untouched -> wheel hwnd 1 w 780000 l 1 pt 1 time 1 none-kept 1
+keydown 2: keyhook:untouched gethook:other:keydown buffer-in-gethook:untouched -> keydown hwnd 1 w 51 l 1 pt 1 time 1 none-kept 1
+keyup 2: keyhook:untouched gethook:other:keyup buffer-in-gethook:untouched -> keyup hwnd 1 w 51 l 1 pt 1 time 1 none-kept 1
+scribble 1
+move 0: hittest:untouched mousehook:mine setcursor:mine gethook:other:move buffer-in-gethook:mine -> move hwnd 1 w 0 l 1 pt 1 time 1 none-kept 1
+down 0: hittest:untouched mousehook:mine setcursor:mine gethook:other:down buffer-in-gethook:mine -> down hwnd 1 w 1 l 1 pt 1 time 1 none-kept 1
+up 0: hittest:untouched mousehook:mine setcursor:mine gethook:other:up buffer-in-gethook:mine -> up hwnd 1 w 0 l 1 pt 1 time 1 none-kept 1
+wheel 0: hittest:untouched mousehook:mine gethook:other:wheel buffer-in-gethook:mine -> wheel hwnd 1 w 780000 l 1 pt 1 time 1 none-kept 1
+keydown 0: keyhook:untouched gethook:other:keydown buffer-in-gethook:mine -> keydown hwnd 1 w 51 l 1 pt 1 time 1 none-kept 1
+keyup 0: keyhook:untouched gethook:other:keyup buffer-in-gethook:mine -> keyup hwnd 1 w 51 l 1 pt 1 time 1 none-kept 1
+move 1: hittest:untouched mousehook:mine gethook:other:move buffer-in-gethook:mine -> move hwnd 1 w 0 l 1 pt 1 time 1 none-kept 1
+  then hittest:untouched mousehook:mine setcursor:mine gethook:other:move buffer-in-gethook:mine -> move
+down 1: hittest:untouched mousehook:mine gethook:other:down buffer-in-gethook:mine -> down hwnd 1 w 0 l 1 pt 1 time 1 none-kept 1
+  then hittest:untouched mousehook:mine setcursor:mine gethook:other:down buffer-in-gethook:mine -> down
+up 1: hittest:untouched mousehook:mine gethook:other:up buffer-in-gethook:mine -> up hwnd 1 w 1 l 1 pt 1 time 1 none-kept 1
+  then hittest:untouched mousehook:mine setcursor:mine gethook:other:up buffer-in-gethook:mine -> up
+wheel 1: hittest:untouched mousehook:mine gethook:other:wheel buffer-in-gethook:mine -> wheel hwnd 1 w 780000 l 1 pt 1 time 1 none-kept 1
+  then hittest:untouched mousehook:mine gethook:other:wheel buffer-in-gethook:mine -> wheel
+keydown 1: keyhook:untouched gethook:other:keydown buffer-in-gethook:mine -> keydown hwnd 1 w 51 l 1 pt 1 time 1 none-kept 1
+  then keyhook:untouched gethook:other:keydown buffer-in-gethook:mine -> keydown
+keyup 1: keyhook:untouched gethook:other:keyup buffer-in-gethook:mine -> keyup hwnd 1 w 51 l 1 pt 1 time 1 none-kept 1
+  then keyhook:untouched gethook:other:keyup buffer-in-gethook:mine -> keyup
+move 2: hittest:untouched mousehook:mine setcursor:mine gethook:other:move buffer-in-gethook:mine -> move hwnd 1 w 0 l 1 pt 1 time 1 none-kept 1
+down 2: hittest:untouched mousehook:mine setcursor:mine gethook:other:down buffer-in-gethook:mine -> down hwnd 1 w 1 l 1 pt 1 time 1 none-kept 1
+up 2: hittest:untouched mousehook:mine setcursor:mine gethook:other:up buffer-in-gethook:mine -> up hwnd 1 w 0 l 1 pt 1 time 1 none-kept 1
+wheel 2: hittest:untouched mousehook:mine gethook:other:wheel buffer-in-gethook:mine -> wheel hwnd 1 w 780000 l 1 pt 1 time 1 none-kept 1
+keydown 2: keyhook:untouched gethook:other:keydown buffer-in-gethook:mine -> keydown hwnd 1 w 51 l 1 pt 1 time 1 none-kept 1
+keyup 2: keyhook:untouched gethook:other:keyup buffer-in-gethook:mine -> keyup hwnd 1 w 51 l 1 pt 1 time 1 none-kept 1

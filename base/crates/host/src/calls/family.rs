@@ -856,7 +856,7 @@ pub(super) mod tests {
         a.publish_input(1);
         for message in [0x201, 0x202] {
             let m = base_nt::queue::Message { hwnd: h, message, pt: (90, 90), time: 0, wparam: 0, lparam: 0 };
-            assert!(c.hardware_mouse(&m, 0));
+            assert!(c.hardware_mouse(&m, &mut m.clone()));
             c.send(h, message, 0, 0);
         }
         assert_eq!(c.family.messages(h), "C.MOUSEACTIVATE C.LBUTTONDOWN C.LBUTTONUP");

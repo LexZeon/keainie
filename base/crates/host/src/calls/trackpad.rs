@@ -166,7 +166,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let tick = if fine { d } else { d.signum() * 120 };
                 if tick != 0 {
                     for _ in 0..d / tick {
-                        self.wheel_to(target, tick, if i == 0 { 0x20a } else { 0x20e });
+                        self.wheel_to(target, tick, if i == 0 { 0x20a } else { 0x20e }, 0);
                     }
                 }
             }

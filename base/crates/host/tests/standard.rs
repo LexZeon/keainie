@@ -14,13 +14,13 @@ fn access_follows_how_the_shell_opened_it() {
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("standard-access.txt");
     let access = |fd: BorrowedFd| standard(fd).unwrap().map(|(_, access)| access);
     // 和 CreateFile 要 GENERIC_READ、GENERIC_WRITE 拿到的一样（文档「File Security and Access Rights」的 FILE_GENERIC_READ、
-    // FILE_GENERIC_WRITE）；管道没有追加那一位（4）
-    let (read, write) = (0x12_0089, 0x12_0116);
+    // FILE_GENERIC_WRITE），写端多一样读属性，管道的读端多一样改属性（真机的 twenty/stdaccess.c）；管道没有追加那一位（4）
+    let (read, write) = (0x12_0089, 0x12_0196);
     assert_eq!(access(File::create(&path).unwrap().as_fd()), Some(write));
     assert_eq!(access(File::open(&path).unwrap().as_fd()), Some(read));
     assert_eq!(access(OpenOptions::new().read(true).write(true).open(&path).unwrap().as_fd()), Some(read | write));
     let (reader, writer) = std::io::pipe().unwrap();
-    assert_eq!((access(reader.as_fd()), access(writer.as_fd())), (Some(read), Some(write & !4)));
+    assert_eq!((access(reader.as_fd()), access(writer.as_fd())), (Some(read | 0x100), Some(write & !4)));
     // 启动时就关着的（`程序 >&-`）。安全：只是去问这个号码开没开着
     assert_eq!(access(unsafe { BorrowedFd::borrow_raw(987_654) }), None);
 }

@@ -319,14 +319,14 @@ mod tests {
         let m = base_nt::queue::Message { hwnd, pt, message: 0x201, wparam: 1, lparam: 0, time: 1 };
         assert_eq!(calls.pass_through(hwnd, pt), Some((hwnd, Some(20))));
         calls.windows.with(hwnd.into(), |w| w.style |= WS_DISABLED);
-        assert!(!calls.hardware_mouse(&m, 0));
+        assert!(!calls.hardware_mouse(&m, &mut m.clone()));
         // Window/enable_top_child：子窗口自己的样式不变，也不能收到排队中的按下。
         let child = calls
             .windows
             .add(Window { parent: hwnd, style: WS_VISIBLE | WS_CHILD, window: client, client, ..Default::default() })
             .ok_or("没建成子窗口")?;
         let pt = base_nt::metrics::point_in((50, 50), 1, crate::display::input_scale());
-        assert!(!calls.hardware_mouse(&base_nt::queue::Message { hwnd: child, pt, ..m }, 0));
+        assert!(!calls.hardware_mouse(&base_nt::queue::Message { hwnd: child, pt, ..m }, &mut m.clone()));
         Ok(())
     }
 }

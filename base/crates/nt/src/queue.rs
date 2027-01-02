@@ -539,8 +539,8 @@ enum Posted {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeyId(u64);
 
-/// 输入队列里的一条：消息、分左右的那个键、谁送的、编号
-type Input = (Message, u8, Origin, KeyId);
+/// 输入队列里的一条：消息、分左右的那个键、谁送的、编号、送的人附的话（文档「SendInput」的 dwExtraInfo）
+type Input = (Message, u8, Origin, KeyId, u64);
 
 /// 微软「GetQueueStatus」、Window/input_order：高字只看还在队里的，和新到的记号分开。
 /// 按 input::kind 计数，查状态和等消息时不用在队列表锁里逐条数。
@@ -728,6 +728,8 @@ pub struct Queue {
     input: VecDeque<Input>,
     input_counts: InputCounts,
     next_input: u64,
+    /// 刚取到、刚看到的那条键鼠消息附的话（GetMessageExtraInfo）
+    pub extra: u64,
     peeked_key: Option<KeyId>,
     // 文档「ImmGetVirtualKey」：输入法处理的键用 VK_PROCESSKEY。只看不取不动这份文字。
     ime: VecDeque<crate::imc::Stroke>,
@@ -999,8 +1001,13 @@ impl Queue {
         self.post_input_from(message, key, Origin::Hardware);
     }
 
-    /// 同 [`Queue::post_input`]，谁送的；合并了的算后来那次的
+    /// 同 [`Queue::post_input`]，谁送的
     pub fn post_input_from(&mut self, message: Message, key: u8, origin: Origin) {
+        self.post_input_with(message, key, origin, 0);
+    }
+
+    /// 同 [`Queue::post_input`]，谁送的、附的什么话；合并了的算后来那次的（msgbuf.c 的 two moves）
+    pub fn post_input_with(&mut self, message: Message, key: u8, origin: Origin, extra: u64) {
         use crate::input::{WM_MOUSEMOVE, WM_MOUSEWHEEL};
         let kind = crate::input::kind(message.message);
         self.changed |= kind;
@@ -1008,20 +1015,20 @@ impl Queue {
             self.changed |= crate::pointer::QS_POINTER;
         }
         let again = self.again;
-        if let Some((last, _, from, _)) = self.input.back_mut().filter(|(.., id)| again != Some(*id)) {
+        if let Some((last, _, from, _, said)) = self.input.back_mut().filter(|(.., id, _)| again != Some(*id)) {
             let same = last.hwnd == message.hwnd && last.message == message.message;
             if same && message.message == WM_MOUSEMOVE && last.wparam == message.wparam {
-                (*last, *from) = (message, origin);
+                (*last, *from, *said) = (message, origin, extra);
                 return;
             }
             if same && message.message == WM_MOUSEWHEEL && last.wparam & 0xFFFF == message.wparam & 0xFFFF {
                 let delta = (last.wparam >> 16) as u16 as i16 as i32 + (message.wparam >> 16) as u16 as i16 as i32;
                 let wparam = u64::from(delta.clamp(-32768, 32767) as i16 as u16) << 16 | message.wparam & 0xFFFF;
-                (*last, *from) = (Message { wparam, ..message }, origin);
+                (*last, *from, *said) = (Message { wparam, ..message }, origin, extra);
                 return;
             }
         }
-        self.input.push_back((message, key, origin, KeyId(self.next_input)));
+        self.input.push_back((message, key, origin, KeyId(self.next_input), extra));
         // Window/input_two_moves、input_wheel：合并也算新到，只有真的追加才多一条。
         if let Some(n) = self.input_counts.count(kind) {
             *n += 1;
@@ -1664,7 +1671,7 @@ impl Queue {
         self.take_marked(filter, true, &Seen(seen))
     }
 
-    /// 刚才只看的键。放开队列锁去问 WH_KEYBOARD 以前留好，嵌套取消息会换掉它。
+    /// 刚才只看的键、鼠标那一下。放开队列锁去问 WH_KEYBOARD、WH_MOUSE 以前留好，嵌套取消息会换掉它。
     pub fn peeked_key(&self) -> Option<KeyId> {
         self.peeked_key
     }
@@ -1672,7 +1679,7 @@ impl Queue {
     /// 微软「KeyboardProc」和 Window/hook_keyboard_block：只丢掉钩子拦的这一下。
     /// 回调里取过了或窗口已经销毁就没有了。照常更新键状态，不把组字留给下一键。
     pub fn discard_key(&mut self, id: KeyId) {
-        let Some(at) = self.input.iter().position(|(_, _, _, key)| *key == id) else { return };
+        let Some(at) = self.input.iter().position(|(_, _, _, key, _)| *key == id) else { return };
         if self.read_input(at, true).is_some_and(|m| m.message == 0x100 && m.wparam == 0xe5) {
             self.selected_ime = None;
         }
@@ -1684,7 +1691,7 @@ impl Queue {
     }
 
     /// 这一条要不要当指针给：客户区的鼠标消息，不是系统补的，也不是排回来的那条
-    fn turns(&self, &(ref m, _, origin, id): &Input) -> bool {
+    fn turns(&self, &(ref m, _, origin, id, _): &Input) -> bool {
         self.points
             && origin != Origin::System
             && self.again != Some(id)
@@ -1735,13 +1742,14 @@ impl Queue {
 
     fn read_input(&mut self, at: usize, remove: bool) -> Option<Message> {
         let read = if remove { self.input.remove(at)? } else { *self.input.get(at)? };
-        let (mut taken, key, origin, id) = read;
+        let (mut taken, key, origin, id, extra) = read;
+        self.extra = extra;
         if remove {
             self.read = Some(read);
         }
         if remove {
             self.input_counts.removed(taken.message);
-        } else if (0x100..=0x109).contains(&taken.message) {
+        } else if matches!(taken.message, 0x100..=0x109 | 0x200..=0x20e) {
             self.peeked_key = Some(id);
         }
         if key == VK_PACKET {

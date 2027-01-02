@@ -2620,3 +2620,21 @@ twenty/noicon.c	twenty/noicon-a.windows-2025.txt	10	-lshell32 -lshlwapi -lole32 
 twenty/noicon.c	small32/noicon-a.windows-2025.txt	11	-m32 -lshell32 -lshlwapi -lole32 -ladvapi32 -luser32	a
 twenty/typename.c	twenty/typename-a.windows-2025.txt	28	-lshell32 -lshlwapi -lole32 -ladvapi32 -luser32	a
 twenty/typename.c	twenty/typename-a.windows-2025.txt	28	-m32 -lshell32 -lshlwapi -lole32 -ladvapi32 -luser32	a
+twenty/stdaccess.c	twenty/stdaccess-a.windows-2025.txt	11	-lntdll	a
+twenty/stdaccess.c	twenty/stdaccess-a.windows-2025.txt	11	-m32 -lntdll	a
+twenty/nosound.c	twenty/nosound-device.windows-2025.txt	2	-lole32 -luuid	device
+twenty/nosound.c	twenty/nosound-device.windows-2025.txt	2	-m32 -lole32 -luuid	device
+twenty/nosound.c	twenty/nosound-xaudio2_8.dll.windows-2025.txt	9	-lole32 -luuid	xaudio2_8.dll
+twenty/nosound.c	twenty/nosound-xaudio2_8.dll.windows-2025.txt	9	-m32 -lole32 -luuid	xaudio2_8.dll
+twenty/nosound.c	twenty/nosound-xaudio2_9.dll.windows-2025.txt	9	-lole32 -luuid	xaudio2_9.dll
+twenty/nosound.c	twenty/nosound-xaudio2_9.dll.windows-2025.txt	9	-m32 -lole32 -luuid	xaudio2_9.dll
+twenty/readback.c	twenty/readback-a.windows-2025.txt	40	-lgdi32	a
+twenty/readback.c	twenty/readback-a.windows-2025.txt	40	-m32 -lgdi32	a
+twenty/msgbuf.c	twenty/msgbuf-plain.windows-2025.txt	56	-luser32	plain
+twenty/msgbuf.c	twenty/msgbuf-plain.windows-2025.txt	56	-m32 -luser32	plain
+twenty/msgbuf.c	twenty/msgbuf-hooks.windows-2025.txt	50	-luser32	hooks
+twenty/msgbuf.c	twenty/msgbuf-hooks.windows-2025.txt	50	-m32 -luser32	hooks
+twenty/msgbuf.c	twenty/msgbuf-caption.windows-2025.txt	50	-luser32	caption
+twenty/msgbuf.c	twenty/msgbuf-caption.windows-2025.txt	50	-m32 -luser32	caption
+twenty/msgbuf.c	twenty/msgbuf-data.windows-2025.txt	50	-luser32	data
+twenty/msgbuf.c	twenty/msgbuf-data.windows-2025.txt	50	-m32 -luser32	data

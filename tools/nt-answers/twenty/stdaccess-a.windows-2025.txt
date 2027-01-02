@@ -1,0 +1,11 @@
+write type=1 access=120196 basic=1/0 standard=1/0 all=1/0 s=0
+read type=1 access=120089 basic=1/0 standard=1/0 all=1/0 s=0
+append type=1 access=100084 basic=1/0 standard=1/0 all=1/0 s=0
+nothing type=1 access=100080 basic=1/0 standard=1/0 all=1/0 s=0
+pipe-read type=3 access=120189 basic=1/0 standard=1/0 all=1/0 s=0
+pipe-write type=3 access=120196 basic=1/0 standard=1/0 all=1/0 s=0
+nul type=2 access=120196 basic=0/87 standard=1/0 all=0/1 s=0
+cmd-file type=1 access=120196 basic=1/0 standard=1/0 all=1/0 s=0
+cmd-append type=1 access=120196 basic=1/0 standard=1/0 all=1/0 s=0
+cmd-nul type=2 access=120196 basic=0/87 standard=1/0 all=0/1 s=0
+cmd-pipe type=3 access=120196 basic=1/0 standard=1/0 all=1/0 s=0

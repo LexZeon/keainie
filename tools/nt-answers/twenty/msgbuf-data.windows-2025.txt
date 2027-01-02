@@ -1,0 +1,50 @@
+down
+  hook 3 0201 hwnd 1 hit 1 data 00000000 extra 1234
+  hook 0 0201 hwnd 1 hit 1 data 00000000 extra 1234
+  got 0201 w 00000001 extra 1234
+up
+  hook 3 0202 hwnd 1 hit 1 data 00000000 extra 1235
+  hook 0 0202 hwnd 1 hit 1 data 00000000 extra 1235
+  got 0202 w 00000000 extra 1235
+wheel
+  hook 3 020a hwnd 1 hit 0 data 00780000 extra 1236
+  hook 0 020a hwnd 1 hit 0 data 00780000 extra 1236
+  got 020a w 00780000 extra 1236
+wheel back
+  hook 3 020a hwnd 1 hit 0 data ff100000 extra 1237
+  hook 0 020a hwnd 1 hit 0 data ff100000 extra 1237
+  got 020a w ff100000 extra 1237
+wheel across
+  hook 3 020e hwnd 1 hit 0 data 00780000 extra 1238
+  hook 0 020e hwnd 1 hit 0 data 00780000 extra 1238
+  got 020e w 00780000 extra 1238
+x2 down
+  hook 3 020b hwnd 1 hit 1 data 00020000 extra 1239
+  hook 0 020b hwnd 1 hit 1 data 00020000 extra 1239
+  got 020b w 00020040 extra 1239
+x2 up
+  hook 3 020c hwnd 1 hit 1 data 00020000 extra 123a
+  hook 0 020c hwnd 1 hit 1 data 00020000 extra 123a
+  got 020c w 00020000 extra 123a
+right down
+  hook 3 0204 hwnd 1 hit 1 data 00000000 extra 123b
+  hook 0 0204 hwnd 1 hit 1 data 00000000 extra 123b
+  got 0204 w 00000002 extra 123b
+right up
+  hook 3 0205 hwnd 1 hit 1 data 00000000 extra 123c
+  hook 0 0205 hwnd 1 hit 1 data 00000000 extra 123c
+  got 0205 w 00000000 extra 123c
+key peek 1 extra 2222
+key 1 extra 2222
+char 1 extra 0
+key up 1 extra 3333
+none 0 extra 3333
+in send 3333
+after send 3333
+posted peek 1 extra 0
+posted 1 extra 0
+set 0 then 0
+none 0 extra 77
+posted 1 extra 0
+timer 1 extra 0
+two moves 1 extra 5555

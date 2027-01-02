@@ -126,14 +126,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 把鼠标消息 `m` 换成指针消息，写进程序给的 MSG
-    pub(super) fn give_pointer(&self, m: &base_nt::queue::Message, outside: bool, at: u64) {
+    pub(super) fn give_pointer(&self, m: &base_nt::queue::Message, outside: bool, out: &mut base_nt::queue::Message) {
         let m = base_nt::queue::Message { pt: self.message_screen(m.pt), ..*m };
         let mut turned = m;
         self.with_queue_left(|q| {
             turned = q.pointer.turn(&m, outside, counter());
             q.offer(turned.message);
         });
-        self.memory.write(at, &turned.to_bytes());
+        *out = turned;
     }
 
     /// 程序自己收下了的那条：下一次取消息时再问一次点在哪，就没有了（mouseptr.c 的 eat）

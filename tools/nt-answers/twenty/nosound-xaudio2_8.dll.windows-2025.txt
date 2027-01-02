@@ -1,0 +1,9 @@
+xaudio2_8.dll create 0 1
+master default 80070490 same
+master 2x44100 80070490 same
+master named 80070057 same
+source 88960001 same
+submix 88960001 same
+start 0
+voices 0 0
+commit 0

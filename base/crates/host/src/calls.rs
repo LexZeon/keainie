@@ -5978,11 +5978,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.swallowed(key.vk, !key.up);
             return;
         }
-        self.key_typed(message, wparam, lparam, key.vk);
+        self.key_typed(message, wparam, lparam, key.vk, extra);
     }
 
     /// 按键消息给键盘焦点，前台在别的进程里的交到那边去（文档「SendInput」：和真键盘一样，给前台那条线程）
-    fn key_typed(&self, message: u32, wparam: u64, lparam: u64, key: u8) {
+    fn key_typed(&self, message: u32, wparam: u64, lparam: u64, key: u8, extra: u64) {
         let (target, home) = self.key_home();
         // 别的进程交过来的，那边已经记过了
         if !abroad::is_for_another()
@@ -5995,7 +5995,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         match home {
             Some(process) => self.type_abroad(process, message, wparam, lparam, key),
-            None if target != 0 => self.post_input(target, message, wparam, lparam, key),
+            None if target != 0 => {
+                self.post_input_from(target, message, (wparam, lparam), key, Came { extra, ..Came::now() });
+            }
             // 前台没有窗口（都最小化了），播放键照样归登记过的播放器（twenty/smtc.cpp 的 keys）
             None if message == base_nt::keyboard::WM_KEYDOWN => {
                 if let Some(command) = base_nt::input::app_command_key(key.into()) {
@@ -6844,10 +6846,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
         }
         if flags & WHEEL != 0 && !quiet {
-            self.wheel(data as i32, base_nt::input::WM_MOUSEWHEEL);
+            self.wheel(data as i32, base_nt::input::WM_MOUSEWHEEL, extra);
         }
         if flags & HWHEEL != 0 && !quiet {
-            self.wheel(data as i32, base_nt::input::WM_MOUSEHWHEEL);
+            self.wheel(data as i32, base_nt::input::WM_MOUSEHWHEEL, extra);
         }
     }
 
@@ -6883,7 +6885,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(queue) = queues.get_mut(&thread) {
             queue.catch_up_before(self.desk(), message.message, key);
-            queue.post_input_from(message, key, came.origin);
+            queue.post_input_with(message, key, came.origin, came.extra);
         }
         drop(queues);
         self.notify_queue(thread);
@@ -7085,8 +7087,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 除了 MA_NOACTIVATE、MA_NOACTIVATEANDEAT 都换前台（WM_ACTIVATE 带 WA_CLICKACTIVE），激活了再给光标原地补一条 WM_MOUSEMOVE
     /// （真 Windows 松开键以后还有一条）；再 WM_SETCURSOR（wParam 是光标下的窗口）。答「吃掉」的（MA_ACTIVATEANDEAT、
     /// MA_NOACTIVATEANDEAT）这一下不交给程序，答 false；松开那一下照旧交给程序。抓着鼠标的时候这几样都没有（`nf_capture`）。滚轮给的是焦点，不做这一套（还没量）。
-    /// 答的命中不是 HTCLIENT、这条线程没抓着鼠标的，换成非客户区的消息（[`base_nt::input::non_client`]），改写放在 `at` 的 MSG
-    fn hardware_mouse(&self, m: &base_nt::queue::Message, at: u64) -> bool {
+    /// 答的命中不是 HTCLIENT、这条线程没抓着鼠标的，换成非客户区的消息（[`base_nt::input::non_client`]），改的是 `out`：程序的 MSG 要等这些都办完才写（twenty/msgbuf.c）
+    fn hardware_mouse(&self, m: &base_nt::queue::Message, out: &mut base_nt::queue::Message) -> bool {
         use base_nt::window::*;
         const WM_LBUTTONDOWN: u32 = 0x0201;
         const WM_RBUTTONDOWN: u32 = 0x0204;
@@ -7099,27 +7101,27 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let pointer::Way { turn, again, contact } = self.pointer_turn();
         let m = &base_nt::queue::Message { message: self.pointer_click(m.message, turn), ..*m };
         if let Some(sunk) = self.sunk(m) {
-            return self.sunk_mouse(m, (turn, again), sunk, at);
+            return self.sunk_mouse(m, (turn, again), sunk, out);
         }
         if m.message == base_nt::input::WM_MOUSEWHEEL || m.message == 0x020E {
             // 滚轮也问点在哪，答「透过去」的给底下那个；命中是什么都交，抓着鼠标也问（`Window/through_*` 的 wheel）
             if self.window_under(m.pt.0, m.pt.1) != Some(m.hwnd) {
                 if turn {
-                    self.give_pointer(m, false, at);
+                    self.give_pointer(m, false, out);
                 }
                 return true; // 光标不在自己的窗口上，给的是焦点
             }
             let Some((hwnd, _)) = self.pass_through(m.hwnd, m.pt) else { return false };
+            // 滚轮的命中在钩子里是 0（twenty/msgbuf.c 的 data）
+            if !turn && !self.mouse_hook((m.message, m.wparam), self.message_screen(m.pt), hwnd, 0) {
+                return false;
+            }
             if hwnd != m.hwnd {
                 let (x, y) = self.screen_point_for(hwnd, m.pt);
-                self.memory.write(
-                    at,
-                    &base_nt::queue::Message { hwnd, pt: self.message_screen(m.pt), lparam: low_high(x, y), ..*m }
-                        .to_bytes(),
-                );
+                *out = base_nt::queue::Message { hwnd, pt: self.message_screen(m.pt), lparam: low_high(x, y), ..*m };
             }
             if turn {
-                self.give_pointer(&base_nt::queue::Message { hwnd, ..*m }, false, at);
+                self.give_pointer(&base_nt::queue::Message { hwnd, ..*m }, false, out);
             }
             return true;
         }
@@ -7178,19 +7180,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         } else if let Some((message, wparam, lparam)) =
             base_nt::input::non_client(m.message, m.wparam, hit, self.screen_point_for(hwnd, m.pt))
         {
-            let changed = base_nt::queue::Message { message, wparam, lparam, pt: self.message_screen(m.pt), ..*m };
-            self.memory.write(at, &changed.to_bytes());
+            *out = base_nt::queue::Message { message, wparam, lparam, pt: self.message_screen(m.pt), ..*m };
             given = message;
         } else if hwnd != unasked {
-            self.memory.write(at, &base_nt::queue::Message { pt: self.message_screen(m.pt), ..*m }.to_bytes());
+            *out = base_nt::queue::Message { pt: self.message_screen(m.pt), ..*m };
         }
         // 钩子（[`hook`]，`Window/hook_mouse`）：问过点在哪、激活以前
-        if !turn && !self.mouse_hook(given, self.message_screen(m.pt), hwnd, hit as u32) {
+        if !turn && !self.mouse_hook((given, m.wparam), self.message_screen(m.pt), hwnd, hit as u32) {
             return false;
         }
         if captured {
             if turn {
-                self.give_pointer(m, false, at);
+                self.give_pointer(m, false, out);
             }
             return true;
         }
@@ -7214,9 +7215,59 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let _ = self.send(hwnd, WM_SETCURSOR, u64::from(hwnd), code);
         if keep && turn {
-            self.give_pointer(m, outside, at);
+            self.give_pointer(m, outside, out);
         }
         keep
+    }
+
+    /// PM_NOREMOVE 看到的鼠标消息：点在哪照问，非客户区的也换号，钩子收 HC_NOREMOVE；不问光标、不换前台。
+    /// 按着哪几个键，说的是这一下以前的（twenty/msgbuf.c 的 `down 1`、`up 1`）。答 false 是钩子不要
+    fn peeked_mouse(&self, m: &base_nt::queue::Message, out: &mut base_nt::queue::Message) -> bool {
+        use base_nt::window::HTCLIENT;
+        let wheel = matches!(m.message, base_nt::input::WM_MOUSEWHEEL | 0x020E);
+        // 当指针给的已经换好了（`peek_turned`），经输入口来的、落在别处的滚轮不问
+        if !(base_nt::input::WM_MOUSEMOVE..=0x020E).contains(&m.message)
+            || out.message != m.message
+            || self.sunk(m).is_some()
+            || (wheel && self.window_under(m.pt.0, m.pt.1) != Some(m.hwnd))
+        {
+            return true;
+        }
+        let captured = !wheel && self.input.of(Self::thread_id()).capture != 0;
+        let asked = if captured { Some((m.hwnd, Some(HTCLIENT))) } else { self.pass_through(m.hwnd, m.pt) };
+        let Some((hwnd, Some(hit))) = asked else { return true };
+        if hwnd != m.hwnd && !self.takes_mouse(hwnd) {
+            return true;
+        }
+        let pt = out.pt;
+        let at = self.screen_point_for(hwnd, m.pt);
+        let m = self.for_window(m, hwnd);
+        if wheel {
+            if hwnd != out.hwnd {
+                *out = base_nt::queue::Message { hwnd, pt, lparam: low_high(at.0, at.1), ..m };
+            }
+        } else if let Some((message, wparam, lparam)) = base_nt::input::non_client(m.message, m.wparam, hit, at) {
+            *out = base_nt::queue::Message { message, wparam, lparam, pt, ..m };
+        } else {
+            *out = base_nt::queue::Message { pt, wparam: base_nt::input::flags_before(m.message, m.wparam), ..m };
+        }
+        self.mouse_hook_as(
+            base_nt::hook::HC_NOREMOVE,
+            (out.message, m.wparam),
+            pt,
+            hwnd,
+            if wheel { 0 } else { hit as u32 },
+        )
+    }
+
+    /// 最后取到的那条附的话（[`Calls::take_message`] 记在 TEB 里的）
+    fn message_extra(&self) -> u64 {
+        use crate::wine::{CLIENT_INFO_MESSAGE_EXTRA, TEB_WIN32_CLIENT_INFO};
+        let mut extra = [0u8; 8];
+        if let Some(teb) = base_nt::thread::Thread::current().map(|t| t.teb()).filter(|&teb| teb != 0) {
+            self.memory.read(teb + TEB_WIN32_CLIENT_INFO + CLIENT_INFO_MESSAGE_EXTRA, &mut extra);
+        }
+        u64::from_le_bytes(extra)
     }
 
     /// 盖在上面的 `hwnd` 刚才答了「透过去」的，答收到消息的那个；不然答它自己
@@ -7331,8 +7382,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 「SystemParametersInfoW」的 SPI_SETMOUSEWHEELROUTING 是 MOUSEWHEEL_ROUTING_MOUSE_POS；`Window/sd_wheel`：焦点在顶层窗口上、光标在
     /// 子窗口上，子窗口先收到）；光标不在自己的窗口上的给键盘焦点。wParam 高 16 位是转了多少（往前、往右正），低 16 位 MK_ 位；
     /// lParam 是屏幕坐标
-    fn wheel(&self, delta: i32, message: u32) {
-        self.wheel_to(self.wheel_target(), delta, message);
+    fn wheel(&self, delta: i32, message: u32, extra: u64) {
+        self.wheel_to(self.wheel_target(), delta, message, extra);
     }
 
     fn wheel_target(&self) -> u32 {
@@ -7345,7 +7396,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    fn wheel_to(&self, target: u32, delta: i32, message: u32) {
+    fn wheel_to(&self, target: u32, delta: i32, message: u32, extra: u64) {
         if target == 0 {
             return;
         }
@@ -7353,7 +7404,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (x, y) = self.screen_point_for(target, (x, y));
         let wparam = u64::from(delta as i16 as u16) << 16 | flags;
-        self.post_input(target, message, wparam, base_nt::input::point_lparam(x, y), 0);
+        let at = base_nt::input::point_lparam(x, y);
+        self.post_input_from(target, message, (wparam, at), 0, Came { extra, ..Came::now() });
     }
 
     /// 文档「DPI virtualization」：只在 API 边界从调用者换到窗口。
@@ -7420,7 +7472,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Some(Filter { window, first, last, kinds: 0 })
     }
 
-    /// 照过滤条件从自己的队列 `queue` 里取一条，写进程序给的 MSG（写不进去的不取走）。答取到的消息号，没有可取的答 None。
+    /// 照过滤条件从自己的队列 `queue` 里取一条（程序给的 MSG 在 `at`，写不进去的不取走）。第三个是给程序看的样子，
+    /// 回调都办完了由叫的人写进 MSG：窗口过程自己也会用那块内存（FLTK，twenty/msgbuf.c）。没有可取的答 None。
     /// `again`：同一次 GetMessage 里又来看一眼，没有可取的不算来取过（[`base_nt::queue::Queue::looked`]）
     #[allow(clippy::too_many_arguments)]
     fn take_message(
@@ -7434,7 +7487,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         now: base_nt::queue::Now,
         focus: u32,
         again: bool,
-    ) -> Option<Result<(base_nt::queue::Message, bool), NotTaken>> {
+    ) -> Option<Result<(base_nt::queue::Message, bool, base_nt::queue::Message), NotTaken>> {
         // 按键归取的时候的焦点（`Window/accel_typeahead`）
         queue.retarget_keys(focus);
         queue.tick(now);
@@ -7453,7 +7506,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 「MSG」「GetMessagePos」：程序看到的副本按取消息的线程，命中仍用原点。
         let pt = self.message_screen(found.pt);
         let turned = if input && !remove { queue.peek_turned(&found, pt) } else { None };
-        if !memory.write(at, &turned.unwrap_or(base_nt::queue::Message { pt, ..found }).to_bytes()) {
+        if !memory.can_write(at, base_nt::queue::MSG_SIZE) {
             return Some(Err(NotTaken::NoAccess));
         }
         if remove {
@@ -7464,13 +7517,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         // GetMessageTime、GetMessagePos 读 TEB 里的（[`crate::wine::TEB_WIN32_CLIENT_INFO`]）：最后取到的那条的时间、光标位置
         if let Some(teb) = base_nt::thread::Thread::current().map(|t| t.teb()).filter(|&teb| teb != 0) {
-            use crate::wine::{CLIENT_INFO_MESSAGE_POS, CLIENT_INFO_MESSAGE_TIME, TEB_WIN32_CLIENT_INFO};
+            use crate::wine::{
+                CLIENT_INFO_MESSAGE_EXTRA, CLIENT_INFO_MESSAGE_POS, CLIENT_INFO_MESSAGE_TIME, TEB_WIN32_CLIENT_INFO,
+            };
             let pos = u32::from(pt.0 as i16 as u16) | u32::from(pt.1 as i16 as u16) << 16;
             memory.write(teb + TEB_WIN32_CLIENT_INFO + CLIENT_INFO_MESSAGE_TIME, &found.time.to_le_bytes());
             memory.write(teb + TEB_WIN32_CLIENT_INFO + CLIENT_INFO_MESSAGE_POS, &pos.to_le_bytes());
+            // 键鼠消息带着送的人附的话，别的是 0（twenty/msgbuf.c 的 data）
+            let extra = if input { queue.extra } else { 0 };
+            memory.write(teb + TEB_WIN32_CLIENT_INFO + CLIENT_INFO_MESSAGE_EXTRA, &extra.to_le_bytes());
         }
         // 是不是输入队列来的：取走的要做鼠标那一套（[`Calls::hardware_mouse`]）、问钩子（[`hook`]），不拿着锁做
-        Some(Ok((found, input)))
+        Some(Ok((found, input, turned.unwrap_or(base_nt::queue::Message { pt, ..found }))))
     }
 
     /// 文档「PeekMessageW」：有就答 TRUE、写进 MSG，PM_REMOVE 时取走；没有答 FALSE，不等。
@@ -7528,18 +7586,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.looked_for_message(&mut queues, taken.is_some(), flags, now.at);
             drop(queues);
             return match taken {
-                // 程序答了吃掉这一下的，接着找下一条（ADR 0276）
-                Some(Ok((message, true))) if remove && !self.hardware_mouse(&message, a.get(0)) => continue,
-                // 钩子要扔掉的：只看没取的也取走（[`hook`]）
-                Some(Ok((_, input))) if !self.hooks_on_taken(a.get(0), remove, input) => {
-                    // KeyboardProc 的 HC_NOREMOVE：回调里可能投了消息，甚至已经取走了
-                    // 刚看到的键。重新筛会扔掉别的消息，包括 Window/queue_quit 的退出码。
-                    if let Some(id) = key {
-                        self.with_queue_left(|q| q.discard_key(id));
+                Some(Ok((message, input, mut given))) => {
+                    // 程序答了吃掉这一下的，接着找下一条（ADR 0276）
+                    if input && remove && !self.hardware_mouse(&message, &mut given) {
+                        continue;
                     }
-                    continue;
+                    // 钩子要扔掉的：只看没取的也取走（[`hook`]）
+                    let peeked = input && !remove && key.is_some();
+                    if (peeked && !self.peeked_mouse(&message, &mut given))
+                        || !self.hooks_on_taken(&mut given, remove, input)
+                    {
+                        // KeyboardProc 的 HC_NOREMOVE：回调里可能投了消息，甚至已经取走了
+                        // 刚看到的键。重新筛会扔掉别的消息，包括 Window/queue_quit 的退出码。
+                        if let Some(id) = key {
+                            self.with_queue_left(|q| q.discard_key(id));
+                        }
+                        continue;
+                    }
+                    self.memory.write(a.get(0), &given.to_bytes());
+                    Status(1)
                 }
-                Some(Ok(_)) => Status(1),
                 Some(Err(NotTaken::Notice(hwnd))) => {
                     self.tell_dispatch(hwnd);
                     continue;
@@ -7597,15 +7663,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             );
             again = true;
             match found {
-                Some(Ok((message, input))) => {
+                Some(Ok((message, input, mut given))) => {
                     drop(queues);
-                    if input && !self.hardware_mouse(&message, a.get(0)) {
+                    if input && !self.hardware_mouse(&message, &mut given) {
                         continue;
                     }
                     // 钩子（[`hook`]）要扔掉的
-                    if !self.hooks_on_taken(a.get(0), true, input) {
+                    if !self.hooks_on_taken(&mut given, true, input) {
                         continue;
                     }
+                    self.memory.write(a.get(0), &given.to_bytes());
                     return Status(u32::from(message.message != base_nt::queue::WM_QUIT));
                 }
                 Some(Err(NotTaken::Notice(hwnd))) => {
@@ -11478,7 +11545,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// `NtUserGetThreadState(种类)`（种类见 [`crate::wine::THREAD_STATE_FOCUS_WINDOW`] 那一组）：GetFocus、GetActiveWindow 答这条线程的；
     /// 前台窗口是不是这条线程的；GetMessageTime 问的是最后取到的那条的时间（[`Calls::take_message`] 记在 TEB 里的，
-    /// `Window/tn_points_message`）。别的种类（输入法、GetMessageExtraInfo 这些）还没做，答 0
+    /// `Window/tn_points_message`）。别的种类（输入法这些）还没做，答 0
     fn thread_state(&self, a: &Arguments) -> Status {
         use crate::wine::*;
         if !self.wine_checked.load(Ordering::Relaxed) {
@@ -14115,7 +14182,7 @@ mod tests {
     /// WM_TIMER，第一次只要计时器，第二次放宽到所有来源。时间不走，不应重复或漏掉回调。
     #[test]
     fn peek_removes_only_the_timer_copied_to_msg() -> Result<(), &'static str> {
-        use base_nt::queue::{Filter, Message, Now, Queue, Window as Which, MSG_SIZE, QS_TIMER, WM_TIMER};
+        use base_nt::queue::{Filter, Now, Queue, Window as Which, MSG_SIZE, QS_TIMER, WM_TIMER};
         use base_nt::window::{Window, WS_CHILD};
         use objects::tests::{Alone, TestHost};
         let calls = Calls::<TestHost, Alone>::new(Alone, crate::pages::MacPages::without_low());
@@ -14127,11 +14194,12 @@ mod tests {
         let now = Now { at: 100_000, ..Now::default() };
         let mut peek = |kinds| {
             let filter = Filter { window: Which::Only(parent), first: WM_TIMER, last: WM_TIMER, kinds };
-            let mut buf = [0u8; MSG_SIZE];
-            let at = buf.as_mut_ptr() as u64;
+            let buf = [0u8; MSG_SIZE];
+            let at = buf.as_ptr() as u64;
             let result = calls.take_message(&mut q, &calls.memory, &calls.windows, filter, true, at, now, 0, false)?;
-            let m = Message::from_bytes(&buf);
-            assert_eq!(result, Ok((m, false)));
+            let Ok((m, false, given)) = result else { return None };
+            // 程序的 MSG 这一步还不写
+            assert_eq!((m, buf), (given, [0u8; MSG_SIZE]));
             Some((m.hwnd, m.wparam, m.lparam))
         };
         // 一起到点的先给后设的（askpack/pick.c 的 TimerPick/parent）

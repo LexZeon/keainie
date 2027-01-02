@@ -161,7 +161,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status::NOT_IMPLEMENTED;
         }
         if a.get(0) == TYPED {
-            self.key_typed(a.get(1) as u32, a.get(2), a.get(3), a.get(4) as u8);
+            self.key_typed(a.get(1) as u32, a.get(2), a.get(3), a.get(4) as u8, 0);
             return Status(1);
         }
         if a.get(0) == TOUCHED {

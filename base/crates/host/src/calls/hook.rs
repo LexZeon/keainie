@@ -187,12 +187,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 取到一条、交给程序以前（MSG 已经写在 `at`）：输入队列来的按键先问 WH_KEYBOARD，再问 WH_GETMESSAGE。
     /// 答 false 是钩子要扔掉这条
-    pub(super) fn hooks_on_taken(&self, at: u64, remove: bool, input: bool) -> bool {
-        let mut bytes = [0u8; base_nt::queue::MSG_SIZE];
-        if !self.memory.read(at, &mut bytes) {
-            return true;
-        }
-        let message = base_nt::queue::Message::from_bytes(&bytes);
+    pub(super) fn hooks_on_taken(&self, out: &mut base_nt::queue::Message, remove: bool, input: bool) -> bool {
+        let message = *out;
         if remove && matches!(message.message,0x100..=0x109 | 0x201 | 0x202 | 0x203 | 0x300..=0x304) {
             super::edit::text_changed();
         }
@@ -222,10 +218,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.push_event(Self::thread_id(), base_nt::queue::Event::Ime(input));
         }
         if self.hooked(hook::WH_GETMESSAGE).is_some() {
-            if let Some((_, back)) = self.run_hooks(hook::WH_GETMESSAGE, hook::HC_ACTION, u64::from(remove), 0, &bytes)
+            if let Some((_, back)) =
+                self.run_hooks(hook::WH_GETMESSAGE, hook::HC_ACTION, u64::from(remove), 0, &message.to_bytes())
             {
-                if back.len() >= base_nt::queue::MSG_SIZE {
-                    self.memory.write(at, &back[..base_nt::queue::MSG_SIZE]);
+                if let Some(back) = back.first_chunk::<{ base_nt::queue::MSG_SIZE }>() {
+                    *out = base_nt::queue::Message::from_bytes(back);
                 }
             }
         }
@@ -233,12 +230,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 鼠标消息问过点在哪以后：WH_MOUSE。答 false 是钩子要扔掉这条
-    pub(super) fn mouse_hook(&self, message: u32, pt: (i32, i32), hwnd: u32, hit: u32) -> bool {
+    pub(super) fn mouse_hook(&self, m: (u32, u64), pt: (i32, i32), hwnd: u32, hit: u32) -> bool {
+        self.mouse_hook_as(hook::HC_ACTION, m, pt, hwnd, hit)
+    }
+
+    /// 同 [`Self::mouse_hook`]；`code` 是 HC_ACTION，只看没取的是 HC_NOREMOVE。`m` 是消息号和鼠标消息的 wParam：
+    /// 高 16 位（滚轮转了多少、哪个 X 键）钩子在 mouseData 里看得到（twenty/msgbuf.c 的 data）
+    pub(super) fn mouse_hook_as(&self, code: i32, m: (u32, u64), pt: (i32, i32), hwnd: u32, hit: u32) -> bool {
         if self.hooked(hook::WH_MOUSE).is_none() {
             return true;
         }
-        let data = hook::mouse(pt, u64::from(hwnd), hit, 0);
-        let answer = self.run_hooks(hook::WH_MOUSE, hook::HC_ACTION, u64::from(message), 0, &data);
+        let data = hook::mouse(pt, u64::from(hwnd), hit, self.message_extra(), m.1 as u32 & 0xffff_0000);
+        let answer = self.run_hooks(hook::WH_MOUSE, code, u64::from(m.0), 0, &data);
         !answer.is_some_and(|(result, _)| result != 0)
     }
 

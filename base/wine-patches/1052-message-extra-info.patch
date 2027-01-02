@@ -1,0 +1,20 @@
+From: Keainie contributors
+Subject: [PATCH] user32：GetMessageExtraInfo 答最后取到的那条消息附的话
+
+SendInput、mouse_event、keybd_event 附的 dwExtraInfo 由底座和消息的时间、位置写在一处，这里直接读；以前问的那一格底座没做，总答 0。
+投递的、计时器的、字符的消息是 0；SetMessageExtraInfo 设的留到下一条取到为止。
+考题 tools/nt-answers/twenty/msgbuf.c 的 data 段，真 Windows Server 2022、2025 和 32 位答案一样。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/user32/message.c
++++ b/dlls/user32/message.c
+@@ -980,7 +980,7 @@
+  */
+ LPARAM WINAPI GetMessageExtraInfo(void)
+ {
+-    return NtUserGetThreadState( UserThreadStateExtraInfo );
++    return NtUserGetThreadInfo()->message_extra;
+ }
+ 
+ 

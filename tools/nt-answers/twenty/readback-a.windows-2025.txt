@@ -1,0 +1,40 @@
+class 0
+plain 1/0 red red red
+edge 1/0 red blue blue
+clip elsewhere 1/0 red red red
+clip part 1/0 red red red
+clip empty 1/0 red red red
+clip drawn in 1/0 green green green
+clip drawn out 1/0 red red red
+clip gone 1/0 red red red
+target clip 1/0 red blue blue
+invalid 1/0 green green green
+update 0 0 30 30
+paint inside 1/0 green green green
+paint outside 1/0 red red red
+paint across 1/0 green red red
+paint other dc 1/0 red red red
+under child 1/0 white white white
+clipchildren 1/0 white white white
+clipchildren beside 1/0 red white white
+window dc 1/0 red red red
+class 1
+plain 1/0 red red red
+edge 1/0 red blue blue
+clip elsewhere 1/0 red red red
+clip part 1/0 red red red
+clip empty 1/0 red red red
+clip drawn in 1/0 green green green
+clip drawn out 1/0 red red red
+clip gone 1/0 red red red
+target clip 1/0 red blue blue
+invalid 1/0 green green green
+update 0 0 30 30
+paint inside 1/0 green green green
+paint outside 1/0 red red red
+paint across 1/0 green red red
+paint other dc 1/0 red red red
+under child 1/0 white white white
+clipchildren 1/0 white white white
+clipchildren beside 1/0 red white white
+window dc 1/0 red red red

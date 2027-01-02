@@ -301,7 +301,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         use base_nt::input::{WM_MOUSEHWHEEL, WM_MOUSEWHEEL};
         let (buttons, message) = if across { (0x800, WM_MOUSEHWHEEL) } else { (0x400, WM_MOUSEWHEEL) };
         if !self.raw_mouse(Mouse { buttons, data: delta as u16, ..Mouse::default() }, MAC_MOUSE) {
-            self.wheel(delta, message);
+            self.wheel(delta, message, 0);
         }
     }
 

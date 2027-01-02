@@ -217,14 +217,16 @@ pub fn cwp_ret(hwnd: u64, message: u32, wparam: u64, lparam: u64, result: i64) -
     b
 }
 
-/// MOUSEHOOKSTRUCT（64 位 32 字节）：pt、hwnd、wHitTestCode（后面空 4 字节）、dwExtraInfo
-pub fn mouse(pt: (i32, i32), hwnd: u64, hit: u32, extra: u64) -> [u8; 32] {
-    let mut b = [0u8; 32];
+/// MOUSEHOOKSTRUCTEX（64 位 40 字节，文档「MOUSEHOOKSTRUCTEX」）：pt、hwnd、wHitTestCode（后面空 4 字节）、dwExtraInfo、
+/// mouseData（高 16 位是滚轮转了多少、哪个 X 键）
+pub fn mouse(pt: (i32, i32), hwnd: u64, hit: u32, extra: u64, data: u32) -> [u8; 40] {
+    let mut b = [0u8; 40];
     b[0..4].copy_from_slice(&pt.0.to_le_bytes());
     b[4..8].copy_from_slice(&pt.1.to_le_bytes());
     b[8..16].copy_from_slice(&hwnd.to_le_bytes());
     b[16..20].copy_from_slice(&hit.to_le_bytes());
     b[24..32].copy_from_slice(&extra.to_le_bytes());
+    b[32..36].copy_from_slice(&data.to_le_bytes());
     b
 }
 

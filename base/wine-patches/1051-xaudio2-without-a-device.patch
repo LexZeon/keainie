@@ -1,0 +1,135 @@
+From: Keainie contributors
+Subject: [PATCH] xaudio2：没有发声设备时照真 Windows 答失败
+
+以前里头建主声部失败了，外头照样答成功，把没建好的指针交给程序，程序接着用就崩（OpenTTD 在没有声卡的机器上一开声音就没）。
+现在：没有设备答 80070490，点名的设备找不到答 80070057，没有主声部时建声源、混音声部答 88960001，都不写程序的指针。
+点名找得到的真的用那个设备。建声源半路失败时放开的是声源自己的锁，以前放错成引擎的锁，下一次会卡住。
+考题 tools/nt-answers/twenty/nosound.c，三段两种位数一行不差。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/xaudio2_7/xaudio_dll.c
++++ b/dlls/xaudio2_7/xaudio_dll.c
+@@ -1624,6 +1624,9 @@
+     TRACE("(%p)->(%p, %p, 0x%x, %f, %p, %p, %p)\n", This, ppSourceVoice,
+             pSourceFormat, flags, maxFrequencyRatio, pCallback, pSendList,
+             pEffectChain);
++
++    if (!This->mst.in_use)
++        return COMPAT_E_INVALID_CALL;
+ 
+     chain = wrap_effect_chain(pEffectChain);
+ #if XAUDIO2_VER >= 8
+@@ -1655,7 +1658,7 @@
+             src->effect_chain);
+     free_voice_sends(faudio_sends);
+     if(FAILED(hr)){
+-        LeaveCriticalSection(&This->lock);
++        LeaveCriticalSection(&src->lock);
+         free_effect_chain(src->effect_chain);
+         return hr;
+     }
+@@ -1686,6 +1689,9 @@
+     TRACE("(%p)->(%p, %u, %u, 0x%x, %u, %p, %p)\n", This, ppSubmixVoice,
+             inputChannels, inputSampleRate, flags, processingStage, pSendList,
+             pEffectChain);
++
++    if (!This->mst.in_use)
++        return COMPAT_E_INVALID_CALL;
+ 
+     chain = wrap_effect_chain(pEffectChain);
+ #if XAUDIO2_VER >= 8
+@@ -1730,7 +1736,28 @@
+     TRACE("Created submix voice: %p\n", sub);
+ 
+     return S_OK;
++}
++
++#if XAUDIO2_VER >= 8
++/* Which of FAudio's devices a name means. Without a device Windows says "not found"; a name nobody has is a bad argument. */
++static HRESULT find_device(FAudio *faudio, const WCHAR *name, UINT32 *index)
++{
++    FAudioDeviceDetails details;
++    uint32_t count = 0;
++
++    FAudio_GetDeviceCount(faudio, &count);
++    *index = 0;
++    if (!name || !*name)
++        return count ? S_OK : HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
++
++    for (; *index < count; ++*index)
++    {
++        if (!FAudio_GetDeviceDetails(faudio, *index, &details) && !wcscmp((const WCHAR *)details.DeviceID, name))
++            return S_OK;
++    }
++    return E_INVALIDARG;
+ }
++#endif
+ 
+ static HRESULT WINAPI IXAudio2Impl_CreateMasteringVoice(IXAudio2 *iface,
+         IXAudio2MasteringVoice **ppMasteringVoice, UINT32 inputChannels,
+@@ -1748,10 +1775,20 @@
+ {
+     IXAudio2Impl *This = impl_from_IXAudio2(iface);
+     FAudioEffectChain *chain;
++    HRESULT hr;
++#if XAUDIO2_VER >= 8
++    UINT32 index;
++#endif
+ 
+     TRACE("(%p)->(%p, %u, %u, 0x%x, %p)\n", This,
+             ppMasteringVoice, inputChannels, inputSampleRate, flags, pEffectChain);
+ 
++#if XAUDIO2_VER >= 8
++    TRACE("device id %s, category %#x\n", debugstr_w(deviceId), streamCategory);
++    if (FAILED(hr = find_device(This->faudio, deviceId, &index)))
++        return hr;
++#endif
++
+     chain = wrap_effect_chain(pEffectChain);
+ #if XAUDIO2_VER >= 8
+     if (pEffectChain && !chain)
+@@ -1760,13 +1797,12 @@
+ 
+     EnterCriticalSection(&This->lock);
+ 
+-    *ppMasteringVoice = &This->mst.IXAudio2MasteringVoice_iface;
+-
+     EnterCriticalSection(&This->mst.lock);
+ 
+     if(This->mst.in_use){
+         LeaveCriticalSection(&This->mst.lock);
+         LeaveCriticalSection(&This->lock);
++        free_effect_chain(chain);
+         return COMPAT_E_INVALID_CALL;
+     }
+ 
+@@ -1774,19 +1810,19 @@
+ 
+     This->mst.effect_chain = chain;
+ 
+-#if XAUDIO2_VER >= 8
+-    TRACE("device id %s, category %#x\n", debugstr_w(deviceId), streamCategory);
+-
+-    FAudio_CreateMasteringVoice8(This->faudio, &This->mst.faudio_voice, inputChannels,
+-            inputSampleRate, flags, NULL /* TODO: (uint16_t*)deviceId */,
+-            This->mst.effect_chain, (FAudioStreamCategory)streamCategory);
+-#else
+     TRACE("device index %u\n", index);
+ 
+-    FAudio_CreateMasteringVoice(This->faudio, &This->mst.faudio_voice, inputChannels,
++    hr = FAudio_CreateMasteringVoice(This->faudio, &This->mst.faudio_voice, inputChannels,
+             inputSampleRate, flags, index, This->mst.effect_chain);
+-#endif
++    if (FAILED(hr))
++    {
++        free_effect_chain(This->mst.effect_chain);
++        This->mst.effect_chain = NULL;
++        LeaveCriticalSection(&This->mst.lock);
++        return hr;
++    }
+ 
++    *ppMasteringVoice = &This->mst.IXAudio2MasteringVoice_iface;
+     This->mst.in_use = TRUE;
+ 
+     LeaveCriticalSection(&This->mst.lock);
