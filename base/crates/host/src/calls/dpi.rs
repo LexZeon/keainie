@@ -254,29 +254,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             });
             // 微软「MINMAXINFO」「WM_DISPLAYCHANGE」：分辨率变了，最大化仍要盖住
             // 所在屏，保留程序给的尺寸限制。询问能重入，回来先核对窗口和布局。
-            if let Some((true, style, ex)) = state.filter(|&(_, style, _)| can_move && style & WS_MAXIMIZE != 0) {
-                if let Some(info) = self.ask_min_max(h) {
-                    let same = self.windows.with(h.into(), |w| {
-                        w.is_top() && w.window == r && w.scale() == s && w.style == style && w.ex_style == ex
-                    });
-                    if same == Some(true) && std::sync::Arc::ptr_eq(&map, &display::layout()) {
-                        let primary = map.at(s)[0].area;
-                        let area = map.at(s)[map.near(r, s)].area;
-                        let rect = base_nt::zoom::maximized(&info, (primary.width(), primary.height()), area);
-                        let rect = self.off_the_taskbar(h, style, ex, rect);
-                        if rect != r {
-                            self.place(
-                                h,
-                                0,
-                                rect.left,
-                                rect.top,
-                                rect.width(),
-                                rect.height(),
-                                SWP_NOZORDER | SWP_NOACTIVATE,
-                            );
-                        }
-                    }
-                }
+            if state.is_some_and(|(seen, style, _)| seen && can_move && style & WS_MAXIMIZE != 0) {
+                self.maximize_again(h);
             } else if can_move
                 && matches!(state, Some((true, ..)))
                 && base_nt::monitor::pick(map.at(s), r, base_nt::monitor::MONITOR_DEFAULTTONULL).is_none()
@@ -286,6 +265,27 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             self.reconsider_dpi(h);
             self.send(h, 0x7e, 32, low_high(screen.width(), screen.height()));
+        }
+    }
+
+    /// 最大化着的窗口照现在的显示器、工作区重新摆
+    pub(super) fn maximize_again(&self, h: u32) {
+        use base_nt::window::{SWP_NOACTIVATE, SWP_NOZORDER, WS_MAXIMIZE};
+        let now =
+            || self.windows.with(h.into(), |w| (w.is_top() && w.seen(), w.window, w.scale(), w.style, w.ex_style));
+        let map = display::layout();
+        let Some((true, r, s, style, ex)) = now().filter(|w| w.3 & WS_MAXIMIZE != 0) else { return };
+        let Some(info) = self.ask_min_max(h) else { return };
+        if now() != Some((true, r, s, style, ex)) || !std::sync::Arc::ptr_eq(&map, &display::layout()) {
+            return;
+        }
+        let primary = map.at(s)[0].area;
+        let area = map.at(s)[map.near(r, s)].area;
+        let rect = base_nt::zoom::maximized(&info, (primary.width(), primary.height()), area);
+        let rect = self.off_the_taskbar(h, style, ex, rect);
+        if rect != r {
+            let (width, height) = (rect.width(), rect.height());
+            self.place(h, 0, rect.left, rect.top, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
         }
     }
 

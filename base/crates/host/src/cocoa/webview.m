@@ -28,6 +28,15 @@ void keainie_web_wake(void (*call)(uint32_t)) { wake=call; }
 // 盘符对到 Mac 的哪个文件夹（ADR 0157），由底座的盘符表答，写进 out，答长度，0 是没有这个盘。
 static size_t (*driveRoot)(uint8_t letter, char *out, size_t room);
 void keainie_web_drives(size_t (*call)(uint8_t, char *, size_t)) { driveRoot=call; }
+// 开着网页的那个程序自己的 exe，「C:\夹\名.exe」，写成本地页的地址。没有盘符的不记。
+static NSURL *programFile;
+void keainie_web_program(const char *path) {
+    NSString *s=[[NSString stringWithUTF8String:path] stringByReplacingOccurrencesOfString:@"\\" withString:@"/"];
+    if (s.length<4 || [s characterAtIndex:1]!=':' || [s characterAtIndex:2]!='/') return;
+    NSURLComponents *u=[NSURLComponents new];
+    u.scheme=@"keainie-file"; u.host=[s substringToIndex:1].lowercaseString; u.path=[s substringFromIndex:2];
+    programFile=u.URL;
+}
 
 typedef void (^Decision)(BOOL);
 typedef void (^Response)(id, NSString *);
@@ -111,10 +120,12 @@ typedef void (^CookieWork)(dispatch_block_t);
 @property(nonatomic,strong) NSMutableArray<NSString *> *order;
 @property(nonatomic,strong) NSMutableSet<NSString *> *hosts;
 @property(nonatomic,strong) NSString *origin;
-@property(nonatomic,strong) NSURL *requestedLocal, *requestedByHost;
+// 宿主要去、WebKit 还没来问的，一次一条：网址、算不算它亲手打开的本地页
+@property(nonatomic,strong) NSMutableArray<NSArray *> *wanted;
 @property(nonatomic,strong) NSURL *allowedLocal;
 @property(nonatomic,strong) NSMapTable<WKNavigation *,NSNumber *> *navigations;
 @property(nonatomic) unsigned serial, active, flags, reserved;
+@property(nonatomic) unsigned allowed;            // 宿主答应了、WebKit 还没真开始取的那次
 @property(nonatomic) unsigned failure, failedTag; // 出错页还没显示完，显示完才报这次导航失败
 @property(nonatomic,copy) NSString *badSite;      // 证书不对的那个地址，报完失败再说
 @property(nonatomic) int status;                  // 主文档的 HTTP 状态码
@@ -230,18 +241,81 @@ static BOOL common(NSArray<NSString *> *parts) {
 }
 // 本地页 page 能不能取本地文件 want。真 Windows 上图片、样式、脚本从哪个文件夹取都行，软件的页面也常写「../include/…」。
 // 这里收在同一个盘上它自己那套东西里：页面所在的夹往下都行；往上走的，两边共有的那一级不能是大家共用的夹。
+static NSArray<NSString *> *split(NSURL *u) {
+    NSArray *all=[u.path.lowercaseString componentsSeparatedByString:@"/"];
+    return [all subarrayWithRange:NSMakeRange(1,all.count>1?all.count-2:0)]; // 去掉开头的空和最后的文件名
+}
 static BOOL within(NSURL *page,NSURL *want) {
     if (!page.host || [page.host caseInsensitiveCompare:want.host]!=NSOrderedSame) return NO;
-    NSArray *(^split)(NSURL *)=^(NSURL *u){
-        NSArray *all=[u.path.lowercaseString componentsSeparatedByString:@"/"];
-        return [all subarrayWithRange:NSMakeRange(1,all.count>1?all.count-2:0)]; // 去掉开头的空和最后的文件名
-    };
     NSArray *from=split(page), *to=split(want);
     if ([to containsObject:@".."] || [from containsObject:@".."]) return NO;
     NSUInteger n=0;
     while (n<from.count && n<to.count && [from[n] isEqual:to[n]]) n++;
     return n==from.count || !common([from subarrayWithRange:NSMakeRange(0,n)]);
 }
+// 软件把页面现写在临时夹里、图和样式还在它装着的地方也很常见（SWT 的 Browser 就这样）：它自己那套东西同样算。
+// 装在大家共用的夹里的（直接从「下载」里开的）不算。
+static BOOL owned(NSURL *page,NSURL *want) {
+    return within(page,want) || (programFile && !common(split(programFile)) && within(programFile,want));
+}
+// 页面里写着的「file:///C:/…」，WebKit 不从别的方案底下取。换成这里的写法，能不能取还是上面说了算。
+// 只动标签里那几个属性和样式的 url()，显示出来的字不动。「\」只在认得出编码时换：汉字的第二个字节可能正是它。
+static NSString *localRefs(NSString *text,BOOL css,BOOL slashes) {
+    if (![text rangeOfString:@"file:" options:NSCaseInsensitiveSearch].length) return text;
+    static NSRegularExpression *tags,*refs,*head;
+    if (!head) {
+        NSRegularExpression *(^make)(NSString *)=^(NSString *s){
+            return [NSRegularExpression regularExpressionWithPattern:s options:NSRegularExpressionCaseInsensitive error:nil]; };
+        tags=make(@"<style\\b[^>]*>[\\s\\S]*?</style|<[a-z](?:\"[^\"]*\"|'[^']*'|[^>\"'])*>");
+        refs=make(@"(?:\\b(?:src|href|poster|data|background)\\s*=|\\burl\\()\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'>)]+))");
+        head=make(@"^\\s*file:[/\\\\]*(?:localhost[/\\\\]+)?([a-z])[:|][/\\\\]");
+    }
+    NSMutableString *out=[text mutableCopy];
+    NSArray *places=css?@[[NSNull null]]:[tags matchesInString:text options:0 range:NSMakeRange(0,text.length)];
+    for (id place in places.reverseObjectEnumerator) {
+        NSRange all=css?NSMakeRange(0,text.length):[place range];
+        for (NSTextCheckingResult *ref in [refs matchesInString:text options:0 range:all].reverseObjectEnumerator) {
+            NSRange at={NSNotFound,0};
+            for (int i=1;i<4 && at.location==NSNotFound;i++) at=[ref rangeAtIndex:i];
+            if (at.location==NSNotFound) continue;
+            NSString *was=[text substringWithRange:at];
+            NSTextCheckingResult *m=[head firstMatchInString:was options:0 range:NSMakeRange(0,was.length)];
+            if (!m) continue;
+            NSString *rest=[was substringFromIndex:NSMaxRange(m.range)];
+            if (slashes) rest=[rest stringByReplacingOccurrencesOfString:@"\\" withString:@"/"];
+            [out replaceCharactersInRange:at withString:[NSString stringWithFormat:@"keainie-file://%@/%@",
+                [was substringWithRange:[m rangeAtIndex:1]].lowercaseString,rest]];
+        }
+    }
+    return out;
+}
+static NSData *localPage(NSData *bytes,NSString *type) {
+    BOOL css=[type isEqual:@"text/css"];
+    if (!css && ![type isEqual:@"text/html"] && ![type isEqual:@"application/xhtml+xml"]) return bytes;
+    NSStringEncoding code=NSUTF8StringEncoding;
+    NSString *text=[[NSString alloc] initWithData:bytes encoding:code];
+    // 别的编码逐字节当 Latin-1，原样写得回去
+    if (!text) text=[[NSString alloc] initWithData:bytes encoding:code=NSISOLatin1StringEncoding];
+    NSString *now=text?localRefs(text,css,code==NSUTF8StringEncoding):nil;
+    return now && now!=text?[now dataUsingEncoding:code] ?: bytes:bytes;
+}
+// 脚本后来写进去的也一样。只在本地页里换。
+static NSString *const localScript=
+    @"if(location.protocol==='keainie-file:')(()=>{"
+    @"const one=s=>typeof s==='string'&&/^\\s*file:/i.test(s)?s.replace(/^\\s*file:[\\/\\\\]*(?:localhost[\\/\\\\]+)?([a-z])[:|][\\/\\\\]([^?#]*)/i,"
+    @"(_,d,p)=>'keainie-file://'+d.toLowerCase()+'/'+p.replaceAll('\\\\','/')):s;"
+    @"const all=s=>/file:/i.test(s)?String(s).replace(/<style\\b[^>]*>[^]*?<\\/style|<[a-z](?:\"[^\"]*\"|'[^']*'|[^>\"'])*>/gi,t=>"
+    @"t.replace(/((?:\\b(?:src|href|poster|data|background)\\s*=|\\burl\\()\\s*)(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'>)]+))/gi,(m,a,x,y,z)=>{"
+    @"const was=x??y??z,now=one(was);return now===was?m:a+(x!==undefined?'\"'+now+'\"':y!==undefined?\"'\"+now+\"'\":now)})):s;"
+    @"const call=(o,n,f)=>{const was=o[n];if(was)o[n]=function(...a){return was.apply(this,f(a))}};"
+    @"for(const n of['write','writeln'])call(Document.prototype,n,a=>a.map(all));"
+    @"call(Element.prototype,'insertAdjacentHTML',a=>[a[0],all(a[1])]);"
+    @"call(Element.prototype,'setAttribute',a=>/^(src|href|poster|data|background)$/i.test(a[0])?[a[0],one(a[1])]:a);"
+    @"const put=(o,n,f)=>{const d=o&&Object.getOwnPropertyDescriptor(o.prototype,n);"
+    @"if(d?.set)Object.defineProperty(o.prototype,n,{...d,set(v){d.set.call(this,f(v))}})};"
+    @"for(const n of['innerHTML','outerHTML'])put(Element,n,all);"
+    @"for(const o of['HTMLImageElement','HTMLScriptElement','HTMLMediaElement','HTMLSourceElement','HTMLIFrameElement','HTMLEmbedElement'])put(window[o],'src',one);"
+    @"for(const o of['HTMLLinkElement','HTMLAnchorElement','HTMLBaseElement'])put(window[o],'href',one);put(window.HTMLVideoElement,'poster',one)})();";
 // 盘符对的 Mac 文件夹。没接上底座时（单测）只有 C 盘。
 static NSString *driveFolder(unichar letter) {
     if (!isLetter(letter)) return nil;
@@ -893,14 +967,39 @@ static NSData *movePolicy(NSData *body,NSMutableArray<NSArray<NSString *> *> *he
     }
     return nil;
 }
+- (void)want:(NSURL *)url local:(BOOL)local {
+    if (!url) return;
+    if (self.wanted.count>=16) [self.wanted removeObjectAtIndex:0];
+    [self.wanted addObject:@[url,@(local)]];
+}
+// 连着去几次时 WebKit 可能跳过前面的不问，找着这一条，比它早的就都作废。答 0 不是宿主要去的，1 是，3 还是本地页。
+- (unsigned)takeWanted:(NSURL *)url {
+    for (NSUInteger i=0;i<self.wanted.count;i++) if ([self.wanted[i][0] isEqual:url]) {
+        unsigned got=[self.wanted[i][1] boolValue]?3:1;
+        [self.wanted removeObjectsInRange:NSMakeRange(0,i+1)];
+        return got;
+    }
+    return 0;
+}
+// SDK NavigationCompleted：又去别处，前一次还没开始取的以 OPERATION_CANCELED 收场。
+- (void)dropOlder {
+    for (NSNumber *tag in [self.requests.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+        Decision choose=self.choices[tag];
+        [self.choices removeObjectForKey:tag];
+        if (choose) choose(NO);
+    }
+    unsigned left=self.allowed;
+    self.allowed=0;
+    if (left) [self finish:left code:14];
+}
 - (void)webView:(WKWebView *)page decidePolicyForNavigationAction:(WKNavigationAction *)action
  preferences:(WKWebpagePreferences *)prefs decisionHandler:(void (^)(WKNavigationActionPolicy, WKWebpagePreferences *))decide {
     prefs.allowsContentJavaScript=!!(self.flags&FlagScript);
     void (^answer)(WKNavigationActionPolicy)=^(WKNavigationActionPolicy policy){ decide(policy,prefs); };
     NSURL *url=action.request.URL;
     // NavigationStartingEventArgs.IsUserInitiated 也包括宿主 API 发起的导航。
-    unsigned user=action.navigationType==WKNavigationTypeLinkActivated || [self.requestedByHost isEqual:url];
-    if (action.targetFrame.mainFrame) self.requestedByHost=nil;
+    unsigned host=action.targetFrame.mainFrame?[self takeWanted:url]:0;
+    unsigned user=action.navigationType==WKNavigationTypeLinkActivated || host;
     if (self.failedTag && action.targetFrame.mainFrame) { answer(WKNavigationActionPolicyAllow); return; }
     if (!action.targetFrame) {
         answer(permitted(url) && !local(url)?WKNavigationActionPolicyAllow:WKNavigationActionPolicyCancel); return;
@@ -913,7 +1012,7 @@ static NSData *movePolicy(NSData *body,NSMutableArray<NSArray<NSString *> *> *he
         if (!action.targetFrame.mainFrame) return;
         NSMutableURLRequest *next=[action.request mutableCopy];
         next.URL=to;
-        if (user) self.requestedByHost=to;
+        if (user) [self want:to local:NO];
         [self.page loadRequest:next]; return;
     }
     if (getenv("KEAINIE_BASE_WEBVIEW_TEST") && !claimed && !local(url) && url.host.length && ![url.host isEqual:@"127.0.0.1"]) {
@@ -939,18 +1038,21 @@ static NSData *movePolicy(NSData *body,NSMutableArray<NSArray<NSString *> *> *he
     }
     if (!permitted(url)) { answer(WKNavigationActionPolicyCancel); return; }
     // 磁盘上的文件由宿主打开，或者由正开着的本地页自己跳到它那套东西里的另一页。外站不能借私有方案进入磁盘。
+    BOOL here=NO;
     if (local(url)) {
         NSURL *from=self.page.URL;
         // 同一页里换锚点，WebKit 报的 sourceFrame 是上一次导航的（头一回是 about:blank），这时不取新东西，不看它。
-        BOOL here=url.fragment && [noHash(url.absoluteString) isEqual:noHash(from.absoluteString)];
-        BOOL trusted=[self.requestedLocal isEqual:url] || (local(from) && [noHash(external(from)) isEqual:noHash(self.origin)] &&
+        here=url.fragment && [noHash(url.absoluteString) isEqual:noHash(from.absoluteString)];
+        BOOL trusted=host==3 || (local(from) && [noHash(external(from)) isEqual:noHash(self.origin)] &&
             (here || (fromDisk && within(from,url))));
-        self.requestedLocal=nil;
         if (!url.host || url.user || url.password || url.port || !trusted) {
             answer(WKNavigationActionPolicyCancel); return;
         }
     }
     if (action.shouldPerformDownload) { answer(WKNavigationActionPolicyDownload); return; }
+    [self dropOlder];
+    // 只换锚点的不会再来说「开始了」
+    here=url.fragment && [noHash(url.absoluteString) isEqual:noHash(self.page.URL.absoluteString)];
     unsigned tag=++_serial;
     NSURLRequest *r=action.request;
     NSString *raw=headerLines(r.allHTTPHeaderFields), *body=encoded(r.HTTPBody);
@@ -976,6 +1078,7 @@ static NSData *movePolicy(NSData *body,NSMutableArray<NSArray<NSString *> *> *he
         }
         s.active=tag; s.activeMethod=r.HTTPMethod; s.status=0; s.expected=url; s.shown=nil; s.lost=nil;
         s.allowedLocal=local(url)?url:nil;
+        s.allowed=here?0:tag;
         answer(WKNavigationActionPolicyAllow);
     };
 }
@@ -996,6 +1099,7 @@ static NSData *movePolicy(NSData *body,NSMutableArray<NSArray<NSString *> *> *he
     else answer(WKNavigationResponsePolicyAllow);
 }
 - (void)webView:(WKWebView *)page didStartProvisionalNavigation:(WKNavigation *)nav {
+    self.allowed=0;
     if (nav) [self.navigations setObject:@(self.failedTag ?: self.active) forKey:nav];
 }
 - (void)webView:(WKWebView *)page didCommitNavigation:(WKNavigation *)nav {
@@ -1161,12 +1265,12 @@ static NSData *movePolicy(NSData *body,NSMutableArray<NSArray<NSString *> *> *he
 - (void)webView:(WKWebView *)page startURLSchemeTask:(id<WKURLSchemeTask>)task {
     NSURL *u=task.request.URL;
     NSURL *main=task.request.mainDocumentURL;
-    // 主文档按刚放行的完整 URL 核一次。WebView2《Working with local content》：只让明确导航到的文件取它自己那套东西（within）。
+    // 主文档按刚放行的完整 URL 核一次。WebView2《Working with local content》：只让明确导航到的文件取它自己和这个软件自己那套东西（owned）。
     // 拒绝编码的路径分隔符，避免目录判定和 openat 看到不同路径。
     BOOL first=[u isEqual:self.allowedLocal];
     if (first) self.allowedLocal=nil;
-    BOOL same=first || ([main.scheme isEqual:u.scheme] && [main.host.lowercaseString isEqual:u.host.lowercaseString] &&
-        !u.port && !u.user && !u.password && !main.port && [noHash(external(main)) isEqual:noHash(self.origin)] && within(main,u));
+    BOOL same=first || ([main.scheme isEqual:u.scheme] &&
+        !u.port && !u.user && !u.password && !main.port && [noHash(external(main)) isEqual:noHash(self.origin)] && owned(main,u));
     KGiven *given=first && [self.given.url isEqual:u]?self.given:nil;
     if (given) {
         self.given=nil;
@@ -1183,6 +1287,7 @@ static NSData *movePolicy(NSData *body,NSMutableArray<NSArray<NSString *> *> *he
     NSString *type=mediaType(u.pathExtension);
     if (first) [self push:ResponseReceived tag:self.active value:200 fields:@[external(u),@"GET\nOK",
         headerLines(@{@"Content-Type":type}),encoded(bytes)]];
+    bytes=localPage(bytes,type);
     // 真浏览器里本地页能用本地的图片和脚本，不能用 fetch、XMLHttpRequest 读它们的内容；往网上连照旧。每个文件又各算一个来源，
     // 嵌进来的本地页互相看不见：给它加沙盒，只是不给 allow-same-origin。
     [task didReceiveResponse:[[NSHTTPURLResponse alloc] initWithURL:u statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:@{
@@ -1228,6 +1333,7 @@ static NSData *movePolicy(NSData *body,NSMutableArray<NSArray<NSString *> *> *he
             [js appendFormat:@"{const n=%@;w.hostObjects[n]=new Proxy({},{get:(_,m)=>m==='then'?undefined:(...a)=>send('call',n,m,...a)})}",json(name)];
     }
     [js appendString:@"})();"];
+    [js appendString:localScript];
     [controller addUserScript:[[WKUserScript alloc] initWithSource:js injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:NO]];
     // SDK AddScriptToExecuteOnDocumentCreated：子框架里也跑。
     for (NSString *key in self.order)
@@ -1439,7 +1545,7 @@ static KWeb *openView(NSView *parent,NSString *folder,uint64_t tid,int scale,uns
     if (!folder.length) return nil;
     [NSApplication sharedApplication];
     KWeb *s=[KWeb new];
-    s.requests=[NSMutableDictionary dictionary]; s.downloads=[NSMutableDictionary dictionary];
+    s.wanted=[NSMutableArray array]; s.requests=[NSMutableDictionary dictionary]; s.downloads=[NSMutableDictionary dictionary];
     s.downloadDirs=[NSMutableDictionary dictionary]; s.destinations=[NSMutableDictionary dictionary];
     s.events=[NSMutableArray array]; s.choices=[NSMutableDictionary dictionary];
     s.replies=[NSMutableDictionary dictionary]; s.folders=[NSMutableDictionary dictionary]; s.asks=[NSMutableDictionary dictionary];
@@ -1581,8 +1687,8 @@ static BOOL act(KWeb *s,const Packet *p,NSArray<NSString *> *fields) {
         if (focused(w)) return [w.window makeFirstResponder:nil];
         break;
     case Html:
-        s.requestedByHost=[NSURL URLWithString:@"about:blank"]; s.requestedLocal=nil;
-        return [w loadHTMLString:[s.jar toPage:a] baseURL:s.requestedByHost]!=nil;
+        [s want:[NSURL URLWithString:@"about:blank"] local:NO];
+        return [w loadHTMLString:[s.jar toPage:a] baseURL:[NSURL URLWithString:@"about:blank"]]!=nil;
     case WatchMenu: s.watchMenu=!!p->value; break;
     case SupplyResponse: return [s supply:tag code:p->value reason:fields[0] headers:headerPairs(fields[2])];
     case RewriteRequest: return [s rewrite:tag fields:fields];
@@ -1599,14 +1705,15 @@ static BOOL act(KWeb *s,const Packet *p,NSArray<NSString *> *fields) {
     }
     case SendRequest: case Url: {
         if (a.length>=5 && [[a substringToIndex:5] caseInsensitiveCompare:@"file:"]==NSOrderedSame) {
-            s.requestedByHost=s.requestedLocal=localURL(a);
-            if (!s.requestedLocal) return NO;
-            return [w loadRequest:[NSURLRequest requestWithURL:s.requestedLocal]]!=nil;
+            NSURL *file=localURL(a);
+            if (!file) return NO;
+            [s want:file local:YES];
+            return [w loadRequest:[NSURLRequest requestWithURL:file]]!=nil;
         }
         NSURLComponents *url=[NSURLComponents componentsWithString:a];
         if (!permitted(url.URL) || local(url.URL)) return NO;
-        s.requestedByHost=[s.jar pageURL:url.URL]; s.requestedLocal=nil;
-        NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:s.requestedByHost];
+        NSURL *to=[s.jar pageURL:url.URL];
+        NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:to];
         if (p->op==SendRequest) {
             NSDictionary *headers=headerFields(fields[2]);
             NSData *body=decoded(fields[3]);
@@ -1615,12 +1722,13 @@ static BOOL act(KWeb *s,const Packet *p,NSArray<NSString *> *fields) {
             request.HTTPMethod=method; request.allHTTPHeaderFields=headers;
             if ([method isEqual:@"POST"]) request.HTTPBody=body;
         }
+        [s want:to local:NO];
         return [w loadRequest:request]!=nil;
     }
-    case Back: s.requestedByHost=s.requestedLocal=w.backForwardList.backItem.URL; [w goBack]; break;
-    case Forward: s.requestedByHost=s.requestedLocal=w.backForwardList.forwardItem.URL; [w goForward]; break;
-    case Halt: [w stopLoading]; break;
-    case Refresh: s.requestedByHost=s.requestedLocal=w.URL; return [w reload]!=nil;
+    case Back: [s want:w.backForwardList.backItem.URL local:YES]; [w goBack]; break;
+    case Forward: [s want:w.backForwardList.forwardItem.URL local:YES]; [w goForward]; break;
+    case Halt: [s.wanted removeAllObjects]; [w stopLoading]; break;
+    case Refresh: [s want:w.URL local:YES]; return [w reload]!=nil;
     case Decide: case AnswerKey: {
         KAsk *ask=p->op==Decide?s.asks[@(tag)]:nil;
         if (ask) {

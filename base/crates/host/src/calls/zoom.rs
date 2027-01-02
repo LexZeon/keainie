@@ -296,6 +296,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 盖满整台显示器的最大化让出任务栏（[`zoom::leave_taskbar`]）
     pub(super) fn off_the_taskbar(&self, hwnd: u32, style: u32, ex_style: u32, asked: Rect) -> Rect {
+        crate::display::know_room();
         let scale = self.window_scale(hwnd.into());
         let _units = base_nt::metrics::layout_at(scale);
         let room = self.room(0, asked, scale);

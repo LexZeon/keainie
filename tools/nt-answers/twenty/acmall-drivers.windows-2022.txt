@@ -1,0 +1,38 @@
+value aux = 1 wdmaud.drv
+value midi = 1 wdmaud.drv
+value midimapper = 1 midimap.dll
+value mixer = 1 wdmaud.drv
+value msacm.imaadpcm = 1 imaadp32.acm
+value msacm.l3acm = 1 C:\Windows\System32\l3codeca.acm
+value msacm.msadpcm = 1 msadp32.acm
+value msacm.msg711 = 1 msg711.acm
+value msacm.msgsm610 = 1 msgsm32.acm
+value vidc.i420 = 1 iyuv_32.dll
+value vidc.iyuv = 1 iyuv_32.dll
+value vidc.mrle = 1 msrle32.dll
+value vidc.msvc = 1 msvidc32.dll
+value vidc.uyvy = 1 msyuv.dll
+value vidc.yuy2 = 1 msyuv.dll
+value vidc.yvu9 = 1 tsbyuv.dll
+value vidc.yvyu = 1 msyuv.dll
+value wave = 1 wdmaud.drv
+value wavemapper = 1 msacm32.drv
+drivers 6 codecs 5 converters 1 filters 0 biggest 50
+driver 0 type audc tags 2 filters 0 support 1 now 1
+  tag 1 extra 4294967294 formats 16 support 1
+  tag 11 extra 2 formats 8 support 1
+driver 0 type audc tags 2 filters 0 support 1 now 1
+  tag 1 extra 4294967294 formats 36 support 1
+  tag 55 extra 12 formats 0 support 1
+driver 0 type audc tags 2 filters 0 support 1 now 1
+  tag 1 extra 4294967294 formats 16 support 1
+  tag 2 extra 32 formats 8 support 1
+driver 0 type audc tags 3 filters 0 support 1 now 1
+  tag 1 extra 4294967294 formats 10 support 1
+  tag 6 extra 0 formats 10 support 1
+  tag 7 extra 0 formats 10 support 1
+driver 0 type audc tags 2 filters 0 support 1 now 1
+  tag 1 extra 4294967294 formats 8 support 1
+  tag 31 extra 2 formats 4 support 1
+driver 0 type audc tags 1 filters 0 support 2 now 2
+  tag 1 extra 4294967294 formats 16 support 2

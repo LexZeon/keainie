@@ -841,6 +841,9 @@ B175　[下载和 PDF](webview-files.md)用写入句柄交付或取消，待验�
 | 朗读：新式的 `SpeechSynthesizer` 和老的 SAPI，以前一套答成功却给空的、一套只有架子 | 两套都照真 Windows 写，嗓子用 Mac 自己的；PDF4QT 开得了，Electron 网页能朗读；另有一块不出声的假声卡专给测试用 | [speech.md](speech.md) |
 | 拼写检查（`ISpellChecker`）和虚拟桌面：浏览器、聊天、写东西的软件拿它画红线，以前连类都没有 | 照真 Windows 写，词典用 Mac 自己的，成品不带词典文件；教的新词写在 Windows 环境里，不动 Mac 的 | [spelling.md](spelling.md) |
 | `scanf`、`printf` 的长度写法：一款软件一开就拿 `%td` 自查 | 新老两代运行库整类照真 Windows 重写，一行不差；读整数快了一倍 | [scanf-printf.md](scanf-printf.md) |
+| 音乐软件一开声音就弹警告：系统自带的转采样率组件是空壳 | 自己写了，真机十一段只差滤波器边上一点点；压缩声音的驱动、放声音的老接口两种位数一字不差。照出大缺口：系统拆媒体文件的那一半整个没有 | [media-parts.md](media-parts.md) |
+| 最大化的窗口压在 Mac 菜单栏底下，问任务栏什么都答 0 | 工作区、任务栏、程序自己的停靠条整类照真机，让开菜单栏和程序坞 | [taskbar.md](taskbar.md) |
+| VB.NET 软件一调系统接口就崩 | .NET 传参数整类问了真机五百多行：字符串、窄字符、日期、布尔、`ref` 和 COM 接口，改在 Mono 的运行时里 | [pinvoke.md](pinvoke.md) |
 | 第十批二十款软件照出来的根：开程序的命令行、常在的登记键、字体次序、热键和前台、建窗口时显示、窗口设置、云母底、汉字同一款 | 八类；头一次 18/20 开得到、16/20 做得完一件平常的事 | [tenth-batch-roots.md](tenth-batch-roots.md) |
 | WinHTTP 的 cookie、请求头、回应、日期（一个聊天软件连不上照出来的） | 三份考题 1,393 行对真 Windows 一行不差；经代理时会崩、同名的头只发最后一行、长头截断、分块正文读成空的都修了 | [winhttp.md](winhttp.md) |
 | 透明窗口里显卡画的画面怎么和底下混（GTK 4、GLFW、SDL） | OpenGL、老式 D3D11、D3D9 都透出底下的窗口；十段满分，带边框的 58 行差 1 行 | [glass-windows.md](glass-windows.md) |

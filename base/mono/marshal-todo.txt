@@ -1,0 +1,20 @@
+^builder (filled|full)
+^char 7
+^currency
+^sizes
+^mix (few|a)
+^packed filled
+^hr last
+^variant (DBNull|Char|Missing|UnknownWrapper|DispatchWrapper)
+^variant out [48]
+^max
+^copy (null|far)
+^pin bad
+^read null
+^active
+^hr (80070005|8007007e|800700c1|80070020|80131524)
+^any builder filled
+^class clear
+^let go twice
+^box returned
+^variant mine

@@ -1,0 +1,17 @@
+never came
+  take the left 1
+  nobody asks: it, on this screen it
+  the same one asks: it, on this screen it
+  another asks: it, on this screen it
+  take it again 1 another takes it 0 the top 1 another gives it back 1 it gives back 1 again 1 now another 1
+  where the taskbar is 1 no such edge 0 on a screen 1 seen without 1 with 1
+came first
+  take the left 1
+  nobody asks: it, on this screen it
+  the same one asks: it, on this screen it
+  another asks: it, on this screen it
+  take it again 1 another takes it 0 the top 1 another gives it back 1 it gives back 1 again 1 now another 1
+  where the taskbar is 1 no such edge 0 on a screen 1 seen without 1 with 1
+  work 0 0 R B
+  monitor says the same 1
+  heard after all this: 0000 0000 0000 setting 0

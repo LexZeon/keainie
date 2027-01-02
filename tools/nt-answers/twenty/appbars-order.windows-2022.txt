@@ -1,0 +1,44 @@
+the left first 1 edge 0
+  -> 0 0 60 B
+then the top 1 edge 1
+  -> 0 0 R 30
+the left asks again 1 edge 0
+  -> 0 30 60 B
+  work 60 30 R B
+  monitor says the same 1
+then the right 1 edge 2
+  -> R-70 30 R B
+the top asks again 1 edge 1
+  -> 0 0 R 30
+  work with three 60 30 R-70 B
+  monitor says the same 1
+  heard after three: 0100 0100 0100 setting 1
+  work when all left 0 0 R B
+  monitor says the same 1
+  heard after all left: 0100 0100 0000 setting 1
+left 1 edge 0
+left too 1 edge 0
+  -> 60 0 90 B
+set 1 edge 0
+  -> 60 0 150 B
+  two at the left 150 0 R B
+  monitor says the same 1
+the first asks again 1 edge 0
+  -> 0 0 60 B
+the first gets wider 1 edge 0
+  -> 0 0 80 B
+  wider 150 0 R B
+  monitor says the same 1
+  heard after wider: 0100 0100 0000 setting 1
+  the outer one stays 80 0 R B
+  monitor says the same 1
+the bottom above the taskbar 1 edge 3
+  -> 0 B-42 R B
+  work 0 0 R B-42
+  monitor says the same 1
+in the middle of nowhere 1 edge 1
+  -> 300 100 500 200
+  work 0 200 R B
+  monitor says the same 1
+  work at last 0 0 R B
+  monitor says the same 1

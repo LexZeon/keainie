@@ -44,6 +44,14 @@ static FOLDER: OnceLock<Folder> = OnceLock::new();
 pub(crate) fn set_drives(call: Folder) {
     let _ = FOLDER.set(call);
 }
+static PROGRAM: OnceLock<CString> = OnceLock::new();
+/// 程序自己的 exe 在哪（`C:\…`）：它自己那套东西，它开的本地页也能用
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn set_program(path: &str) {
+    if let Ok(path) = CString::new(path.trim_start_matches(r"\??\")) {
+        let _ = PROGRAM.set(path);
+    }
+}
 extern "C" fn drive(letter: u8, out: *mut u8, room: usize) -> usize {
     use std::os::unix::ffi::OsStrExt as _;
     let Some(folder) = FOLDER.get().and_then(|ask| ask(letter)) else { return 0 };
@@ -107,6 +115,11 @@ fn load() -> Option<Api> {
         if !drives.is_null() {
             let set: unsafe extern "C" fn(extern "C" fn(u8, *mut u8, usize) -> usize) = std::mem::transmute(drives);
             set(drive);
+        }
+        let program = libc::dlsym(lib, c"keainie_web_program".as_ptr());
+        if let (false, Some(path)) = (program.is_null(), PROGRAM.get()) {
+            let set: unsafe extern "C" fn(*const libc::c_char) = std::mem::transmute(program);
+            set(path.as_ptr());
         }
         Some(Api {
             call: std::mem::transmute::<Id, Call>(call),

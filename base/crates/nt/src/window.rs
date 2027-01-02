@@ -1140,6 +1140,10 @@ pub trait Others: Send + Sync {
     fn shell(&self) -> Option<Card> {
         None
     }
+    /// [`TRAY`] 占着哪
+    fn taskbar(&self) -> Rect {
+        Rect::default()
+    }
 }
 
 /// [`Windows::with`] 给的窗口，和有没有拿去改：只看不改的不用重写牌（[`Windows::show`]）
@@ -1291,6 +1295,7 @@ impl Windows {
                 thread: shell.thread,
                 desktop: shell.desktop,
                 last_popup: TRAY,
+                window: self.others.get()?.taskbar(),
                 ..Card::default()
             });
         }

@@ -2813,8 +2813,8 @@ twenty/sayodd.cpp	twenty/sayodd-broken.windows-2025.txt	320	-lole32 -loleaut32 -
 twenty/sayodd.cpp	twenty/sayodd-broken.windows-2025.txt	320	-m32 -lole32 -loleaut32 -luuid -lsapi	broken
 twenty/sayodd.cpp	twenty/sayodd-plain.windows-2025.txt	89	-lole32 -loleaut32 -luuid -lsapi	plain
 twenty/sayodd.cpp	twenty/sayodd-plain.windows-2025.txt	89	-m32 -lole32 -loleaut32 -luuid -lsapi	plain
-twenty/sayodd.cpp	twenty/sayodd-purge.windows-2025.txt	45	-lole32 -loleaut32 -luuid -lsapi	purge
-twenty/sayodd.cpp	twenty/sayodd-purge.windows-2025.txt	45	-m32 -lole32 -loleaut32 -luuid -lsapi	purge
+twenty/sayodd.cpp	twenty/sayodd-purge.windows-2025.txt	44	-lole32 -loleaut32 -luuid -lsapi	purge
+twenty/sayodd.cpp	twenty/sayodd-purge.windows-2025.txt	44	-m32 -lole32 -loleaut32 -luuid -lsapi	purge
 twenty/spell.cpp	twenty/spell-langs.windows-2025.txt	19	-lole32 -luuid -luser32	langs
 twenty/spell.cpp	twenty/spell-langs.windows-2025.txt	19	-m32 -lole32 -luuid -luser32	langs
 twenty/spell.cpp	twenty/spell-text.windows-2025.txt	73	-lole32 -luuid -luser32	text
@@ -2863,3 +2863,51 @@ twenty/notnumber.c	twenty/notnumber-m.windows-2025.txt	13	-luser32	m
 twenty/notnumber.c	twenty/notnumber-m.windows-2025.txt	13	-m32 -luser32	m
 twenty/menuwhere.c	twenty/menuwhere-a.windows-2025.txt	80	-luser32	a
 twenty/menuwhere.c	twenty/menuwhere-a.windows-2025.txt	80	-m32 -luser32	a
+twenty/resample.c	twenty/resample-types.windows-2022.txt	55	-lole32 -lmfplat -lmf -lmfuuid -luuid -loleaut32	types
+twenty/resample.c	twenty/resample-types.windows-2022.txt	55	-m32 -lole32 -lmfplat -lmf -lmfuuid -luuid -loleaut32	types
+twenty/resample.c	twenty/resample-flow.windows-2022.txt	23	-lole32 -lmfplat -lmf -lmfuuid -luuid -loleaut32	flow
+twenty/resample.c	twenty/resample-flow.windows-2022.txt	23	-m32 -lole32 -lmfplat -lmf -lmfuuid -luuid -loleaut32	flow
+twenty/resample.c	twenty/resample-numbers.windows-2022.txt	8	-lole32 -lmfplat -lmf -lmfuuid -luuid -loleaut32	numbers
+twenty/resample.c	small32/resample-numbers.windows-2022.txt	8	-m32 -lole32 -lmfplat -lmf -lmfuuid -luuid -loleaut32	numbers
+twenty/resample.c	twenty/resample-mix.windows-2022.txt	40	-lole32 -lmfplat -lmf -lmfuuid -luuid -loleaut32	mix
+twenty/resample.c	twenty/resample-mix.windows-2022.txt	40	-m32 -lole32 -lmfplat -lmf -lmfuuid -luuid -loleaut32	mix
+twenty/resample.c	twenty/resample-props.windows-2022.txt	16	-lole32 -lmfplat -lmf -lmfuuid -luuid -loleaut32	props
+twenty/resample.c	twenty/resample-props.windows-2022.txt	16	-m32 -lole32 -lmfplat -lmf -lmfuuid -luuid -loleaut32	props
+twenty/resample.c	twenty/resample-tones.windows-2022.txt	10	-lole32 -lmfplat -lmf -lmfuuid -luuid -loleaut32	tones
+twenty/resample.c	twenty/resample-tones.windows-2022.txt	10	-m32 -lole32 -lmfplat -lmf -lmfuuid -luuid -loleaut32	tones
+twenty/resample.c	twenty/resample-dmo.windows-2022.txt	22	-lole32 -lmfplat -lmf -lmfuuid -luuid -loleaut32	dmo
+twenty/resample.c	twenty/resample-dmo.windows-2022.txt	22	-m32 -lole32 -lmfplat -lmf -lmfuuid -luuid -loleaut32	dmo
+twenty/resample.c	twenty/resample-more.windows-2022.txt	38	-lole32 -lmfplat -lmf -lmfuuid -luuid -loleaut32	more
+twenty/resample.c	twenty/resample-more.windows-2022.txt	38	-m32 -lole32 -lmfplat -lmf -lmfuuid -luuid -loleaut32	more
+twenty/resample.c	twenty/resample-rest.windows-2022.txt	19	-lole32 -lmfplat -lmf -lmfuuid -luuid -loleaut32	rest
+twenty/resample.c	twenty/resample-rest.windows-2022.txt	19	-m32 -lole32 -lmfplat -lmf -lmfuuid -luuid -loleaut32	rest
+twenty/resample.c	twenty/resample-own.windows-2022.txt	24	-lole32 -lmfplat -lmf -lmfuuid -luuid -loleaut32	own
+twenty/resample.c	twenty/resample-own.windows-2022.txt	24	-m32 -lole32 -lmfplat -lmf -lmfuuid -luuid -loleaut32	own
+twenty/resample.c	twenty/resample-found.windows-2022.txt	4	-lole32 -lmfplat -lmf -lmfuuid -luuid -loleaut32	found
+twenty/resample.c	twenty/resample-found.windows-2022.txt	4	-m32 -lole32 -lmfplat -lmf -lmfuuid -luuid -loleaut32	found
+twenty/acmall.c	twenty/acmall-drivers.windows-2022.txt	26	-lmsacm32 -lwinmm -ladvapi32	drivers
+twenty/acmall.c	small32/acmall-drivers.windows-2022.txt	27	-m32 -lmsacm32 -lwinmm -ladvapi32	drivers
+twenty/acmall.c	twenty/acmall-formats.windows-2022.txt	6	-lmsacm32 -lwinmm -ladvapi32	formats
+twenty/acmall.c	twenty/acmall-formats.windows-2022.txt	6	-m32 -lmsacm32 -lwinmm -ladvapi32	formats
+twenty/acmall.c	twenty/acmall-convert.windows-2022.txt	18	-lmsacm32 -lwinmm -ladvapi32	convert
+twenty/acmall.c	twenty/acmall-convert.windows-2022.txt	18	-m32 -lmsacm32 -lwinmm -ladvapi32	convert
+twenty/mcisay.c	twenty/mcisay-keys.windows-2022.txt	59	-lwinmm -ladvapi32	keys
+twenty/mcisay.c	small32/mcisay-keys.windows-2022.txt	59	-m32 -lwinmm -ladvapi32	keys
+twenty/mcisay.c	twenty/mcisay-says.windows-2022.txt	49	-lwinmm -ladvapi32	says
+twenty/mcisay.c	twenty/mcisay-says.windows-2022.txt	49	-m32 -lwinmm -ladvapi32	says
+twenty/appbars.c	twenty/appbars-task.windows-2022.txt	18	-luser32 -lshell32 -lgdi32	task
+twenty/appbars.c	twenty/appbars-task.windows-2022.txt	18	-m32 -luser32 -lshell32 -lgdi32	task
+twenty/appbars.c	twenty/appbars-dock.windows-2022.txt	71	-luser32 -lshell32 -lgdi32	dock
+twenty/appbars.c	twenty/appbars-dock.windows-2022.txt	71	-m32 -luser32 -lshell32 -lgdi32	dock
+twenty/appbars.c	twenty/appbars-order.windows-2022.txt	43	-luser32 -lshell32 -lgdi32	order
+twenty/appbars.c	twenty/appbars-order.windows-2022.txt	43	-m32 -luser32 -lshell32 -lgdi32	order
+twenty/appbars.c	twenty/appbars-hide.windows-2022.txt	17	-luser32 -lshell32 -lgdi32	hide
+twenty/appbars.c	twenty/appbars-hide.windows-2022.txt	17	-m32 -luser32 -lshell32 -lgdi32	hide
+twenty/paintwho.c	twenty/paintwho-tops.windows-2022.txt	8	-luser32 -lgdi32	tops
+twenty/paintwho.c	twenty/paintwho-tops.windows-2022.txt	8	-m32 -luser32 -lgdi32	tops
+twenty/paintwho.c	twenty/paintwho-owned.windows-2022.txt	6	-luser32 -lgdi32	owned
+twenty/paintwho.c	twenty/paintwho-owned.windows-2022.txt	6	-m32 -luser32 -lgdi32	owned
+twenty/paintwho.c	twenty/paintwho-kids.windows-2022.txt	11	-luser32 -lgdi32	kids
+twenty/paintwho.c	twenty/paintwho-kids.windows-2022.txt	11	-m32 -luser32 -lgdi32	kids
+twenty/paintwho.c	twenty/paintwho-again.windows-2022.txt	2	-luser32 -lgdi32	again
+twenty/paintwho.c	twenty/paintwho-again.windows-2022.txt	2	-m32 -luser32 -lgdi32	again

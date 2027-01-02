@@ -369,6 +369,9 @@ fn connect_web(calls: &Arc<Calls<Mac, Current>>) {
     let calls = Arc::downgrade(calls);
     let drives = calls.clone();
     crate::cocoa::webview::set_drives(Box::new(move |letter| drives.upgrade()?.drives.folder_of(letter)));
+    if let Some(image) = calls.upgrade().and_then(|calls| calls.image_path().ok()) {
+        crate::cocoa::webview::set_program(&String::from_utf16_lossy(&image));
+    }
     crate::cocoa::webview::set_wake(Box::new(move |hwnd| {
         if let Some(calls) = calls.upgrade() {
             calls.post(hwnd.into(), WM_APP, 0, 0);

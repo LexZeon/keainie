@@ -1,0 +1,61 @@
+MCI32: 0
+  AVIVideo = 1 mciavi32.dll
+  CDAudio = 1 mcicda.dll
+  MPEGVideo = 1 mciqtz32.dll
+  Sequencer = 1 mciseq.dll
+  WaveAudio = 1 mciwave.dll
+MCI Extensions: 0
+  3g2 = 1 MPEGVideo
+  3gp = 1 MPEGVideo
+  3gp2 = 1 MPEGVideo
+  3gpp = 1 MPEGVideo
+  aac = 1 MPEGVideo
+  adt = 1 MPEGVideo
+  adts = 1 MPEGVideo
+  aif = 1 MPEGVideo
+  aifc = 1 MPEGVideo
+  aiff = 1 MPEGVideo
+  asf = 1 MPEGVideo
+  asx = 1 MPEGVideo
+  au = 1 MPEGVideo
+  avi = 1 avivideo
+  cda = 1 CDAudio
+  dat = 1 MPEGVideo
+  ivf = 1 MPEGVideo
+  m1v = 1 MPEGVideo
+  m2t = 1 MPEGVideo
+  m2ts = 1 MPEGVideo
+  m2v = 1 MPEGVideo
+  m3u = 1 MPEGVideo
+  m4a = 1 MPEGVideo
+  m4v = 1 MPEGVideo
+  Mid = 1 Sequencer
+  mod = 1 MPEGVideo
+  mov = 1 MPEGVideo
+  mp2 = 1 MPEGVideo
+  mp2v = 1 MPEGVideo
+  mp3 = 1 MPEGVideo
+  mp4 = 1 MPEGVideo
+  mp4v = 1 MPEGVideo
+  mpa = 1 MPEGVideo
+  mpe = 1 MPEGVideo
+  mpeg = 1 MPEGVideo
+  mpg = 1 MPEGVideo
+  mpv2 = 1 MPEGVideo
+  mts = 1 MPEGVideo
+  rmi = 1 Sequencer
+  snd = 1 MPEGVideo
+  ts = 1 MPEGVideo
+  tts = 1 MPEGVideo
+  Wav = 1 WaveAudio
+  wax = 1 MPEGVideo
+  wm = 1 MPEGVideo
+  wma = 1 MPEGVideo
+  wmv = 1 MPEGVideo
+  wmx = 1 MPEGVideo
+  wpl = 1 MPEGVideo
+  wvx = 1 MPEGVideo
+MCI: 2
+system.ini mci 0
+system.ini drivers32 451
+win.ini mci extensions 704

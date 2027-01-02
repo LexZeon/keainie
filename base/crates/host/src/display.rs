@@ -7,11 +7,13 @@
 //!
 //! 第一次要时才 dlopen，不开窗口的程序不多花这份时间；打不开、问不到（没有图形界面）就当一台 1024×768 的显示器。
 
+use crate::shared::bars::Bars;
+use base_nt::appbar::Bar;
 use base_nt::metrics::{Rect, Screen};
 use base_nt::monitor::{pick, Monitor, MONITOR_DEFAULTTONEAREST};
 use std::ffi::{c_void, CStr};
 use std::sync::{
-    atomic::{AtomicI32, Ordering},
+    atomic::{AtomicI32, AtomicU64, Ordering},
     Arc, Mutex, OnceLock, PoisonError, RwLock,
 };
 use std::time::{Duration, Instant};
@@ -41,6 +43,9 @@ pub(crate) struct Layout {
     pub scales: Vec<i32>,
     pub physical: Vec<Monitor>,
     logical: [Vec<Monitor>; 2],
+    /// 每块屏除掉系统自己占的那几边（Mac 的菜单栏、程序坞，或者程序定的工作区），还没让开停着的条
+    pub free: Vec<Rect>,
+    pub bars: Vec<Bar>,
 }
 
 fn monitor(area: Rect) -> Monitor {
@@ -79,7 +84,41 @@ impl Layout {
             installed[j] = true;
         }
         let logical = [1, 2].map(|s| rects.iter().map(|r| monitor(r.scaled(s))).collect());
-        Self { physical, logical, scales }
+        let free = physical.iter().map(|m| m.area).collect();
+        Self { physical, logical, scales, free, bars: Vec::new() }
+    }
+
+    /// 工作区（文档「MONITORINFO」的 rcWork）：每块屏先去掉 `edges`（Mac 占的四边，左、上、右、下，单位是点），
+    /// 程序定过的换成它定的，再让开停着的条
+    fn with_room(mut self, edges: &[[i32; 4]], bars: &Bars) -> Self {
+        for n in 0..self.physical.len() {
+            let (area, scale) = (self.physical[n].area, self.scales[n]);
+            let [left, top, right, bottom] = edges.get(n).copied().unwrap_or_default().map(|e| e * scale);
+            let inner = Rect {
+                left: area.left + left,
+                top: area.top + top,
+                right: area.right - right,
+                bottom: area.bottom - bottom,
+            };
+            let set = bars.set.filter(|&r| self.destination(r) == n);
+            let free = set.unwrap_or(inner);
+            let here: Vec<Bar> = bars.docked.iter().copied().filter(|b| self.destination(b.rect) == n).collect();
+            let work = base_nt::appbar::work(&here, free);
+            self.free[n] = free;
+            self.physical[n].work = work;
+            for scale in [1, 2] {
+                let work = self.inside(work, n, scale);
+                self.logical[scale as usize - 1][n].work = work;
+            }
+        }
+        self.bars.clone_from(&bars.docked);
+        self
+    }
+
+    /// 和 `old` 比，显示器没变、只有工作区变了
+    pub fn only_room_changed(&self, old: &Self) -> bool {
+        let areas = |map: &Self| map.physical.iter().map(|m| m.area).collect::<Vec<_>>();
+        self != old && self.scales == old.scales && areas(self) == areas(old)
     }
 
     pub fn at(&self, scale: i32) -> &[Monitor] {
@@ -161,21 +200,29 @@ impl Layout {
     }
 
     fn read() -> Option<Self> {
+        let bars = crate::shared::already_open().map(crate::shared::Shared::bars).unwrap_or_default();
+        let edges = EDGES.lock().unwrap_or_else(PoisonError::into_inner);
+        // 没有真屏幕的跑法只有一份，每块屏都当有它
+        let same = |map: Self| {
+            let all: Vec<[i32; 4]> = map.scales.iter().filter_map(|_| edges.first().map(|e| e.1)).collect();
+            map.with_room(&all, &bars)
+        };
         if crate::cocoa::headless() {
             if let Some(fake) = std::env::var("KEAINIE_BASE_TEST_DISPLAYS").ok().and_then(|s| Self::fake(&s)) {
-                return Some(fake);
+                return Some(same(fake));
             }
         }
         let forced = forced_scale();
         if crate::calls::stage::on() {
-            return Some(Self::new(
+            return Some(same(Self::new(
                 vec![Rect { left: 0, top: 0, right: 1920, bottom: 1080 }],
                 vec![forced.unwrap_or(1)],
-            ));
+            )));
         }
         // 同一份编号同时取范围和模式，拔屏时不会把下一台的倍数配给上一台。
         let mut rects = Vec::new();
         let mut scales = Vec::new();
+        let mut around = Vec::new();
         if let (Some(ids), Some((_, bounds, _))) = (ordered_ids(), functions()) {
             for id in ids {
                 // 安全：CGGetActiveDisplayList 刚列出的编号。
@@ -186,9 +233,12 @@ impl Layout {
                 let (left, top) = if one_display() { (0, 0) } else { (r.x as i32, r.y as i32) };
                 rects.push(Rect { left, top, right: left + r.width as i32, bottom: top + r.height as i32 });
                 scales.push(forced.unwrap_or_else(|| display_scale(id)));
+                // 无窗口的跑法没有编号（0），每块屏都当有它
+                let found = edges.iter().find(|e| e.0 == id || e.0 == 0);
+                around.push(found.map_or([0; 4], |e| e.1));
             }
         }
-        (!rects.is_empty()).then(|| Self::new(rects, scales))
+        (!rects.is_empty()).then(|| Self::new(rects, scales).with_room(&around, &bars))
     }
 
     pub fn screen(&self, scale: i32) -> Screen {
@@ -196,10 +246,58 @@ impl Layout {
         let primary = monitors[0].area;
         Screen {
             primary,
-            work: primary,
+            work: monitors[0].work,
             all: monitors.iter().fold(primary, |a, m| a.union(m.area)),
             monitors: monitors.len() as i32,
         }
+    }
+}
+
+/// Mac 的菜单栏、程序坞占着每块屏的哪几边：显示器编号（0 是不分哪块）、左上右下各多少点
+type Edges = Vec<(u32, [i32; 4])>;
+static EDGES: Mutex<Edges> = Mutex::new(Vec::new());
+/// 问过没有（1），再加上共用的条改过几回：都没变就不用再算
+static ROOM: AtomicU64 = AtomicU64::new(0);
+
+/// 问一遍 Mac 占着哪几边。Apple「NSScreen.visibleFrame」要 AppKit，所以只在程序真要工作区时才问；
+/// 不开窗口的跑法照 `KEAINIE_BASE_TEST_BARS`（左,上,右,下）。现在问不了的答 None
+fn ask_edges() -> Option<Edges> {
+    if crate::cocoa::headless() || crate::calls::stage::on() {
+        let told = std::env::var("KEAINIE_BASE_TEST_BARS").unwrap_or_default();
+        let sides: Vec<i32> = told.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+        return Some(<[i32; 4]>::try_from(sides).map(|sides| vec![(0, sides)]).unwrap_or_default());
+    }
+    crate::cocoa::macfeel::edges()
+}
+
+/// 程序要工作区以前叫一声：头一回问 Mac，以后别的程序停了条、停着的条没了才重算。
+/// 会等主线程，手里拿着窗口表的锁时不能叫
+pub(crate) fn know_room() {
+    let changes = || crate::shared::already_open().map_or(0, crate::shared::Shared::bars_changes);
+    let seen = ROOM.load(Ordering::Acquire);
+    let lives = || match crate::shared::already_open() {
+        Some(shared) => layout().bars.iter().all(|b| shared.bar_lives(b.hwnd, b.process)),
+        None => true,
+    };
+    if seen == changes() * 2 + 1 && lives() {
+        return;
+    }
+    if seen == 0 {
+        let Some(edges) = ask_edges() else { return };
+        *EDGES.lock().unwrap_or_else(PoisonError::into_inner) = edges;
+    }
+    let now = changes();
+    refresh();
+    ROOM.store(now * 2 + 1, Ordering::Release);
+}
+
+/// 显示器或者程序坞变了：再问一遍。菜单栏是我们自己为全屏窗口藏起来的不算数
+pub(crate) fn ask_room_again() {
+    if ROOM.load(Ordering::Acquire) == 0 || crate::cocoa::bars_hidden() {
+        return;
+    }
+    if let Some(edges) = ask_edges() {
+        *EDGES.lock().unwrap_or_else(PoisonError::into_inner) = edges;
     }
 }
 
@@ -366,9 +464,8 @@ pub fn scale_for(context: u32) -> i32 {
     }
 }
 
-/// 一个个显示器，主显示器在最前面（MonitorFromWindow、GetMonitorInfo 用，ADR 0280）。工作区先当整块：
-/// Mac 的菜单栏、Dock 要 AppKit 的 `visibleFrame` 才问得到，还没接（底座答的系统指标里工作区也是整块）。
-/// 问不到的当一台 [`Screen::FALLBACK`] 那么大的
+/// 一个个显示器，主显示器在最前面（MonitorFromWindow、GetMonitorInfo 用，ADR 0280）。工作区让开 Mac 的菜单栏、
+/// 程序坞和停着的条，要先 [`know_room`]。问不到的当一台 [`Screen::FALLBACK`] 那么大的
 pub fn monitors() -> Vec<base_nt::monitor::Monitor> {
     monitors_at(base_nt::metrics::process_scale())
 }

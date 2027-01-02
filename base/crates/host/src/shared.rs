@@ -37,6 +37,7 @@ use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
 
 pub(crate) mod arrival;
 pub(crate) mod atoms;
+pub(crate) mod bars;
 mod desk;
 pub(crate) mod events;
 mod helpers;

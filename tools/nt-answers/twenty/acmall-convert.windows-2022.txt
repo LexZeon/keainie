@@ -1,0 +1,18 @@
+mp3 to pcm: query 0 open 0 offline 0 size 0 110592 0 834
+pcm to mp3: query 512 open 512 offline 512
+mp3 without delay: query 0 open 0 offline 0 size 0 110592 0 834
+mp3 without block: query 0 open 0 offline 0 size 0 110592 0 834
+mp3 to half: query 0 open 0 offline 0 size 0 55296 0 1668
+mp3 to mono: query 0 open 0 offline 0 size 0 55296 0 1668
+mp3 to another rate: query 512 open 512 offline 512
+suggest 0 2 44100 176400 4 16
+mu to pcm: query 0 open 0 offline 0 size 0 20000 0 5000
+pcm to mu: query 0 open 0 offline 0 size 0 5000 0 20000
+a to pcm: query 0 open 0 offline 0 size 0 20000 0 5000
+a to mu: query 0 open 0 offline 0 size 0 10000 0 10000
+ima to pcm: query 0 open 0 offline 0 size 0 40400 0 2304
+pcm to ima: query 0 open 0 offline 0 size 0 2560 0 39390
+gsm to pcm: query 0 open 0 offline 0 size 0 97920 0 975
+pcm to gsm: query 0 open 0 offline 0 size 0 1040 0 97920
+pcm to pcm: query 0 open 0 offline 0 size 0 110252 0 908
+down: query 0 open 0 offline 0 size 0 908 0 110252

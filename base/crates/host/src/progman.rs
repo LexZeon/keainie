@@ -91,6 +91,13 @@ pub(crate) fn card() -> Card {
     }
 }
 
+/// 它的任务栏占着哪（[`base_nt::appbar::taskbar`]），这个进程的单位
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+pub(crate) fn taskbar() -> Rect {
+    let (map, scale) = (crate::display::layout(), base_nt::metrics::process_scale());
+    base_nt::appbar::taskbar(map.at(scale)[0].area, map.inside(map.free[0], 0, scale)).1
+}
+
 /// 进程单子里它那一条
 pub(crate) fn listed() -> Listed {
     let name = "explorer.exe".encode_utf16().collect();

@@ -1,0 +1,55 @@
+limits 00000000 1 1 1 1
+ids 80004001
+attributes 80004001
+i8 x2 44100: in test 00000000 set 00000000 then out 00000000; as out test 00000000 set 00000000
+i16 x1 8000: in test 00000000 set 00000000 then out 00000000; as out test 00000000 set 00000000
+i16 x2 44100: in test 00000000 set 00000000 then out 00000000; as out test 00000000 set 00000000
+i24 x2 48000: in test 00000000 set 00000000 then out 00000000; as out test 00000000 set 00000000
+i32 x2 48000: in test 00000000 set 00000000 then out 00000000; as out test 00000000 set 00000000
+f32 x2 48000: in test 00000000 set 00000000 then out 00000000; as out test 00000000 set 00000000
+f64 x2 48000: in test c00d36b4 set c00d36b4 then out c00d6d60; as out test c00d36b4 set c00d36b4
+f16 x2 48000: in test c00d36b4 set c00d36b4 then out c00d6d60; as out test c00d36b4 set c00d36b4
+i12 x2 48000: in test c00d36b4 set c00d36b4 then out c00d6d60; as out test c00d36b4 set c00d36b4
+i20 x2 48000: in test c00d36b4 set c00d36b4 then out c00d6d60; as out test c00d36b4 set c00d36b4
+i16 x0 48000: in test c00d36b4 set c00d36b4 then out c00d6d60; as out test c00d36b4 set c00d36b4
+i16 x2 0: in test c00d36b4 set c00d36b4 then out c00d6d60; as out test c00d36b4 set c00d36b4
+i16 x3 48000: in test 00000000 set 00000000 then out 00000000; as out test 00000000 set 00000000
+f32 x4 48000: in test 00000000 set 00000000 then out 00000000; as out test 00000000 set 00000000
+f32 x5 48000: in test 00000000 set 00000000 then out 00000000; as out test 00000000 set 00000000
+f32 x6 48000: in test 00000000 set 00000000 then out 00000000; as out test 00000000 set 00000000
+f32 x7 48000: in test 00000000 set 00000000 then out 00000000; as out test 00000000 set 00000000
+f32 x8 48000: in test 00000000 set 00000000 then out 00000000; as out test 00000000 set 00000000
+f32 x9 48000: in test 00000000 set 00000000 then out 00000000; as out test 00000000 set 00000000
+f32 x16 48000: in test 00000000 set 00000000 then out 00000000; as out test 00000000 set 00000000
+i16 x2 4000: in test 00000000 set 00000000 then out 00000000; as out test 00000000 set 00000000
+i16 x2 7999: in test 00000000 set 00000000 then out 00000000; as out test 00000000 set 00000000
+i16 x2 96000: in test 00000000 set 00000000 then out 00000000; as out test 00000000 set 00000000
+i16 x2 192000: in test 00000000 set 00000000 then out 00000000; as out test 00000000 set 00000000
+i16 x2 192001: in test 00000000 set 00000000 then out 00000000; as out test 00000000 set 00000000
+i16 x2 384000: in test 00000000 set 00000000 then out 00000000; as out test 00000000 set 00000000
+i16 x2 1000: in test 00000000 set 00000000 then out 00000000; as out test 00000000 set 00000000
+i16 x2 100: in test 00000000 set 00000000 then out 00000000; as out test 00000000 set 00000000
+i16 x2 1000000: in test 00000000 set 00000000 then out 00000000; as out test 00000000 set 00000000
+without major in c00d36e6 out c00d36e6
+without subtype in c00d36e6 out c00d36e6
+without channels in c00d36b4 out c00d36b4
+without rate in c00d36b4 out c00d36b4
+without block in c00d36b4 out c00d36b4
+without average in c00d36b4 out c00d36b4
+without bits in c00d36b4 out c00d36b4
+without independent in 00000000 out 00000000
+none in 00000000 now c00d6d60 out 00000000 stream 1 in c00d36b3 out c00d36b3
+in info flags 0 size 8 look 0 align 1 latency 0; out info flags 0 size 4 align 1
+current 0 00000000 items 9 mask 3 prefer 0 independent 1
+current 1 00000000 items 9 mask 0 prefer 1 independent 1
+in status 00000000 1 out status 80004001 7
+message 0 00000000
+message 1 00000000
+message 2 00000000
+message 3 00000000
+message 4 00000000
+message 10000000 00000000
+message 10000001 00000000
+message 10000002 00000000
+message 10000003 00000000
+new input, output now 00000000

@@ -2,7 +2,8 @@
  * A sound card that makes no sound.  Linked into Wine's Core Audio driver in place of the system functions the driver
  * calls (the linker takes a function of an object file before one of a framework), it gives the program one speaker of
  * 48000 frames a second, takes what is played at that pace and throws it away.  No device of this Mac is opened, asked
- * for or listed.  See build.sh. */
+ * for or listed.  KEAINIE_SILENT_MICROPHONE=1 gives it a microphone too, which hears nothing; the Mac is never asked for
+ * its own.  See build.sh. */
 #include <AudioToolbox/AudioToolbox.h>
 #include <AudioUnit/AudioUnit.h>
 #include <CoreAudio/CoreAudio.h>
@@ -14,6 +15,16 @@
 #include <unistd.h>
 
 enum { SPEAKER = 77, STREAM = 78, RATE = 48000, FRAMES = 512 };
+
+static int microphone(void)
+{
+    const char *value = getenv("KEAINIE_SILENT_MICROPHONE");
+    return value && *value == '1';
+}
+
+/* instead of the driver's authorization.m, which would ask the person in front of the Mac */
+int CoreAudio_get_capture_authorization_status(void) { return 3; }
+int CoreAudio_request_capture_authorization(void) { return 1; }
 
 static OSStatus give(UInt32 *size, void *out, const void *value, UInt32 count)
 {
@@ -30,7 +41,7 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress 
 
     if (object == kAudioObjectSystemObject)
     {
-        if (a->mSelector == kAudioHardwarePropertyDefaultInputDevice) id = kAudioObjectUnknown;
+        if (a->mSelector == kAudioHardwarePropertyDefaultInputDevice && !microphone()) id = kAudioObjectUnknown;
         return give(size, out, &id, sizeof(id));    /* the devices, the default one, the one of a name */
     }
     switch (a->mSelector)
@@ -43,7 +54,8 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress 
     }
     case kAudioDevicePropertyStreamConfiguration:
     {
-        AudioBufferList list = { output ? 1 : 0, { { output ? 2 : 0, 0, NULL } } };
+        int there = output || microphone();
+        AudioBufferList list = { there, { { there ? 2 : 0, 0, NULL } } };
         return give(size, out, &list, sizeof(list));
     }
     case kAudioDevicePropertyPreferredChannelLayout:
@@ -96,6 +108,7 @@ OSStatus AudioObjectRemovePropertyListener(AudioObjectID object, const AudioObje
 struct unit
 {
     AURenderCallbackStruct from;
+    int hears;
     AudioStreamBasicDescription format;
     Float32 volume;
     volatile int running;
@@ -125,7 +138,7 @@ static void *play(void *user)
         list.mBuffers[0].mData = buffer;
         time.mHostTime = next;
         flags = 0;
-        if (unit->from.inputProc) unit->from.inputProc(unit->from.inputProcRefCon, &flags, &time, 0, FRAMES, &list);
+        if (unit->from.inputProc) unit->from.inputProc(unit->from.inputProcRefCon, &flags, &time, unit->hears, FRAMES, unit->hears ? NULL : &list);
         time.mSampleTime += FRAMES;
         next += (uint64_t)(FRAMES / rate * 1e9 * base.denom / base.numer);
         mach_wait_until(next);
@@ -189,7 +202,12 @@ OSStatus AudioUnitSetProperty(AudioUnit instance, AudioUnitPropertyID id, AudioU
     struct unit *unit = (struct unit *)instance;
 
     if (id == kAudioUnitProperty_StreamFormat && size >= sizeof(unit->format)) memcpy(&unit->format, data, sizeof(unit->format));
-    if (id == kAudioUnitProperty_SetRenderCallback && size >= sizeof(unit->from)) memcpy(&unit->from, data, sizeof(unit->from));
+    if ((id == kAudioUnitProperty_SetRenderCallback || id == kAudioOutputUnitProperty_SetInputCallback) &&
+        size >= sizeof(unit->from))
+    {
+        memcpy(&unit->from, data, sizeof(unit->from));
+        unit->hears = id == kAudioOutputUnitProperty_SetInputCallback;
+    }
     return noErr;
 }
 
@@ -199,6 +217,12 @@ OSStatus AudioUnitGetProperty(AudioUnit instance, AudioUnitPropertyID id, AudioU
     struct unit *unit = (struct unit *)instance;
 
     if (id != kAudioUnitProperty_StreamFormat) return kAudioUnitErr_InvalidProperty;
+    if (scope == kAudioUnitScope_Input && element == 1)
+    {
+        /* what the microphone itself gives */
+        AudioStreamBasicDescription own = { 48000, kAudioFormatLinearPCM, kAudioFormatFlagsNativeFloatPacked, 4, 1, 4, 1, 32, 0 };
+        return give(size, data, &own, sizeof(own));
+    }
     return give(size, data, &unit->format, sizeof(unit->format));
 }
 
@@ -219,7 +243,12 @@ OSStatus AudioUnitGetParameter(AudioUnit instance, AudioUnitParameterID id, Audi
 OSStatus AudioUnitRender(AudioUnit instance, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *time, UInt32 bus,
                          UInt32 frames, AudioBufferList *data)
 {
-    return kAudioUnitErr_NoConnection;      /* there is no microphone */
+    UInt32 i;
+
+    if (!microphone()) return kAudioUnitErr_NoConnection;
+    for (i = 0; i < data->mNumberBuffers; i++)
+        if (data->mBuffers[i].mData) memset(data->mBuffers[i].mData, 0, data->mBuffers[i].mDataByteSize);
+    return noErr;
 }
 
 /* the synthesizer for MIDI would play on the real speaker */

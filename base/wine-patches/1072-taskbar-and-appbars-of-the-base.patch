@@ -1,0 +1,210 @@
+From: Keainie contributors
+Subject: [PATCH] shell32: 任务栏和停靠条问底座，不再问托盘窗口
+
+SHAppBarMessage 以前把消息发给自己的托盘窗口，没有那个窗口就什么都答 0，工作区也从不让开。现在整个交给底座：谁停在哪边、
+让出多少、工作区变了告诉谁，几个进程共用一张表。Mac 的菜单栏当任务栏，程序坞那边也让开。
+
+wow64 放行底座这个自有的号。答案来自真 Windows（tools/nt-answers/twenty/appbars.c，2022）。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/shell32/appbar.c
++++ b/dlls/shell32/appbar.c
+@@ -18,14 +18,13 @@
+  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+  */
+ 
+-#include <stdlib.h>
+-#include <string.h>
+ #include <stdarg.h>
+-#include <stdio.h>
+ 
++#include "ntstatus.h"
++#define WIN32_NO_STATUS
+ #include "windef.h"
+ #include "winbase.h"
+-#include "winerror.h"
++#include "winternl.h"
+ #include "shellapi.h"
+ #include "winuser.h"
+ 
+@@ -33,131 +32,56 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(appbar);
+ 
+-struct appbar_data_msg  /* platform-independent data */
++/* The host keeps the bars for all processes and knows where the screen's own bars are: base_nt::appbar.
++ * The same size for 32 and 64 bits; wow64 passes it through. */
++#define KEAINIE_APPBAR 0x4b415050
++struct appbar_ask
+ {
+-    ULONG     hWnd;
+-    UINT      uCallbackMessage;
+-    UINT      uEdge;
+-    RECT      rc;
+-    ULONGLONG lParam;
++    UINT32 what;  /* the answer on the way back */
++    UINT32 hwnd;
++    UINT32 callback;
++    UINT32 edge;
++    RECT   rc;
++    UINT64 param;
+ };
++C_ASSERT( sizeof(struct appbar_ask) == 40 );
+ 
+-struct appbar_cmd
+-{
+-    ULONG  return_map;
+-    DWORD  return_process;
+-    struct appbar_data_msg abd;
+-};
++#ifndef ABM_GETAUTOHIDEBAREX
++#define ABM_GETAUTOHIDEBAREX 0x0000000b
++#endif
+ 
+-struct appbar_response
+-{
+-    ULONGLONG result;
+-    struct appbar_data_msg abd;
+-};
+-
+ /*************************************************************************
+  * SHAppBarMessage            [SHELL32.@]
+  */
+ UINT_PTR WINAPI SHAppBarMessage(DWORD msg, PAPPBARDATA data)
+ {
+-    struct appbar_cmd command;
+-    struct appbar_response* response;
+-    HANDLE return_map;
+-    LPVOID return_view;
+-    HWND appbarmsg_window;
+-    COPYDATASTRUCT cds;
+-    DWORD_PTR msg_result;
+-    UINT_PTR ret = 0;
++    struct appbar_ask ask;
++    NTSTATUS status;
+ 
+-    TRACE("msg=%ld, data={cb=%ld, hwnd=%p}\n", msg, data->cbSize, data->hWnd);
++    TRACE( "msg %lu, size %lu, hwnd %p, edge %u, rc %s\n", msg, data->cbSize, data->hWnd, data->uEdge,
++           wine_dbgstr_rect(&data->rc) );
+ 
+-    /* These members are message dependent */
+-    switch(msg)
+-    {
+-    case ABM_NEW:
+-        TRACE("callback: %x\n", data->uCallbackMessage);
+-        break;
++    /* a smaller size is fine, an unknown larger one is not */
++    if (data->cbSize > sizeof(*data)) return 0;
+ 
+-    case ABM_GETAUTOHIDEBAR:
+-        TRACE("edge: %d\n", data->uEdge);
+-        break;
++    ask.what = msg;
++    ask.hwnd = HandleToUlong( data->hWnd );
++    ask.callback = data->uCallbackMessage;
++    ask.edge = data->uEdge;
++    ask.rc = data->rc;
++    ask.param = data->lParam;
+ 
+-    case ABM_QUERYPOS:
+-    case ABM_SETPOS:
+-        TRACE("edge: %d, rc: %s\n", data->uEdge, wine_dbgstr_rect(&data->rc));
+-        break;
+-
+-    case ABM_GETTASKBARPOS:
+-        TRACE("rc: %s\n", wine_dbgstr_rect(&data->rc));
+-        break;
+-
+-    case ABM_SETAUTOHIDEBAR:
+-        TRACE("edge: %d, lParam: %Ix\n", data->uEdge, data->lParam);
+-        break;
+-
+-    default:
+-        FIXME("unknown msg: %ld\n", msg);
+-        break;
+-    }
+-
+-    if (data->cbSize < sizeof(APPBARDATA))
++    status = NtPowerInformation( KEAINIE_APPBAR, &ask, sizeof(ask), &ask, sizeof(ask) );
++    if (status)
+     {
+-        WARN("data at %p is too small\n", data);
+-        return FALSE;
+-    }
+-
+-    command.abd.hWnd = HandleToLong( data->hWnd );
+-    command.abd.uCallbackMessage = data->uCallbackMessage;
+-    command.abd.uEdge = data->uEdge;
+-    command.abd.rc = data->rc;
+-    command.abd.lParam = data->lParam;
+-
+-    return_map = CreateFileMappingW(INVALID_HANDLE_VALUE, 0, PAGE_READWRITE, 0, sizeof(struct appbar_response), NULL);
+-    if (return_map == NULL)
+-    {
+-        ERR("couldn't create file mapping\n");
++        WARN( "the host does not answer, %#lx\n", status );
+         return 0;
+     }
+-    command.return_map = HandleToUlong( return_map );
+-
+-    command.return_process = GetCurrentProcessId();
+-
+-    appbarmsg_window = FindWindowW(L"WineAppBar", NULL);
+-    if (appbarmsg_window == NULL)
++    if (msg == ABM_QUERYPOS || msg == ABM_SETPOS || msg == ABM_GETTASKBARPOS)
+     {
+-        ERR("couldn't find appbar window\n");
+-        CloseHandle(return_map);
+-        return 0;
++        data->uEdge = ask.edge;
++        data->rc = ask.rc;
+     }
+-
+-    cds.dwData = msg;
+-    cds.cbData = sizeof(command);
+-    cds.lpData = &command;
+-
+-    SendMessageTimeoutW(appbarmsg_window, WM_COPYDATA, (WPARAM)data->hWnd, (LPARAM)&cds, SMTO_BLOCK, INFINITE, &msg_result);
+-
+-    return_view = MapViewOfFile(return_map, FILE_MAP_READ, 0, 0, sizeof(struct appbar_response));
+-    if (return_view == NULL)
+-    {
+-        ERR("MapViewOfFile failed\n");
+-        CloseHandle(return_map);
+-        return 0;
+-    }
+-
+-    response = return_view;
+-
+-    ret = response->result;
+-    if (ret)
+-    {
+-        data->hWnd = UlongToHandle( response->abd.hWnd );
+-        data->uCallbackMessage = response->abd.uCallbackMessage;
+-        data->uEdge = response->abd.uEdge;
+-        data->rc = response->abd.rc;
+-        data->lParam = response->abd.lParam;
+-    }
+-    UnmapViewOfFile(return_view);
+-
+-    CloseHandle(return_map);
+-
+-    return ret;
++    if (msg == ABM_GETAUTOHIDEBAR || msg == ABM_GETAUTOHIDEBAREX) return (UINT_PTR)UlongToHandle( ask.what );
++    return ask.what;
+ }
+--- a/dlls/wow64/system.c
++++ b/dlls/wow64/system.c
+@@ -243,8 +243,9 @@
+     /* 0x4b4d4544：正在播放的，见 windows.media.mediacontrol 的 struct shown，两种位数一样宽；
+      * 0x4b494d47：交给 Mac 解的图，见 windowscodecs/mac.c 的 struct ask；
+      * 0x4b535045：交给 Mac 念的，见 sapi/reading.h 的 struct reading_ask；
+-     * 0x4b53504c：拼写检查，见 msspellcheckingfacility/main.c 的 struct spelling_ask */
+-    if (level == 0x4b505752 || level == 0x4b4d4544 || level == 0x4b494d47 || level == 0x4b535045 || level == 0x4b53504c) return NtPowerInformation( level, in_buf, in_len, out_buf, out_len );
++     * 0x4b53504c：拼写检查，见 msspellcheckingfacility/main.c 的 struct spelling_ask；
++     * 0x4b415050：任务栏和停靠的条，见 shell32/appbar.c 的 struct appbar_ask */
++    if (level == 0x4b505752 || level == 0x4b4d4544 || level == 0x4b494d47 || level == 0x4b535045 || level == 0x4b53504c || level == 0x4b415050) return NtPowerInformation( level, in_buf, in_len, out_buf, out_len );
+ 
+     switch (level)
+     {

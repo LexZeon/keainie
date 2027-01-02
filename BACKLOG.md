@@ -128,7 +128,7 @@
 | B323 | 底座：灰度平滑的字竖直方向没对齐网格，一倍屏上比真机糊；ClearType 量出的字框少算彩边一列（gbox.c 照真机有答案） | 2 | 2 | — | 待做 |
 | B324 | 底座：程序自己用一条 `fxsave`、`xsave` 写到没碰过的页，Rosetta 会让整个进程中止（补丁 1043 只管了系统库里那处） | 1 | 2 | — | 待查 |
 | B325 | 底座：拖进来的文件路径经过符号链接时整批不收 | 1 | 1 | — | 待做 |
-| B326 | 底座：Mono 的 `NetworkInterface.GetIPStatistics` 没做（LibreHardwareMonitor 一开就要），要先会自己重编 Mono 的类库 | 1 | 3 | — | 待做 |
+| B326 | 底座：Mono 类库里（不是运行时）照出来没照真机的：`NetworkInterface.GetIPStatistics` 没做（LibreHardwareMonitor 一开就要）；错误号换成的异常种类（80070005 该是 `UnauthorizedAccessException`，我们多是 `COMException`）；`Marshal.GetActiveObject`、`GetHRForLastWin32Error` 没做；VARIANT 里 `DBNull`、`Missing`、`char` 的类型号。要重编 mscorlib，只改 Mono 自己写的那两个文件。答案见 docs/research/pinvoke.md | 2 | 3 | 0.9 | |
 | B327 | 底座：程序给画布让控件画时，状态栏、标签页、日期框、列表框、滑块、多行编辑框和真机还有差（givendc.c 有答案） | 1 | 2 | — | 待做 |
 | B328 | 底座：送输入时附的话（dwExtraInfo）交到别的进程的窗口就丢了，那边 GetMessageExtraInfo 答 0 | 1 | 1 | — | 待做 |
 | B329 | 底座：网页控件「画进合成画面」的开法剩下的：宿主的弹层盖不到网页上面；只靠可视块定位置的宿主；拿画面捕捉抓网页的（WPF 合成版控件）；`CreateCoreWebView2PointerInfo`（[webmore.md](docs/research/webmore.md)） | 2 | 3 | — | 待做 |
@@ -149,6 +149,8 @@
 | B345 | 底座：第十一到十三批的日志里好多软件都碰、现在还是空壳的一批小接口：`GetTempPath2W`、`ReplaceFileW` 的第 2 号旗标、`\\?\` 长路径的 `GetLongPathNameW`、`ChangeWindowMessageFilterEx`、`SetProcessShutdownParameters`、`PowerRegisterSuspendResumeNotification`、`GetUserObjectSecurity`；没有一款因此做不成，按「多少软件问」一批批照真机写 | 2 | 2 | 1 | |
 | B346 | 底座：通知（`ToastNotificationManager`）没有类，AppFlowy、Pixelorama、Playnite、TiddlyDesktop 都问；写的时候接 Mac 的通知中心，头一次要用户点允许 | 3 | 3 | 0.8 | |
 | B347 | 底座：`sscanf` 读小数还走大数那条路（三个小数 622 纳秒，整数 110），位数少的可以一次除出来；载入文本格式的三维模型会用到 | 1 | 1 | 0.9 | |
+| B348 | 底座：系统自己拆媒体文件的那一半整个没有（DirectShow 放 AVI、MPEG、MP3，Media Foundation 读 MP4、MP3、WMV，WMA/WMV 解码，颜色转换）。Windows 那半照用，自己写 Mac 那半，不带 GStreamer；网页播放器类、.NET `MediaElement`、Unity 过场、老游戏片头都靠它。见 docs/research/media-parts.md | 4 | 3 | 0.9 | |
+| B349 | 底座：工作区变了，别的进程里已经最大化着的窗口只收到消息，不替它重摆；真机会重摆 | 1 | 1 | 0.9 | |
 | B251 | [合树后无头验收](docs/research/verifypack.md)。四组入口已接，待在有配套 rt、SDK 的 Mac 上跑全，核对超时、真显卡和网页截图。 | — | — | — | 待外验 |
 | B252 | [底座 0.1.1 发版准备](docs/research/release011.md)。离线续装和同盘换版测试已过。v5-116 那笔的整包从头验完（App 五十项、二十五款过二十二），等用户点头公开。公开后再登记下载摘要，保留 0.1.0。 | — | — | — | 未发布 |
 | B253 | [App 和命令行失败提示](docs/research/appux.md)，[ADR 0395](docs/adr/0395-appux.md)。30 种语言的恢复提示和短诊断已接。待外验启动器弹窗、安装更新、真实故障，补后台附件通知和旧错误明细翻译。 | — | — | — | 待外验 |

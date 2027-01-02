@@ -60,7 +60,6 @@ const MACHINE: Table = &[
     (r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", &[]),
     (r"SOFTWARE\Microsoft\Windows\CurrentVersion\SharedDlls", &[]),
     (r"SOFTWARE\Microsoft\Windows\CurrentVersion\Installer", &[]),
-    (r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Drivers32", &[]),
     // 手势识别库（base/dlls/mshwgst.c）登记在哪，照 gestures.c 的 basics；名字、厂商写自己的。类型 2 是能认手势的那一类
     (
         r"SOFTWARE\Microsoft\TPG\System Recognizers\{BED9A940-7D48-48E3-9A68-F4887A5A1B2E}",
@@ -465,6 +464,10 @@ pub fn steps(facts: &Facts) -> Vec<Step> {
         steps.push(Step::Value { root: Root::LocalMachine, path, name: String::new(), data });
     }
     steps.extend(low(&steps));
+    // 只有 32 位那份有（acm.c 的 drivers）
+    let path = parts(r"SOFTWARE\WOW6432Node\Microsoft\Windows NT\CurrentVersion\Drivers32");
+    let (name, data) = ("vidc.cvid".into(), Data::Text("iccvid.dll".into()));
+    steps.push(Step::Value { root: Root::LocalMachine, path, name, data });
     // 微软「Detect if a WebView2 Runtime is already installed」。只在文档点名的两个视图登记。
     // SDK 的 FaultingModuleVersion 示例只作兼容号，能力还得问 QueryInterface（ADR 0351）。
     let client = r"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
@@ -519,6 +522,7 @@ fn low(steps: &[Step]) -> Vec<Step> {
                 let data = match name.as_str() {
                     "ProgramFilesDir" => Data::Text(r"C:\Program Files (x86)".into()),
                     "CommonFilesDir" => Data::Text(r"C:\Program Files (x86)\Common Files".into()),
+                    "msacm.l3acm" => Data::Text(r"C:\Windows\SysWOW64\l3codeca.acm".into()),
                     _ => match data {
                         Data::Text(text) => Data::Text(crate::dotnet::narrow_text(text)),
                         same => same.clone(),
@@ -612,7 +616,7 @@ pub const COUNTER_NAMES: [&str; 2] = [
 
 /// [`steps`] 这一版摆出来什么的记号：存着的种子按它（和 [`Facts`]）认是不是这一版做的，开门时不用把几千步摆一遍再算
 /// （1.7 毫秒）。表、转向的规矩改了，下面的 `the_print_is_the_one_of_this_version` 会说新的是多少
-pub const PRINT: u64 = 0x38e4_26c7_bcbc_6fef;
+pub const PRINT: u64 = 0x5382_f69c_0700_30b7;
 
 /// 存着的种子是照什么摆的：这台机器的（[`Facts`]）和这一版的（[`PRINT`]），哪样变了都不认
 pub fn print(facts: &Facts) -> String {

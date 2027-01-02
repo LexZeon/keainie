@@ -191,6 +191,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             && desktop == base_nt::winstation::INPUT_DESKTOP;
         let shell = || {
             if tray {
+                // 接着就会问它在哪
+                crate::display::know_room();
                 return base_nt::window::TRAY;
             }
             // 它在所有窗口下面，最后才轮到

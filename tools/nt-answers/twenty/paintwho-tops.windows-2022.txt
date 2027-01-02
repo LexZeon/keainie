@@ -1,0 +1,8 @@
+three just made: CBA
+asked A B C: CBA
+asked C B A: CBA
+asked B A C: CBA
+A on top, asked A B C: ACB
+A on top, asked C B A: ACB
+B active, asked A B C: BAC
+C topmost, asked A B C: CBA

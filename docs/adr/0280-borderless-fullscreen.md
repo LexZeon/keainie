@@ -126,10 +126,10 @@ Mac 那一侧是 Mac 输入题的 `frame` 从真的 NSWindow、NSApplication 上
 
 ## 没做的
 
-- 工作区先当整块显示器（AppKit 的 `visibleFrame` 还没接）。
+- 工作区先当整块显示器（AppKit 的 `visibleFrame` 还没接）。——v5-140 接了，见 [taskbar.md](../research/taskbar.md)。
 - EnumDisplayMonitors（要用户态回调）。
 - 别的线程的窗口改样式、改摆位（答还没做）。
 - HWND_TOP、HWND_BOTTOM、插在某个窗口后面的 Z 序。
 - 任务栏：Mac 的菜单栏、Dock 在 Windows 程序看来是什么（FindWindow("Shell_TrayWnd")、SHAppBarMessage 的 ABM_GETTASKBARPOS、
-  WINDOWPOS 里那个最下面的置顶窗口），上面 6 道题等它。
+  WINDOWPOS 里那个最下面的置顶窗口），上面 6 道题等它。——v5-140 做了：任务栏就是 Mac 的菜单栏。
 - 最小化、最大化（WS_MINIMIZE、WS_MAXIMIZE 现在只在 GetWindowPlacement 里读）、SetWindowPlacement 的 ptMinPosition、ptMaxPosition 只存不用。

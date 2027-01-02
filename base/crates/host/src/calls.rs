@@ -243,6 +243,7 @@ pub(crate) mod file_drop;
 mod panels;
 mod playing;
 pub(crate) use playing::{registered as media_registered, SEEK};
+mod appbar;
 mod pointer;
 mod raw;
 mod relate;
@@ -4247,6 +4248,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 if index == base_nt::metrics::SHUTTING_DOWN {
                     return Status(crate::reboot::is_shutting_down().into());
                 }
+                if appbar::is_about_room(index) {
+                    crate::display::know_room();
+                    return self.display_metric(index);
+                }
                 if crate::display::dynamic() {
                     return self.display_metric(index);
                 }
@@ -4331,8 +4336,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     self.set_last_error(base_nt::class::ERROR_INVALID_PARAMETER);
                     return Status(0);
                 }
-                let screen = self.caller_screen();
-                Status(base_nt::metrics::metric_for_dpi(a.get(0) as u32 as i32, &screen, dpi) as u32)
+                let index = a.get(0) as u32 as i32;
+                let screen = if appbar::is_about_room(index) { self.room_screen() } else { self.caller_screen() };
+                Status(base_nt::metrics::metric_for_dpi(index, &screen, dpi) as u32)
             }
             crate::wine::TWO_PARAM_MONITOR_FROM_RECT => {
                 let mut rect = [0u8; 16];
@@ -4398,6 +4404,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// MONITORINFOEXW，答 TRUE。显示器不对答 FALSE、错误码 ERROR_INVALID_MONITOR_HANDLE；cbSize 不是这两种答 FALSE、错误码 87
     fn monitor_info(&self, handle: u64, at: u64) -> Status {
         const ERROR_INVALID_MONITOR_HANDLE: u32 = 1461;
+        crate::display::know_room();
         let monitors = self.caller_monitors();
         let Some(index) = base_nt::monitor::index(handle, monitors.len()) else {
             self.set_last_error(ERROR_INVALID_MONITOR_HANDLE);
@@ -5173,6 +5180,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         {
             static USED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
             let slot = USED.load(Ordering::Relaxed) % CASCADE_SLOTS + 1;
+            if parent == 0 && (cs.x == USE_DEFAULT || cs.cx == USE_DEFAULT) {
+                crate::display::know_room();
+            }
             let work = crate::display::points().scaled(scale).work;
             let ((x, y, cx, cy), used) = default_place(style, (cs.x, cs.y, cs.cx, cs.cy), work, slot);
             if used {
@@ -6381,8 +6391,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             MacInput::Wheel { delta, across } => self.mouse_wheeled(delta, across),
             MacInput::Displays => {
                 // NSApplication.didChangeScreenParametersNotification 还可能涉及布局之外的参数。
+                let before = crate::display::layout();
+                crate::display::ask_room_again();
                 if crate::display::refresh().is_some() {
-                    self.displays_changed();
+                    // 只有工作区变了（程序坞挪了、变大小）：显示器没变，不说 WM_DISPLAYCHANGE
+                    if crate::display::layout().only_room_changed(&before) {
+                        self.room_changed();
+                    } else {
+                        self.displays_changed();
+                    }
                 }
             }
             MacInput::Frame { window, area } => {
@@ -11142,6 +11159,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 Some(Event::Place(p)) => self.place_all(&[p]),
                 Some(Event::Screen(hwnd, area)) => self.display_event(hwnd, area),
+                Some(Event::Room(hwnd)) => self.room_event(hwnd),
                 Some(Event::Reframe { hwnd, quiet }) => self.reframe(hwnd, quiet),
                 Some(Event::ForceMinimize(hwnd)) => self.finish_force_minimize(hwnd),
                 Some(Event::Happened { hook, what }) => self.deliver_win_event(hook, &what),

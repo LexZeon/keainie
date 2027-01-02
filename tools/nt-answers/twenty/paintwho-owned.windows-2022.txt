@@ -1,0 +1,6 @@
+owner and owned just made: BA
+asked A B: BA
+asked B A: BA
+shown A then B: BA
+shown B then A: AB
+a box over a disabled one: BA

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # 拼 Mono 附件：base/mono/pack.sh <底座运行时> <官方 wine-mono-10.4.1-x86.tar.xz> <编译器夹> <放哪>
 #   编译器夹：.github/workflows/mono.yml 编的 libmono-2.0-{x86_64,x86}.dll，和 System.Drawing 的源码（drawing/）
-# 出 <放哪>/wine-mono-10.4.1-keainie2.tar.xz 和 .sha256。和官方原件差三处：两份 libmono、System.Drawing 换成打了
+# 出 <放哪>/wine-mono-10.4.1-keainie3.tar.xz 和 .sha256。和官方原件差三处：两份 libmono、System.Drawing 换成打了
 # patches/mono 补丁的，多一个 lib/mono/aot-cache（事先编好的系统库和一份说明）。别的文件原样。
 set -euo pipefail
 runtime=${1:?底座运行时} official=${2:?官方附件} compiler=${3:?编译器夹} out=${4:?放哪}
@@ -36,7 +36,7 @@ END
 # 同样的东西打两回，出来一样：名字排好、时间写死、不带这台机器的用户
 find "$work/$name" -exec touch -h -t 202601010000.00 {} +
 (cd "$work" && find "$name" ! -type d | LC_ALL=C sort) > "$work/list"
-package=$out/$name-keainie2.tar.xz
+package=$out/$name-keainie3.tar.xz
 COPYFILE_DISABLE=1 tar -c --xz --options xz:compression-level=9 --uid 0 --gid 0 --uname '' --gname '' --no-mac-metadata \
     -C "$work" -f "$package" -T "$work/list"
 (cd "$out" && shasum -a 256 "${package##*/}" | tee "${package##*/}.sha256")

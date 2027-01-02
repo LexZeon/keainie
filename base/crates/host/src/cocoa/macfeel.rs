@@ -47,6 +47,7 @@ unsafe extern "C" {
     pub(super) fn keainie_window_dark(window: super::Id, dark: i32);
     fn keainie_watch_appearance(tell: extern "C" fn(bool)) -> bool;
     fn keainie_open_link(text: Id) -> bool;
+    fn keainie_edges(ids: *mut u32, sides: *mut [f64; 4], most: u32) -> u32;
 }
 
 static CHANGES: OnceLock<Sender<bool>> = OnceLock::new();
@@ -76,6 +77,22 @@ pub(crate) fn prepare(registry: &base_nt::registry::Registry, user: &str, time: 
             let _ = PREFERENCE.set(key);
         }
     }
+}
+
+/// 每块屏的编号和 Mac 的菜单栏、程序坞占着的四边（左、上、右、下，多少点）。现在碰不了 AppKit 的答 None
+pub(crate) fn edges() -> Option<Vec<(u32, [i32; 4])>> {
+    const MOST: usize = 16;
+    if !crate::main_thread::can_use_cocoa() {
+        return None;
+    }
+    crate::main_thread::on_main(|| {
+        runtime()?;
+        let (mut ids, mut sides) = ([0u32; MOST], [[0f64; 4]; MOST]);
+        // 安全：在主线程上，AppKit 装好了；两个数组都放得下 MOST 项
+        let count = unsafe { keainie_edges(ids.as_mut_ptr(), sides.as_mut_ptr(), MOST as u32) } as usize;
+        let whole = |sides: [f64; 4]| sides.map(|side| side.clamp(0.0, 4096.0).ceil() as i32);
+        Some(ids.into_iter().zip(sides).take(count).map(|(id, sides)| (id, whole(sides))).collect())
+    })
 }
 
 // Apple NSWindow.appearance 为 nil 时继承应用外观。只开窗口、不查设置的程序也要能收到变化。

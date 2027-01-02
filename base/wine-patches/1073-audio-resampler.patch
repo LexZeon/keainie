@@ -1,0 +1,1854 @@
+From: Keainie contributors
+Subject: [PATCH] resampledmo: 自己写音频重采样组件；mfplat: 找出来的组件带名字
+
+这个组件以前是空壳，DLL 在、一做事就失败：RtAudio 的音乐软件开声音时弹警告，NAudio 放 MP3 走不通。两种用法（IMFTransform、
+IMediaObject）和属性都照真机：收哪些类型、出多少帧、时间怎么算、混声道的系数、滤波器的长度和截止。算法是公开的带限插值
+（加窗的 sinc）。20 秒立体声 44100 转 48000：64 位 20 毫秒，32 位 81 毫秒。
+
+和真机还差的：滤波器边上差 0.2 分贝以内；一段带时间、后面接不带时间的，真机的时间会跳一倍，这里接着往下算。
+
+mfplat 的 MFTEnumEx 找到登记表里的组件时不读名字，MFT_FRIENDLY_NAME_Attribute 一直是空的。
+
+答案来自真 Windows（tools/nt-answers/twenty/resample.c，2022、2025 和 32 位）。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/resampledmo/Makefile.in
++++ b/dlls/resampledmo/Makefile.in
+@@ -3,5 +3,6 @@
+ 
+ SOURCES = \
+ 	version.rc \
++	resample.c \
+ 	resampledmo.c \
+ 	resampledmo.idl
+--- /dev/null
++++ b/dlls/resampledmo/resample.c
+@@ -0,0 +1,1768 @@
++/* Copyright 2022 Rémi Bernon for CodeWeavers
++ * Copyright 2027 Keainie contributors (the conversion itself, the DMO side)
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* The system's audio resampler ("Audio Resampler DSP" in the documentation), all of it here: channels are mixed with a
++ * matrix, the rate is changed with a windowed sinc.  What it answers, how much it gives for what it got, how it counts
++ * time and what numbers come out follow a real Windows: tools/nt-answers/twenty/resample.c. */
++
++#include <stdarg.h>
++#include <stddef.h>
++#include <stdlib.h>
++#include <math.h>
++#ifdef __SSE2__
++#include <emmintrin.h>
++#endif
++
++#define COBJMACROS
++#include "windef.h"
++#include "winbase.h"
++
++#include "dmoreg.h"
++#include "dmort.h"
++#include "dshow.h"
++#include "mediaerr.h"
++#include "mfapi.h"
++#include "mferror.h"
++#include "mfobjects.h"
++#include "mftransform.h"
++#include "ks.h"
++#include "ksmedia.h"
++#include "wmcodecdsp.h"
++
++#include "wine/debug.h"
++
++HRESULT resampler_create(IUnknown *outer, IUnknown **out);
++
++WINE_DEFAULT_DEBUG_CHANNEL(dmo);
++
++#define MAX_MIXED 8     /* channels that have a default place */
++
++struct format
++{
++    BOOL is_float;
++    UINT32 bits, channels, rate, block;
++    DWORD mask;
++    BOOL plain;                 /* told without a mask, as a WAVEFORMATEX */
++};
++
++struct resampler
++{
++    IUnknown IUnknown_inner;
++    IMFTransform IMFTransform_iface;
++    IMediaObject IMediaObject_iface;
++    IPropertyBag IPropertyBag_iface;
++    IPropertyStore IPropertyStore_iface;
++    IWMResamplerProps IWMResamplerProps_iface;
++    IUnknown *outer;
++    LONG refcount;
++
++    CRITICAL_SECTION cs;
++    struct format in, out;
++    BOOL has_in, has_out;
++    LONG half_length;           /* of the filter, in zero crossings */
++    LONG quality;               /* the same as the property has it, which does not hear of SetHalfFilterLength */
++    float bandwidth;            /* set by the program, of the output rate; 0 is the one of the length */
++
++    /* one matrix row per output channel */
++    float mix[MAX_MIXED][MAX_MIXED];
++    BOOL mixes, can_mix;
++    float user[MAX_MIXED][MAX_MIXED];
++    BOOL user_mix;
++
++    /* output frame n is at n * step / steps input frames */
++    UINT32 step, steps;
++    UINT32 channels;            /* in the queue: mixed down before, up afterwards */
++    UINT32 reach, taps, phases; /* the filter covers reach frames to both sides; phases rows of taps, and one more */
++    float *table;
++
++    float **queue;              /* one array per channel, frame `first` at the front */
++    size_t queued, room;
++    INT64 first, received, produced;
++    BOOL draining;
++
++    BOOL has_time;
++    LONGLONG time;              /* of the next output frame */
++    LONGLONG pending;           /* input that has not come out yet */
++};
++
++/* Format */
++
++static DWORD default_mask(UINT32 channels)
++{
++    static const DWORD masks[] = {0, 0x4, 0x3, 0x7, 0x33, 0x37, 0x3f, 0x13f, 0x63f};
++    return channels < ARRAY_SIZE(masks) ? masks[channels] : 0;
++}
++
++static UINT32 count_bits(DWORD mask)
++{
++    UINT32 count = 0;
++    for (; mask; mask &= mask - 1) count++;
++    return count;
++}
++
++/* Mixing: the tables of the documentation, and what a real one does where they say nothing */
++
++/* where a channel goes whose speaker the output does not have */
++static void fold(DWORD speaker, DWORD out, DWORD *to, float *gain)
++{
++    static const float half = 0.70711f;
++
++    to[0] = to[1] = 0;
++    gain[0] = gain[1] = half;
++    switch (speaker)
++    {
++    case SPEAKER_BACK_LEFT:
++    case SPEAKER_BACK_RIGHT:
++    case SPEAKER_SIDE_LEFT:
++    case SPEAKER_SIDE_RIGHT:
++    {
++        BOOL left = speaker == SPEAKER_BACK_LEFT || speaker == SPEAKER_SIDE_LEFT;
++        BOOL side = speaker == SPEAKER_SIDE_LEFT || speaker == SPEAKER_SIDE_RIGHT;
++        DWORD front = left ? SPEAKER_FRONT_LEFT : SPEAKER_FRONT_RIGHT;
++        DWORD other = left ? (side ? SPEAKER_BACK_LEFT : SPEAKER_SIDE_LEFT) : (side ? SPEAKER_BACK_RIGHT : SPEAKER_SIDE_RIGHT);
++
++        if (out & other)
++        {
++            to[0] = other;
++            to[1] = side ? front : left ? SPEAKER_SIDE_RIGHT : SPEAKER_SIDE_LEFT;
++            gain[0] = side ? 0.931f : 0.96f;
++            gain[1] = side ? 0.365f : 0.2774f;
++            return;
++        }
++        to[0] = front;
++        to[1] = left ? SPEAKER_FRONT_RIGHT : SPEAKER_FRONT_LEFT;
++        gain[0] = side ? 0.91425f : 0.85264f;
++        gain[1] = side ? 0.40514f : 0.5225f;
++        return;
++    }
++    case SPEAKER_BACK_CENTER:
++        if ((out & SPEAKER_BACK_LEFT) && (out & SPEAKER_BACK_RIGHT))
++        {
++            to[0] = SPEAKER_BACK_LEFT;
++            to[1] = SPEAKER_BACK_RIGHT;
++            return;
++        }
++        break;
++    case SPEAKER_FRONT_LEFT_OF_CENTER:
++    case SPEAKER_TOP_FRONT_LEFT:
++    case SPEAKER_TOP_BACK_LEFT:
++        to[0] = SPEAKER_FRONT_LEFT;
++        gain[0] = 1;
++        return;
++    case SPEAKER_FRONT_RIGHT_OF_CENTER:
++    case SPEAKER_TOP_FRONT_RIGHT:
++    case SPEAKER_TOP_BACK_RIGHT:
++        to[0] = SPEAKER_FRONT_RIGHT;
++        gain[0] = 1;
++        return;
++    }
++    to[0] = SPEAKER_FRONT_LEFT;
++    to[1] = SPEAKER_FRONT_RIGHT;
++}
++
++static BOOL build_mix(struct resampler *impl)
++{
++    DWORD in_mask = impl->in.mask, out_mask = impl->out.mask, in_bit, out_bit, to[2] = {0};
++    UINT32 in, out, i, full;
++    float gain[2] = {0}, most = 0;
++
++    memset(impl->mix, 0, sizeof(impl->mix));
++    impl->mixes = impl->in.channels != impl->out.channels || in_mask != out_mask;
++    if (!impl->mixes)
++        return TRUE;
++    if (!in_mask || !out_mask || impl->in.channels > MAX_MIXED || impl->out.channels > MAX_MIXED)
++        return FALSE;
++
++    if (impl->user_mix)
++    {
++        memcpy(impl->mix, impl->user, sizeof(impl->mix));
++        return TRUE;
++    }
++
++    full = impl->out.channels - !!(out_mask & SPEAKER_LOW_FREQUENCY);
++    for (in = 0, in_bit = 1; in < impl->in.channels; in_bit <<= 1)
++    {
++        if (!(in_mask & in_bit))
++            continue;
++        if (!(out_mask & in_bit))
++            fold(in_bit, out_mask, to, gain);
++        for (out = 0, out_bit = 1; out < impl->out.channels; out_bit <<= 1)
++        {
++            float *cell = &impl->mix[out][in];
++
++            if (!(out_mask & out_bit))
++                continue;
++            if (out_mask & in_bit)
++                *cell = in_bit == out_bit;
++            else if (in_bit == SPEAKER_LOW_FREQUENCY)
++                *cell = 0.2f / max(full, 1);
++            else if (impl->out.channels == 1)
++                *cell = 1;
++            else if (impl->in.channels == 1)
++                *cell = out_bit == SPEAKER_FRONT_LEFT || out_bit == SPEAKER_FRONT_RIGHT;
++            else for (i = 0; i < 2; i++)
++                if (to[i] == out_bit)
++                    *cell = gain[i];
++            out++;
++        }
++        in++;
++    }
++    /* one speaker takes them all, its own included; the low one a fifth */
++    if (impl->out.channels == 1)
++        for (in = 0, in_bit = 1; in < impl->in.channels; in_bit <<= 1)
++            if (in_mask & in_bit)
++                impl->mix[0][in++] = in_bit == SPEAKER_LOW_FREQUENCY ? 0.2f : 1;
++
++    for (out = 0; out < impl->out.channels; out++)
++    {
++        float sum = 0;
++        for (in = 0; in < impl->in.channels; in++)
++            sum += impl->mix[out][in];
++        most = max(most, sum);
++    }
++    for (out = 0; out < impl->out.channels; out++)
++        for (in = 0; in < impl->in.channels; in++)
++            impl->mix[out][in] = floorf(impl->mix[out][in] / max(most, 1) * 1000 + 0.5f) / 1000;
++    return TRUE;
++}
++
++/* Filter */
++
++static double bessel(double x)
++{
++    double sum = 1, term = 1;
++    int i;
++
++    for (i = 1; i < 60 && term > sum * 1e-12; i++)
++    {
++        term *= (x / 2 / i) * (x / 2 / i);
++        sum += term;
++    }
++    return sum;
++}
++
++static UINT32 common(UINT32 a, UINT32 b)
++{
++    while (b)
++    {
++        UINT32 rest = a % b;
++        a = b;
++        b = rest;
++    }
++    return a;
++}
++
++/* A Kaiser window over as many zero crossings as were asked for.  The cutoff leaves room for the slope; where it is and
++ * how far the filter reaches come from how much the real one holds back, the slope from what it lets through. */
++static BOOL build_filter(struct resampler *impl)
++{
++    static const double pi = 3.14159265358979323846, beta = 8.6;
++    double length = impl->half_length, ratio, cutoff, scale;
++    UINT32 i, k, divisor = common(impl->in.rate, impl->out.rate);
++
++    impl->step = impl->in.rate / divisor;
++    impl->steps = impl->out.rate / divisor;
++    impl->reach = 0;
++    impl->taps = impl->phases = 1;
++    free(impl->table);
++    impl->table = NULL;
++    if (impl->step == impl->steps)
++        return TRUE;
++
++    ratio = max(1.0, (double)impl->in.rate / impl->out.rate);
++    if (impl->bandwidth > 0)
++        cutoff = min(1.0, impl->bandwidth * max(1.0, (double)impl->out.rate / impl->in.rate));
++    else if (length < 25)
++        cutoff = (length + 0.25) / (length + 1.25);
++    else
++        cutoff = min(0.99, 1 - 1 / length);
++    impl->reach = ceil(length * ratio / cutoff) - 1;
++    impl->taps = 2 * impl->reach + 2;
++    /* the exact places when there are few of them, else near enough ones to draw lines between */
++    impl->phases = impl->steps <= 1024 ? impl->steps : 1024;
++    impl->phases = max(1, min(impl->phases, 16 * 1024 * 1024 / impl->taps));
++    if (!(impl->table = malloc((size_t)(impl->phases + 1) * impl->taps * sizeof(float))))
++        return FALSE;
++
++    scale = bessel(beta);
++    for (i = 0; i <= impl->phases; i++)
++    {
++        float *row = impl->table + i * impl->taps;
++        double sum = 0;
++
++        for (k = 0; k < impl->taps; k++)
++        {
++            double t = (double)k - impl->reach - (double)i / impl->phases, x = pi * t * cutoff / ratio, edge = t * cutoff / ratio / length;
++            double value = fabs(edge) >= 1 ? 0 : (fabs(x) < 1e-9 ? 1 : sin(x) / x) * bessel(beta * sqrt(1 - edge * edge)) / scale;
++            row[k] = value;
++            sum += value;
++        }
++        for (k = 0; k < impl->taps; k++)
++            row[k] /= sum;
++    }
++    return TRUE;
++}
++
++static float apply(const float *a, const float *b, UINT32 count)
++{
++    float sum = 0;
++    UINT32 i = 0;
++#ifdef __SSE2__
++    __m128 x = _mm_setzero_ps(), y = _mm_setzero_ps();
++    float four[4];
++
++    for (; i + 8 <= count; i += 8)
++    {
++        x = _mm_add_ps(x, _mm_mul_ps(_mm_loadu_ps(a + i), _mm_loadu_ps(b + i)));
++        y = _mm_add_ps(y, _mm_mul_ps(_mm_loadu_ps(a + i + 4), _mm_loadu_ps(b + i + 4)));
++    }
++    _mm_storeu_ps(four, _mm_add_ps(x, y));
++    sum = four[0] + four[1] + four[2] + four[3];
++#endif
++    for (; i < count; i++)
++        sum += a[i] * b[i];
++    return sum;
++}
++
++/* Samples */
++
++static void read_frame(const struct format *format, const BYTE *data, float *frame)
++{
++    UINT32 i;
++
++    for (i = 0; i < format->channels; i++)
++    {
++        if (format->is_float)
++            frame[i] = ((const float *)data)[i];
++        else if (format->bits == 8)
++            frame[i] = (data[i] - 128) / 128.0f;
++        else if (format->bits == 16)
++            frame[i] = ((const INT16 *)data)[i] / 32768.0f;
++        else if (format->bits == 24)
++            frame[i] = (INT32)((UINT32)data[i * 3] << 8 | (UINT32)data[i * 3 + 1] << 16 | (UINT32)data[i * 3 + 2] << 24) / 2147483648.0f;
++        else
++            frame[i] = ((const INT32 *)data)[i] / 2147483392.0f;
++    }
++}
++
++static INT32 rounded(double value, double most)
++{
++#ifdef __i386__
++    value = rint(value); /* halves go to the even one in 32-bit programs, away from zero in 64-bit ones */
++#else
++    value = value < 0 ? value - 0.5 : value + 0.5;
++#endif
++    return value >= most ? most : value <= -most ? -most : (INT32)value;
++}
++
++static void write_frame(const struct format *format, const float *frame, BYTE *data)
++{
++    UINT32 i;
++
++    for (i = 0; i < format->channels; i++)
++    {
++        float value = frame[i];
++        INT32 whole;
++
++        if (format->is_float)
++            ((float *)data)[i] = value;
++        else if (format->bits == 8)
++            data[i] = 128 + rounded(value * 128.0f, 127);
++        else if (format->bits == 16)
++            ((INT16 *)data)[i] = rounded(value * 32768.0f, 32767);
++        else if (format->bits == 24)
++        {
++            whole = rounded(value * 8388608.0f, 8388607);
++            data[i * 3] = whole;
++            data[i * 3 + 1] = whole >> 8;
++            data[i * 3 + 2] = whole >> 16;
++        }
++        else
++            ((INT32 *)data)[i] = rounded(value * 2147483392.0f, 2147483392.0);
++    }
++}
++
++/* in and out may not be the same */
++static void mix_frame(const struct resampler *impl, const float *in, float *out)
++{
++    UINT32 i, k;
++
++    for (i = 0; i < impl->out.channels; i++)
++        for (k = 0, out[i] = 0; k < impl->in.channels; k++)
++            out[i] += impl->mix[i][k] * in[k];
++}
++
++/* Stream; all of these with the lock held */
++
++static LONGLONG duration(INT64 frames, UINT32 rate)
++{
++    return (frames * 10000000 + rate / 2) / rate;
++}
++
++static void free_queue(struct resampler *impl)
++{
++    UINT32 i;
++
++    for (i = 0; impl->queue && i < impl->channels; i++)
++        free(impl->queue[i]);
++    free(impl->queue);
++    impl->queue = NULL;
++    impl->room = 0;
++}
++
++/* silence comes before the first frame */
++static void restart(struct resampler *impl)
++{
++    UINT32 i;
++
++    for (i = 0; impl->queue && i < impl->channels; i++)
++        memset(impl->queue[i], 0, impl->reach * sizeof(float));
++    impl->queued = impl->reach;
++    impl->first = -(INT64)impl->reach;
++    impl->received = impl->produced = 0;
++    impl->draining = impl->has_time = FALSE;
++    impl->time = impl->pending = 0;
++}
++
++static BOOL make_room(struct resampler *impl, size_t more)
++{
++    INT64 next = impl->produced * impl->step / impl->steps - impl->reach;
++    size_t done = next > impl->first ? min(next - impl->first, impl->queued) : 0, room;
++    UINT32 i;
++
++    if (impl->queued + more <= impl->room)
++        return TRUE;
++    for (i = 0; done && i < impl->channels; i++)
++        memmove(impl->queue[i], impl->queue[i] + done, (impl->queued - done) * sizeof(float));
++    impl->queued -= done;
++    impl->first += done;
++    if (impl->queued + more <= impl->room)
++        return TRUE;
++
++    room = (impl->queued + more) * 2;
++    for (i = 0; i < impl->channels; i++)
++    {
++        float *bigger = realloc(impl->queue[i], room * sizeof(float));
++        if (!bigger)
++            return FALSE;
++        impl->queue[i] = bigger;
++    }
++    impl->room = room;
++    return TRUE;
++}
++
++/* new types or another filter: start over */
++static HRESULT configure(struct resampler *impl)
++{
++    free_queue(impl);
++    if (!impl->has_in || !impl->has_out)
++        return S_OK;
++
++    impl->can_mix = build_mix(impl);
++    impl->channels = min(impl->in.channels, impl->out.channels);
++    if (!build_filter(impl) || !(impl->queue = calloc(impl->channels, sizeof(*impl->queue))))
++        return E_OUTOFMEMORY;
++    impl->queued = 0;
++    impl->produced = 0;
++    impl->first = 0;
++    if (!make_room(impl, impl->reach + 4096))
++        return E_OUTOFMEMORY;
++    restart(impl);
++    return S_OK;
++}
++
++static BOOL is_ready(const struct resampler *impl)
++{
++    return !!impl->queue;
++}
++
++/* frames that can be had now, and with `all` the ones the end of the stream brings too */
++static INT64 available(const struct resampler *impl, BOOL all)
++{
++    INT64 end = impl->received - (all || !impl->reach ? 0 : 1 + impl->reach), count;
++
++    if (end <= 0)
++        return 0;
++    /* those n with n * step / steps before the frame `end` */
++    count = (end * impl->steps + impl->step - 1) / impl->step;
++    if (all && impl->reach)
++        count = (end - 1) * impl->steps / impl->step + 1;
++    return max(count - impl->produced, 0);
++}
++
++static BOOL accepts(const struct resampler *impl)
++{
++    return !impl->draining && !available(impl, FALSE);
++}
++
++static HRESULT push(struct resampler *impl, const BYTE *data, DWORD size, const LONGLONG *time)
++{
++    UINT32 i, frames = size / impl->in.block;
++    float source[256], mixed[MAX_MIXED], *frame, *big = NULL;
++    size_t k;
++
++    if (!impl->can_mix)
++        return E_NOTIMPL;
++    if (!frames)
++        return S_OK;
++    if (!make_room(impl, frames))
++        return E_OUTOFMEMORY;
++    if (impl->in.channels > ARRAY_SIZE(source) && !(big = malloc(impl->in.channels * sizeof(float))))
++        return E_OUTOFMEMORY;
++    frame = big ? big : source;
++
++    for (k = 0; k < frames; k++, data += impl->in.block)
++    {
++        const float *from = frame;
++
++        read_frame(&impl->in, data, frame);
++        if (impl->mixes && impl->channels == impl->out.channels)
++        {
++            mix_frame(impl, frame, mixed);
++            from = mixed;
++        }
++        for (i = 0; i < impl->channels; i++)
++            impl->queue[i][impl->queued + k] = from[i];
++    }
++    free(big);
++    impl->queued += frames;
++    impl->received += frames;
++    if (time)
++    {
++        impl->time = *time - impl->pending;
++        impl->has_time = TRUE;
++    }
++    impl->pending += duration(frames, impl->in.rate);
++    return S_OK;
++}
++
++static void drain(struct resampler *impl)
++{
++    if (impl->received)
++        impl->draining = TRUE;
++}
++
++/* S_FALSE: needs more input.  What the end of the stream brings comes by itself, and something may always follow it. */
++static HRESULT pull(struct resampler *impl, BYTE *data, DWORD size, DWORD *given, BOOL *more, LONGLONG *time, LONGLONG *length)
++{
++    INT64 count = available(impl, FALSE), ready = size / impl->out.block, k;
++    BOOL tail = FALSE;
++    float source[256], mixed[MAX_MIXED], *frame, *big = NULL;
++    UINT32 i;
++
++    *given = 0;
++    *more = FALSE;
++    if (!count && impl->draining)
++        count = available(impl, TRUE), tail = TRUE;
++    if (!count && impl->draining)
++    {
++        restart(impl);
++        return S_FALSE;
++    }
++    if (!count || !ready)
++        return S_FALSE;
++    *more = tail || count > ready || (impl->draining && available(impl, TRUE) > count);
++    count = min(count, ready);
++
++    /* silence follows the last frame */
++    if (tail && impl->first + (INT64)impl->queued < impl->received + impl->reach + 1)
++    {
++        size_t silence = impl->received + impl->reach + 1 - (impl->first + impl->queued);
++
++        if (!make_room(impl, silence))
++            return E_OUTOFMEMORY;
++        for (i = 0; i < impl->channels; i++)
++            memset(impl->queue[i] + impl->queued, 0, silence * sizeof(float));
++        impl->queued += silence;
++    }
++    if (impl->out.channels > ARRAY_SIZE(source) && !(big = malloc(impl->out.channels * sizeof(float))))
++        return E_OUTOFMEMORY;
++    frame = big ? big : source;
++
++    for (k = 0; k < count; k++, data += impl->out.block)
++    {
++        INT64 at = (impl->produced + k) * impl->step;
++        UINT32 phase = at % impl->steps;
++        size_t from = at / impl->steps - impl->reach - impl->first;
++        const float *out = frame;
++
++        if (!impl->reach)
++        {
++            for (i = 0; i < impl->channels; i++)
++                frame[i] = impl->queue[i][from];
++        }
++        else if (impl->phases == impl->steps)
++        {
++            for (i = 0; i < impl->channels; i++)
++                frame[i] = apply(impl->queue[i] + from, impl->table + phase * impl->taps, impl->taps);
++        }
++        else
++        {
++            double place = (double)phase * impl->phases / impl->steps;
++            const float *row = impl->table + (UINT32)place * impl->taps;
++            float part = place - (UINT32)place;
++
++            for (i = 0; i < impl->channels; i++)
++                frame[i] = apply(impl->queue[i] + from, row, impl->taps) * (1 - part)
++                        + apply(impl->queue[i] + from, row + impl->taps, impl->taps) * part;
++        }
++        if (impl->mixes && impl->channels != impl->out.channels)
++        {
++            mix_frame(impl, frame, mixed);
++            out = mixed;
++        }
++        write_frame(&impl->out, out, data);
++    }
++    free(big);
++
++    impl->produced += count;
++    *given = count * impl->out.block;
++    *time = impl->time;
++    *length = duration(count, impl->out.rate);
++    impl->time += *length;
++    impl->pending -= *length;
++    return S_OK;
++}
++
++/* Types */
++
++static HRESULT check_format(struct format *format, BOOL is_float, UINT32 bits, UINT32 channels, UINT32 rate, DWORD mask)
++{
++    if (is_float ? bits != 32 : bits != 8 && bits != 16 && bits != 24 && bits != 32)
++        return MF_E_INVALIDMEDIATYPE;
++    if (!channels || !rate || channels > 0xffff / (bits / 8))
++        return MF_E_INVALIDMEDIATYPE;
++    if (mask && count_bits(mask) != channels)
++        return MF_E_INVALIDMEDIATYPE;
++
++    format->is_float = is_float;
++    format->bits = bits;
++    format->channels = channels;
++    format->rate = rate;
++    format->block = bits / 8 * channels;
++    format->mask = mask ? mask : default_mask(channels);
++    format->plain = !mask && !is_float && channels <= 2 && bits <= 16;
++    return S_OK;
++}
++
++static HRESULT read_media_type(IMFMediaType *type, struct format *format)
++{
++    UINT32 bits, channels, rate, block, average, mask;
++    GUID major, subtype;
++
++    if (FAILED(IMFMediaType_GetGUID(type, &MF_MT_MAJOR_TYPE, &major))
++            || FAILED(IMFMediaType_GetGUID(type, &MF_MT_SUBTYPE, &subtype)))
++        return MF_E_ATTRIBUTENOTFOUND;
++    if (!IsEqualGUID(&major, &MFMediaType_Audio))
++        return MF_E_INVALIDMEDIATYPE;
++    if (!IsEqualGUID(&subtype, &MFAudioFormat_PCM) && !IsEqualGUID(&subtype, &MFAudioFormat_Float))
++        return MF_E_INVALIDMEDIATYPE;
++    if (FAILED(IMFMediaType_GetUINT32(type, &MF_MT_AUDIO_BITS_PER_SAMPLE, &bits))
++            || FAILED(IMFMediaType_GetUINT32(type, &MF_MT_AUDIO_NUM_CHANNELS, &channels))
++            || FAILED(IMFMediaType_GetUINT32(type, &MF_MT_AUDIO_SAMPLES_PER_SECOND, &rate))
++            || FAILED(IMFMediaType_GetUINT32(type, &MF_MT_AUDIO_BLOCK_ALIGNMENT, &block))
++            || FAILED(IMFMediaType_GetUINT32(type, &MF_MT_AUDIO_AVG_BYTES_PER_SECOND, &average)))
++        return MF_E_INVALIDMEDIATYPE;
++    if (FAILED(IMFMediaType_GetUINT32(type, &MF_MT_AUDIO_CHANNEL_MASK, &mask)))
++        mask = 0;
++    return check_format(format, IsEqualGUID(&subtype, &MFAudioFormat_Float), bits, channels, rate, mask);
++}
++
++static HRESULT make_media_type(const struct format *format, IMFMediaType **type)
++{
++    IMFMediaType *made;
++    HRESULT hr;
++
++    *type = NULL;
++    if (FAILED(hr = MFCreateMediaType(&made)))
++        return hr;
++    if (FAILED(hr = IMFMediaType_SetGUID(made, &MF_MT_MAJOR_TYPE, &MFMediaType_Audio))
++            || FAILED(hr = IMFMediaType_SetGUID(made, &MF_MT_SUBTYPE, format->is_float ? &MFAudioFormat_Float : &MFAudioFormat_PCM))
++            || FAILED(hr = IMFMediaType_SetUINT32(made, &MF_MT_AUDIO_NUM_CHANNELS, format->channels))
++            || FAILED(hr = IMFMediaType_SetUINT32(made, &MF_MT_AUDIO_SAMPLES_PER_SECOND, format->rate))
++            || FAILED(hr = IMFMediaType_SetUINT32(made, &MF_MT_AUDIO_BLOCK_ALIGNMENT, format->block))
++            || FAILED(hr = IMFMediaType_SetUINT32(made, &MF_MT_AUDIO_AVG_BYTES_PER_SECOND, format->block * format->rate))
++            || FAILED(hr = IMFMediaType_SetUINT32(made, &MF_MT_AUDIO_BITS_PER_SAMPLE, format->bits))
++            || FAILED(hr = IMFMediaType_SetUINT32(made, &MF_MT_ALL_SAMPLES_INDEPENDENT, 1)))
++        goto failed;
++    if (format->plain)
++        hr = IMFMediaType_SetUINT32(made, &MF_MT_AUDIO_PREFER_WAVEFORMATEX, 1);
++    else if (format->mask)
++        hr = IMFMediaType_SetUINT32(made, &MF_MT_AUDIO_CHANNEL_MASK, format->mask);
++    if (FAILED(hr))
++        goto failed;
++    *type = made;
++    return S_OK;
++
++failed:
++    IMFMediaType_Release(made);
++    return hr;
++}
++
++static HRESULT read_dmo_type(const DMO_MEDIA_TYPE *type, struct format *format)
++{
++    const WAVEFORMATEXTENSIBLE *wide = (const WAVEFORMATEXTENSIBLE *)type->pbFormat;
++    const WAVEFORMATEX *wave = (const WAVEFORMATEX *)type->pbFormat;
++    BOOL is_float = IsEqualGUID(&type->subtype, &MEDIASUBTYPE_IEEE_FLOAT);
++    DWORD mask = 0;
++
++    if (!IsEqualGUID(&type->majortype, &MEDIATYPE_Audio) || (!is_float && !IsEqualGUID(&type->subtype, &MEDIASUBTYPE_PCM))
++            || !IsEqualGUID(&type->formattype, &FORMAT_WaveFormatEx) || !wave || type->cbFormat < sizeof(PCMWAVEFORMAT))
++        return DMO_E_TYPE_NOT_ACCEPTED;
++    if (wave->wFormatTag == WAVE_FORMAT_EXTENSIBLE)
++    {
++        if (type->cbFormat < sizeof(*wide) || !IsEqualGUID(&wide->SubFormat, &type->subtype))
++            return DMO_E_TYPE_NOT_ACCEPTED;
++        mask = wide->dwChannelMask;
++    }
++    else if (wave->wFormatTag != (is_float ? WAVE_FORMAT_IEEE_FLOAT : WAVE_FORMAT_PCM))
++        return DMO_E_TYPE_NOT_ACCEPTED;
++    if (FAILED(check_format(format, is_float, wave->wBitsPerSample, wave->nChannels, wave->nSamplesPerSec, mask)))
++        return DMO_E_TYPE_NOT_ACCEPTED;
++    if (wave->wFormatTag != WAVE_FORMAT_EXTENSIBLE)
++        format->plain = TRUE;
++    return S_OK;
++}
++
++static HRESULT make_dmo_type(const struct format *format, DMO_MEDIA_TYPE *type)
++{
++    DWORD size = format->plain ? sizeof(WAVEFORMATEX) : sizeof(WAVEFORMATEXTENSIBLE);
++    WAVEFORMATEXTENSIBLE *wide;
++    HRESULT hr;
++
++    if (FAILED(hr = MoInitMediaType(type, size)))
++        return hr;
++    type->majortype = MEDIATYPE_Audio;
++    type->subtype = format->is_float ? MEDIASUBTYPE_IEEE_FLOAT : MEDIASUBTYPE_PCM;
++    type->formattype = FORMAT_WaveFormatEx;
++    type->bFixedSizeSamples = TRUE;
++    type->bTemporalCompression = FALSE;
++    type->lSampleSize = format->block;
++
++    wide = (WAVEFORMATEXTENSIBLE *)type->pbFormat;
++    memset(wide, 0, size);
++    wide->Format.wFormatTag = format->is_float ? WAVE_FORMAT_IEEE_FLOAT : WAVE_FORMAT_PCM;
++    wide->Format.nChannels = format->channels;
++    wide->Format.nSamplesPerSec = format->rate;
++    wide->Format.nAvgBytesPerSec = format->rate * format->block;
++    wide->Format.nBlockAlign = format->block;
++    wide->Format.wBitsPerSample = format->bits;
++    if (!format->plain)
++    {
++        wide->Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
++        wide->Format.cbSize = sizeof(*wide) - sizeof(wide->Format);
++        wide->Samples.wValidBitsPerSample = format->bits;
++        wide->dwChannelMask = format->mask;
++        wide->SubFormat = type->subtype;
++    }
++    return S_OK;
++}
++
++/* none: takes the type away */
++static HRESULT set_type(struct resampler *impl, BOOL output, const struct format *format)
++{
++    HRESULT hr;
++
++    EnterCriticalSection(&impl->cs);
++    if (output)
++    {
++        if ((impl->has_out = !!format))
++            impl->out = *format;
++    }
++    else if ((impl->has_in = !!format))
++        impl->in = *format;
++    impl->user_mix = FALSE;
++    hr = configure(impl);
++    LeaveCriticalSection(&impl->cs);
++    return hr;
++}
++
++/* IUnknown */
++
++static inline struct resampler *impl_from_IUnknown(IUnknown *iface)
++{
++    return CONTAINING_RECORD(iface, struct resampler, IUnknown_inner);
++}
++
++static HRESULT WINAPI unknown_QueryInterface(IUnknown *iface, REFIID iid, void **out)
++{
++    struct resampler *impl = impl_from_IUnknown(iface);
++
++    TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
++
++    if (IsEqualGUID(iid, &IID_IUnknown))
++        *out = &impl->IUnknown_inner;
++    else if (IsEqualGUID(iid, &IID_IMFTransform))
++        *out = &impl->IMFTransform_iface;
++    else if (IsEqualGUID(iid, &IID_IMediaObject))
++        *out = &impl->IMediaObject_iface;
++    else if (IsEqualIID(iid, &IID_IPropertyBag))
++        *out = &impl->IPropertyBag_iface;
++    else if (IsEqualIID(iid, &IID_IPropertyStore))
++        *out = &impl->IPropertyStore_iface;
++    else if (IsEqualIID(iid, &IID_IWMResamplerProps))
++        *out = &impl->IWMResamplerProps_iface;
++    else
++    {
++        *out = NULL;
++        WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
++        return E_NOINTERFACE;
++    }
++
++    IUnknown_AddRef((IUnknown *)*out);
++    return S_OK;
++}
++
++static ULONG WINAPI unknown_AddRef(IUnknown *iface)
++{
++    struct resampler *impl = impl_from_IUnknown(iface);
++    ULONG refcount = InterlockedIncrement(&impl->refcount);
++
++    TRACE("iface %p increasing refcount to %lu.\n", iface, refcount);
++    return refcount;
++}
++
++static ULONG WINAPI unknown_Release(IUnknown *iface)
++{
++    struct resampler *impl = impl_from_IUnknown(iface);
++    ULONG refcount = InterlockedDecrement(&impl->refcount);
++
++    TRACE("iface %p decreasing refcount to %lu.\n", iface, refcount);
++
++    if (!refcount)
++    {
++        free_queue(impl);
++        free(impl->table);
++        DeleteCriticalSection(&impl->cs);
++        free(impl);
++    }
++    return refcount;
++}
++
++static const IUnknownVtbl unknown_vtbl =
++{
++    unknown_QueryInterface,
++    unknown_AddRef,
++    unknown_Release,
++};
++
++/* every other face passes these on to whoever owns the object */
++#define OUTER(type, prefix) \
++static inline struct resampler *impl_from_##type(type *iface) \
++{ \
++    return CONTAINING_RECORD(iface, struct resampler, type##_iface); \
++} \
++static HRESULT WINAPI prefix##_QueryInterface(type *iface, REFIID iid, void **out) \
++{ \
++    return IUnknown_QueryInterface(impl_from_##type(iface)->outer, iid, out); \
++} \
++static ULONG WINAPI prefix##_AddRef(type *iface) \
++{ \
++    return IUnknown_AddRef(impl_from_##type(iface)->outer); \
++} \
++static ULONG WINAPI prefix##_Release(type *iface) \
++{ \
++    return IUnknown_Release(impl_from_##type(iface)->outer); \
++}
++
++/* IMFTransform */
++
++OUTER(IMFTransform, transform)
++
++static HRESULT WINAPI transform_GetStreamLimits(IMFTransform *iface, DWORD *input_minimum,
++        DWORD *input_maximum, DWORD *output_minimum, DWORD *output_maximum)
++{
++    TRACE("iface %p, input_minimum %p, input_maximum %p, output_minimum %p, output_maximum %p.\n",
++            iface, input_minimum, input_maximum, output_minimum, output_maximum);
++    *input_minimum = *input_maximum = *output_minimum = *output_maximum = 1;
++    return S_OK;
++}
++
++static HRESULT WINAPI transform_GetStreamCount(IMFTransform *iface, DWORD *inputs, DWORD *outputs)
++{
++    TRACE("iface %p, inputs %p, outputs %p.\n", iface, inputs, outputs);
++    *inputs = *outputs = 1;
++    return S_OK;
++}
++
++static HRESULT WINAPI transform_GetStreamIDs(IMFTransform *iface, DWORD input_size, DWORD *inputs,
++        DWORD output_size, DWORD *outputs)
++{
++    TRACE("iface %p, input_size %lu, inputs %p, output_size %lu, outputs %p.\n", iface,
++            input_size, inputs, output_size, outputs);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI transform_GetInputStreamInfo(IMFTransform *iface, DWORD id, MFT_INPUT_STREAM_INFO *info)
++{
++    struct resampler *impl = impl_from_IMFTransform(iface);
++
++    TRACE("iface %p, id %#lx, info %p.\n", iface, id, info);
++
++    memset(info, 0, sizeof(*info));
++    if (!impl->has_in || !impl->has_out)
++        return MF_E_TRANSFORM_TYPE_NOT_SET;
++    info->cbSize = impl->in.block;
++    info->cbAlignment = 1;
++    return S_OK;
++}
++
++static HRESULT WINAPI transform_GetOutputStreamInfo(IMFTransform *iface, DWORD id, MFT_OUTPUT_STREAM_INFO *info)
++{
++    struct resampler *impl = impl_from_IMFTransform(iface);
++
++    TRACE("iface %p, id %#lx, info %p.\n", iface, id, info);
++
++    memset(info, 0, sizeof(*info));
++    if (!impl->has_in || !impl->has_out)
++        return MF_E_TRANSFORM_TYPE_NOT_SET;
++    info->cbSize = impl->out.block;
++    info->cbAlignment = 1;
++    return S_OK;
++}
++
++static HRESULT WINAPI transform_GetAttributes(IMFTransform *iface, IMFAttributes **attributes)
++{
++    TRACE("iface %p, attributes %p.\n", iface, attributes);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI transform_GetInputStreamAttributes(IMFTransform *iface, DWORD id, IMFAttributes **attributes)
++{
++    TRACE("iface %p, id %#lx, attributes %p.\n", iface, id, attributes);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI transform_GetOutputStreamAttributes(IMFTransform *iface, DWORD id, IMFAttributes **attributes)
++{
++    TRACE("iface %p, id %#lx, attributes %p.\n", iface, id, attributes);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI transform_DeleteInputStream(IMFTransform *iface, DWORD id)
++{
++    TRACE("iface %p, id %#lx.\n", iface, id);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI transform_AddInputStreams(IMFTransform *iface, DWORD streams, DWORD *ids)
++{
++    TRACE("iface %p, streams %lu, ids %p.\n", iface, streams, ids);
++    return E_NOTIMPL;
++}
++
++static HRESULT get_available_media_type(DWORD index, IMFMediaType **type, BOOL output)
++{
++    static const struct format full[] = {{TRUE, 32, 2, 48000, 8, 0, TRUE}, {FALSE, 16, 2, 48000, 4, 0, TRUE}};
++    IMFMediaType *made;
++    HRESULT hr;
++
++    *type = NULL;
++    if (index >= (output ? 4 : 2))
++        return MF_E_NO_MORE_TYPES;
++    if (index >= 2)
++        return make_media_type(&full[index - 2], type);
++
++    if (FAILED(hr = MFCreateMediaType(&made)))
++        return hr;
++    if (FAILED(hr = IMFMediaType_SetGUID(made, &MF_MT_MAJOR_TYPE, &MFMediaType_Audio))
++            || FAILED(hr = IMFMediaType_SetGUID(made, &MF_MT_SUBTYPE, index ? &MFAudioFormat_PCM : &MFAudioFormat_Float))
++            || FAILED(hr = IMFMediaType_SetUINT32(made, &MF_MT_ALL_SAMPLES_INDEPENDENT, 1)))
++    {
++        IMFMediaType_Release(made);
++        return hr;
++    }
++    *type = made;
++    return S_OK;
++}
++
++static HRESULT WINAPI transform_GetInputAvailableType(IMFTransform *iface, DWORD id, DWORD index, IMFMediaType **type)
++{
++    TRACE("iface %p, id %#lx, index %#lx, type %p.\n", iface, id, index, type);
++    return get_available_media_type(index, type, FALSE);
++}
++
++static HRESULT WINAPI transform_GetOutputAvailableType(IMFTransform *iface, DWORD id, DWORD index, IMFMediaType **type)
++{
++    TRACE("iface %p, id %#lx, index %#lx, type %p.\n", iface, id, index, type);
++    return get_available_media_type(index, type, TRUE);
++}
++
++static HRESULT WINAPI transform_SetInputType(IMFTransform *iface, DWORD id, IMFMediaType *type, DWORD flags)
++{
++    struct resampler *impl = impl_from_IMFTransform(iface);
++    struct format format;
++    HRESULT hr;
++
++    TRACE("iface %p, id %#lx, type %p, flags %#lx.\n", iface, id, type, flags);
++
++    if (type && FAILED(hr = read_media_type(type, &format)))
++        return hr;
++    if (flags & MFT_SET_TYPE_TEST_ONLY)
++        return S_OK;
++    return set_type(impl, FALSE, type ? &format : NULL);
++}
++
++static HRESULT WINAPI transform_SetOutputType(IMFTransform *iface, DWORD id, IMFMediaType *type, DWORD flags)
++{
++    struct resampler *impl = impl_from_IMFTransform(iface);
++    struct format format;
++    HRESULT hr;
++
++    TRACE("iface %p, id %#lx, type %p, flags %#lx.\n", iface, id, type, flags);
++
++    if (type && !impl->has_in)
++        return MF_E_TRANSFORM_TYPE_NOT_SET;
++    if (type && FAILED(hr = read_media_type(type, &format)))
++        return hr;
++    if (flags & MFT_SET_TYPE_TEST_ONLY)
++        return S_OK;
++    return set_type(impl, TRUE, type ? &format : NULL);
++}
++
++static HRESULT WINAPI transform_GetInputCurrentType(IMFTransform *iface, DWORD id, IMFMediaType **type)
++{
++    struct resampler *impl = impl_from_IMFTransform(iface);
++
++    TRACE("iface %p, id %#lx, type %p.\n", iface, id, type);
++
++    if (id)
++        return MF_E_INVALIDSTREAMNUMBER;
++    if (!impl->has_in)
++        return MF_E_TRANSFORM_TYPE_NOT_SET;
++    return make_media_type(&impl->in, type);
++}
++
++static HRESULT WINAPI transform_GetOutputCurrentType(IMFTransform *iface, DWORD id, IMFMediaType **type)
++{
++    struct resampler *impl = impl_from_IMFTransform(iface);
++
++    TRACE("iface %p, id %#lx, type %p.\n", iface, id, type);
++
++    if (id)
++        return MF_E_INVALIDSTREAMNUMBER;
++    if (!impl->has_out)
++        return MF_E_TRANSFORM_TYPE_NOT_SET;
++    return make_media_type(&impl->out, type);
++}
++
++static HRESULT WINAPI transform_GetInputStatus(IMFTransform *iface, DWORD id, DWORD *flags)
++{
++    struct resampler *impl = impl_from_IMFTransform(iface);
++
++    TRACE("iface %p, id %#lx, flags %p.\n", iface, id, flags);
++
++    if (!is_ready(impl))
++        return MF_E_TRANSFORM_TYPE_NOT_SET;
++    EnterCriticalSection(&impl->cs);
++    *flags = accepts(impl) ? MFT_INPUT_STATUS_ACCEPT_DATA : 0;
++    LeaveCriticalSection(&impl->cs);
++    return S_OK;
++}
++
++static HRESULT WINAPI transform_GetOutputStatus(IMFTransform *iface, DWORD *flags)
++{
++    TRACE("iface %p, flags %p.\n", iface, flags);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI transform_SetOutputBounds(IMFTransform *iface, LONGLONG lower, LONGLONG upper)
++{
++    TRACE("iface %p, lower %I64d, upper %I64d.\n", iface, lower, upper);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI transform_ProcessEvent(IMFTransform *iface, DWORD id, IMFMediaEvent *event)
++{
++    TRACE("iface %p, id %#lx, event %p.\n", iface, id, event);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI transform_ProcessMessage(IMFTransform *iface, MFT_MESSAGE_TYPE message, ULONG_PTR param)
++{
++    struct resampler *impl = impl_from_IMFTransform(iface);
++
++    TRACE("iface %p, message %#x, param %p.\n", iface, message, (void *)param);
++
++    EnterCriticalSection(&impl->cs);
++    if (message == MFT_MESSAGE_COMMAND_FLUSH)
++        restart(impl);
++    else if (message == MFT_MESSAGE_COMMAND_DRAIN)
++        drain(impl);
++    LeaveCriticalSection(&impl->cs);
++    return S_OK;
++}
++
++static HRESULT WINAPI transform_ProcessInput(IMFTransform *iface, DWORD id, IMFSample *sample, DWORD flags)
++{
++    struct resampler *impl = impl_from_IMFTransform(iface);
++    IMFMediaBuffer *buffer;
++    LONGLONG time;
++    DWORD size;
++    BOOL timed;
++    BYTE *data;
++    HRESULT hr;
++
++    TRACE("iface %p, id %#lx, sample %p, flags %#lx.\n", iface, id, sample, flags);
++
++    if (!is_ready(impl))
++        return MF_E_TRANSFORM_TYPE_NOT_SET;
++    if (!sample)
++        return E_INVALIDARG;
++
++    EnterCriticalSection(&impl->cs);
++    if (!accepts(impl))
++        hr = MF_E_NOTACCEPTING;
++    else if (SUCCEEDED(hr = IMFSample_ConvertToContiguousBuffer(sample, &buffer)))
++    {
++        timed = SUCCEEDED(IMFSample_GetSampleTime(sample, &time));
++        if (SUCCEEDED(hr = IMFMediaBuffer_Lock(buffer, &data, NULL, &size)))
++        {
++            hr = push(impl, data, size, timed ? &time : NULL);
++            IMFMediaBuffer_Unlock(buffer);
++        }
++        IMFMediaBuffer_Release(buffer);
++    }
++    LeaveCriticalSection(&impl->cs);
++    return hr;
++}
++
++static HRESULT WINAPI transform_ProcessOutput(IMFTransform *iface, DWORD flags, DWORD count,
++        MFT_OUTPUT_DATA_BUFFER *samples, DWORD *status)
++{
++    struct resampler *impl = impl_from_IMFTransform(iface);
++    LONGLONG time, length;
++    IMFMediaBuffer *buffer;
++    DWORD room, given;
++    BOOL more, timed;
++    BYTE *data;
++    HRESULT hr;
++
++    TRACE("iface %p, flags %#lx, count %lu, samples %p, status %p.\n", iface, flags, count, samples, status);
++
++    if (count != 1)
++        return E_INVALIDARG;
++    if (!is_ready(impl))
++        return MF_E_TRANSFORM_TYPE_NOT_SET;
++
++    *status = samples->dwStatus = 0;
++    if (!samples->pSample)
++    {
++        samples->dwStatus = MFT_OUTPUT_DATA_BUFFER_NO_SAMPLE;
++        return MF_E_TRANSFORM_NEED_MORE_INPUT;
++    }
++    if (FAILED(hr = IMFSample_GetBufferByIndex(samples->pSample, 0, &buffer)))
++        return hr;
++
++    EnterCriticalSection(&impl->cs);
++    if (SUCCEEDED(hr = IMFMediaBuffer_Lock(buffer, &data, &room, NULL)))
++    {
++        timed = impl->has_time;
++        hr = pull(impl, data, room, &given, &more, &time, &length);
++        IMFMediaBuffer_Unlock(buffer);
++        if (hr == S_FALSE)
++            hr = MF_E_TRANSFORM_NEED_MORE_INPUT;
++        else if (SUCCEEDED(hr) && SUCCEEDED(hr = IMFMediaBuffer_SetCurrentLength(buffer, given)))
++        {
++            if (more)
++                samples->dwStatus = MFT_OUTPUT_DATA_BUFFER_INCOMPLETE;
++            if (timed)
++                IMFSample_SetSampleTime(samples->pSample, time);
++            IMFSample_SetSampleDuration(samples->pSample, length);
++        }
++    }
++    LeaveCriticalSection(&impl->cs);
++    IMFMediaBuffer_Release(buffer);
++    return hr;
++}
++
++static const IMFTransformVtbl transform_vtbl =
++{
++    transform_QueryInterface,
++    transform_AddRef,
++    transform_Release,
++    transform_GetStreamLimits,
++    transform_GetStreamCount,
++    transform_GetStreamIDs,
++    transform_GetInputStreamInfo,
++    transform_GetOutputStreamInfo,
++    transform_GetAttributes,
++    transform_GetInputStreamAttributes,
++    transform_GetOutputStreamAttributes,
++    transform_DeleteInputStream,
++    transform_AddInputStreams,
++    transform_GetInputAvailableType,
++    transform_GetOutputAvailableType,
++    transform_SetInputType,
++    transform_SetOutputType,
++    transform_GetInputCurrentType,
++    transform_GetOutputCurrentType,
++    transform_GetInputStatus,
++    transform_GetOutputStatus,
++    transform_SetOutputBounds,
++    transform_ProcessEvent,
++    transform_ProcessMessage,
++    transform_ProcessInput,
++    transform_ProcessOutput,
++};
++
++/* IMediaObject */
++
++OUTER(IMediaObject, media_object)
++
++static HRESULT WINAPI media_object_GetStreamCount(IMediaObject *iface, DWORD *input, DWORD *output)
++{
++    TRACE("iface %p, input %p, output %p.\n", iface, input, output);
++
++    if (!input || !output)
++        return E_POINTER;
++    *input = *output = 1;
++    return S_OK;
++}
++
++static HRESULT WINAPI media_object_GetInputStreamInfo(IMediaObject *iface, DWORD index, DWORD *flags)
++{
++    TRACE("iface %p, index %lu, flags %p.\n", iface, index, flags);
++
++    if (index)
++        return DMO_E_INVALIDSTREAMINDEX;
++    if (!flags)
++        return E_POINTER;
++    *flags = 0;
++    return S_OK;
++}
++
++static HRESULT WINAPI media_object_GetOutputStreamInfo(IMediaObject *iface, DWORD index, DWORD *flags)
++{
++    TRACE("iface %p, index %lu, flags %p.\n", iface, index, flags);
++    return media_object_GetInputStreamInfo(iface, index, flags);
++}
++
++static HRESULT get_dmo_type(DWORD index, DWORD type_index, DMO_MEDIA_TYPE *type, BOOL output)
++{
++    static const struct format full = {FALSE, 16, 2, 48000, 4, 0, TRUE};
++    HRESULT hr;
++
++    if (index)
++        return DMO_E_INVALIDSTREAMINDEX;
++    if (type_index >= (output ? 3 : 2))
++        return DMO_E_NO_MORE_ITEMS;
++    if (!type)
++        return S_OK;
++
++    memset(type, 0, sizeof(*type));
++    if (type_index == 2)
++    {
++        if (SUCCEEDED(hr = make_dmo_type(&full, type)))
++        {
++            type->bFixedSizeSamples = FALSE;
++            type->lSampleSize = 0;
++        }
++        return hr;
++    }
++    type->majortype = MEDIATYPE_Audio;
++    type->subtype = type_index ? MEDIASUBTYPE_IEEE_FLOAT : MEDIASUBTYPE_PCM;
++    return S_OK;
++}
++
++static HRESULT WINAPI media_object_GetInputType(IMediaObject *iface, DWORD index, DWORD type_index, DMO_MEDIA_TYPE *type)
++{
++    TRACE("iface %p, index %lu, type_index %lu, type %p.\n", iface, index, type_index, type);
++    return get_dmo_type(index, type_index, type, FALSE);
++}
++
++static HRESULT WINAPI media_object_GetOutputType(IMediaObject *iface, DWORD index, DWORD type_index, DMO_MEDIA_TYPE *type)
++{
++    TRACE("iface %p, index %lu, type_index %lu, type %p.\n", iface, index, type_index, type);
++    return get_dmo_type(index, type_index, type, TRUE);
++}
++
++static HRESULT set_dmo_type(struct resampler *impl, BOOL output, DWORD index, const DMO_MEDIA_TYPE *type, DWORD flags)
++{
++    struct format format;
++    HRESULT hr;
++
++    if (index)
++        return DMO_E_INVALIDSTREAMINDEX;
++    if (flags & DMO_SET_TYPEF_CLEAR)
++        return set_type(impl, output, NULL);
++    if (!type)
++        return E_POINTER;
++    if (output && !impl->has_in)
++        return DMO_E_TYPE_NOT_SET;
++    if (FAILED(hr = read_dmo_type(type, &format)))
++        return hr;
++    if (flags & DMO_SET_TYPEF_TEST_ONLY)
++        return S_OK;
++    return set_type(impl, output, &format);
++}
++
++static HRESULT WINAPI media_object_SetInputType(IMediaObject *iface, DWORD index, const DMO_MEDIA_TYPE *type, DWORD flags)
++{
++    TRACE("iface %p, index %lu, type %p, flags %#lx.\n", iface, index, type, flags);
++    return set_dmo_type(impl_from_IMediaObject(iface), FALSE, index, type, flags);
++}
++
++static HRESULT WINAPI media_object_SetOutputType(IMediaObject *iface, DWORD index, const DMO_MEDIA_TYPE *type, DWORD flags)
++{
++    TRACE("iface %p, index %lu, type %p, flags %#lx.\n", iface, index, type, flags);
++    return set_dmo_type(impl_from_IMediaObject(iface), TRUE, index, type, flags);
++}
++
++static HRESULT WINAPI media_object_GetInputCurrentType(IMediaObject *iface, DWORD index, DMO_MEDIA_TYPE *type)
++{
++    struct resampler *impl = impl_from_IMediaObject(iface);
++
++    TRACE("iface %p, index %lu, type %p.\n", iface, index, type);
++
++    if (index)
++        return DMO_E_INVALIDSTREAMINDEX;
++    return impl->has_in ? make_dmo_type(&impl->in, type) : DMO_E_TYPE_NOT_SET;
++}
++
++static HRESULT WINAPI media_object_GetOutputCurrentType(IMediaObject *iface, DWORD index, DMO_MEDIA_TYPE *type)
++{
++    struct resampler *impl = impl_from_IMediaObject(iface);
++
++    TRACE("iface %p, index %lu, type %p.\n", iface, index, type);
++
++    if (index)
++        return DMO_E_INVALIDSTREAMINDEX;
++    return impl->has_out ? make_dmo_type(&impl->out, type) : DMO_E_TYPE_NOT_SET;
++}
++
++static HRESULT WINAPI media_object_GetInputSizeInfo(IMediaObject *iface, DWORD index, DWORD *size,
++        DWORD *lookahead, DWORD *alignment)
++{
++    struct resampler *impl = impl_from_IMediaObject(iface);
++
++    TRACE("iface %p, index %lu, size %p, lookahead %p, alignment %p.\n", iface, index, size, lookahead, alignment);
++
++    if (index)
++        return DMO_E_INVALIDSTREAMINDEX;
++    if (!size || !lookahead || !alignment)
++        return E_POINTER;
++    if (!is_ready(impl))
++        return DMO_E_TYPE_NOT_SET;
++    *size = impl->in.block;
++    *lookahead = 0;
++    *alignment = 1;
++    return S_OK;
++}
++
++static HRESULT WINAPI media_object_GetOutputSizeInfo(IMediaObject *iface, DWORD index, DWORD *size, DWORD *alignment)
++{
++    struct resampler *impl = impl_from_IMediaObject(iface);
++
++    TRACE("iface %p, index %lu, size %p, alignment %p.\n", iface, index, size, alignment);
++
++    if (index)
++        return DMO_E_INVALIDSTREAMINDEX;
++    if (!size || !alignment)
++        return E_POINTER;
++    if (!is_ready(impl))
++        return DMO_E_TYPE_NOT_SET;
++    *size = impl->out.block;
++    *alignment = 1;
++    return S_OK;
++}
++
++static HRESULT WINAPI media_object_GetInputMaxLatency(IMediaObject *iface, DWORD index, REFERENCE_TIME *latency)
++{
++    TRACE("iface %p, index %lu, latency %p.\n", iface, index, latency);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI media_object_SetInputMaxLatency(IMediaObject *iface, DWORD index, REFERENCE_TIME latency)
++{
++    TRACE("iface %p, index %lu, latency %s.\n", iface, index, wine_dbgstr_longlong(latency));
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI media_object_Flush(IMediaObject *iface)
++{
++    struct resampler *impl = impl_from_IMediaObject(iface);
++
++    TRACE("iface %p.\n", iface);
++
++    EnterCriticalSection(&impl->cs);
++    restart(impl);
++    LeaveCriticalSection(&impl->cs);
++    return S_OK;
++}
++
++static HRESULT WINAPI media_object_Discontinuity(IMediaObject *iface, DWORD index)
++{
++    struct resampler *impl = impl_from_IMediaObject(iface);
++
++    TRACE("iface %p, index %lu.\n", iface, index);
++
++    if (index)
++        return DMO_E_INVALIDSTREAMINDEX;
++    if (!is_ready(impl))
++        return DMO_E_TYPE_NOT_SET;
++    EnterCriticalSection(&impl->cs);
++    drain(impl);
++    LeaveCriticalSection(&impl->cs);
++    return S_OK;
++}
++
++static HRESULT WINAPI media_object_AllocateStreamingResources(IMediaObject *iface)
++{
++    TRACE("iface %p.\n", iface);
++    return S_OK;
++}
++
++static HRESULT WINAPI media_object_FreeStreamingResources(IMediaObject *iface)
++{
++    TRACE("iface %p.\n", iface);
++    return S_OK;
++}
++
++static HRESULT WINAPI media_object_GetInputStatus(IMediaObject *iface, DWORD index, DWORD *flags)
++{
++    struct resampler *impl = impl_from_IMediaObject(iface);
++
++    TRACE("iface %p, index %lu, flags %p.\n", iface, index, flags);
++
++    if (index)
++        return DMO_E_INVALIDSTREAMINDEX;
++    if (!flags)
++        return E_POINTER;
++    if (!is_ready(impl))
++        return DMO_E_TYPE_NOT_SET;
++    EnterCriticalSection(&impl->cs);
++    *flags = accepts(impl) ? DMO_INPUT_STATUSF_ACCEPT_DATA : 0;
++    LeaveCriticalSection(&impl->cs);
++    return S_OK;
++}
++
++static HRESULT WINAPI media_object_ProcessInput(IMediaObject *iface, DWORD index,
++        IMediaBuffer *buffer, DWORD flags, REFERENCE_TIME timestamp, REFERENCE_TIME timelength)
++{
++    struct resampler *impl = impl_from_IMediaObject(iface);
++    DWORD size;
++    BYTE *data;
++    HRESULT hr;
++
++    TRACE("iface %p, index %lu, buffer %p, flags %#lx, timestamp %s, timelength %s.\n", iface,
++            index, buffer, flags, wine_dbgstr_longlong(timestamp), wine_dbgstr_longlong(timelength));
++
++    if (index)
++        return DMO_E_INVALIDSTREAMINDEX;
++    if (!buffer)
++        return E_POINTER;
++    if (!is_ready(impl))
++        return DMO_E_TYPE_NOT_SET;
++
++    EnterCriticalSection(&impl->cs);
++    if (!accepts(impl))
++        hr = DMO_E_NOTACCEPTING;
++    else if (SUCCEEDED(hr = IMediaBuffer_GetBufferAndLength(buffer, &data, &size)))
++        hr = push(impl, data, size, flags & DMO_INPUT_DATA_BUFFERF_TIME ? &timestamp : NULL);
++    LeaveCriticalSection(&impl->cs);
++    return hr;
++}
++
++static HRESULT WINAPI media_object_ProcessOutput(IMediaObject *iface, DWORD flags, DWORD count,
++        DMO_OUTPUT_DATA_BUFFER *buffers, DWORD *status)
++{
++    struct resampler *impl = impl_from_IMediaObject(iface);
++    LONGLONG time = 0, length = 0;
++    DWORD room, given;
++    BOOL more, timed;
++    BYTE *data;
++    HRESULT hr;
++
++    TRACE("iface %p, flags %#lx, count %lu, buffers %p, status %p.\n", iface, flags, count, buffers, status);
++
++    if (count != 1)
++        return E_INVALIDARG;
++    if (!buffers || !status)
++        return E_POINTER;
++    if (!is_ready(impl))
++        return DMO_E_TYPE_NOT_SET;
++
++    *status = buffers->dwStatus = 0;
++    if (!buffers->pBuffer)
++    {
++        if (!(flags & DMO_PROCESS_OUTPUT_DISCARD_WHEN_NO_BUFFER))
++            return E_POINTER;
++        EnterCriticalSection(&impl->cs);
++        impl->produced += available(impl, impl->draining);
++        LeaveCriticalSection(&impl->cs);
++        return S_OK;
++    }
++
++    EnterCriticalSection(&impl->cs);
++    if (SUCCEEDED(hr = IMediaBuffer_GetBufferAndLength(buffers->pBuffer, &data, NULL))
++            && SUCCEEDED(hr = IMediaBuffer_GetMaxLength(buffers->pBuffer, &room)))
++    {
++        timed = impl->has_time;
++        hr = pull(impl, data, room, &given, &more, &time, &length);
++        if (SUCCEEDED(hr))
++        {
++            HRESULT hr2 = IMediaBuffer_SetLength(buffers->pBuffer, given);
++
++            buffers->dwStatus = DMO_OUTPUT_DATA_BUFFERF_SYNCPOINT | DMO_OUTPUT_DATA_BUFFERF_TIMELENGTH;
++            if (timed)
++                buffers->dwStatus |= DMO_OUTPUT_DATA_BUFFERF_TIME;
++            if (more)
++                buffers->dwStatus |= DMO_OUTPUT_DATA_BUFFERF_INCOMPLETE;
++            buffers->rtTimestamp = time;
++            buffers->rtTimelength = length;
++            if (FAILED(hr2))
++                hr = hr2;
++        }
++    }
++    LeaveCriticalSection(&impl->cs);
++    return hr;
++}
++
++static HRESULT WINAPI media_object_Lock(IMediaObject *iface, LONG lock)
++{
++    TRACE("iface %p, lock %ld.\n", iface, lock);
++    return S_OK;
++}
++
++static const IMediaObjectVtbl media_object_vtbl =
++{
++    media_object_QueryInterface,
++    media_object_AddRef,
++    media_object_Release,
++    media_object_GetStreamCount,
++    media_object_GetInputStreamInfo,
++    media_object_GetOutputStreamInfo,
++    media_object_GetInputType,
++    media_object_GetOutputType,
++    media_object_SetInputType,
++    media_object_SetOutputType,
++    media_object_GetInputCurrentType,
++    media_object_GetOutputCurrentType,
++    media_object_GetInputSizeInfo,
++    media_object_GetOutputSizeInfo,
++    media_object_GetInputMaxLatency,
++    media_object_SetInputMaxLatency,
++    media_object_Flush,
++    media_object_Discontinuity,
++    media_object_AllocateStreamingResources,
++    media_object_FreeStreamingResources,
++    media_object_GetInputStatus,
++    media_object_ProcessInput,
++    media_object_ProcessOutput,
++    media_object_Lock,
++};
++
++/* IPropertyBag */
++
++OUTER(IPropertyBag, property_bag)
++
++static HRESULT WINAPI property_bag_Read(IPropertyBag *iface, const WCHAR *prop_name, VARIANT *value, IErrorLog *error_log)
++{
++    TRACE("iface %p, prop_name %s, value %p, error_log %p.\n", iface, debugstr_w(prop_name), value, error_log);
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI property_bag_Write(IPropertyBag *iface, const WCHAR *prop_name, VARIANT *value)
++{
++    TRACE("iface %p, prop_name %s, value %p.\n", iface, debugstr_w(prop_name), value);
++    return S_FALSE;
++}
++
++static const IPropertyBagVtbl property_bag_vtbl =
++{
++    property_bag_QueryInterface,
++    property_bag_AddRef,
++    property_bag_Release,
++    property_bag_Read,
++    property_bag_Write,
++};
++
++/* IPropertyStore */
++
++OUTER(IPropertyStore, property_store)
++
++/* the documented MFPKEY_WMRESAMP_*, by the numbers a real one lists them with */
++static const GUID resampler_properties = {0xaf1adc73, 0xa210, 0x4b05, {0x96, 0x6e, 0x54, 0x91, 0xcf, 0xf4, 0x8b, 0x1d}};
++enum { FILTER_QUALITY = 1, CHANNEL_MATRIX, LOWPASS_BANDWIDTH };
++
++static HRESULT WINAPI property_store_GetCount(IPropertyStore *iface, DWORD *count)
++{
++    TRACE("iface %p, count %p.\n", iface, count);
++    *count = LOWPASS_BANDWIDTH;
++    return S_OK;
++}
++
++static HRESULT WINAPI property_store_GetAt(IPropertyStore *iface, DWORD index, PROPERTYKEY *key)
++{
++    TRACE("iface %p, index %lu, key %p.\n", iface, index, key);
++
++    if (index >= LOWPASS_BANDWIDTH)
++        return E_INVALIDARG;
++    key->fmtid = resampler_properties;
++    key->pid = index + 1;
++    return S_OK;
++}
++
++static HRESULT WINAPI property_store_GetValue(IPropertyStore *iface, REFPROPERTYKEY key, PROPVARIANT *value)
++{
++    struct resampler *impl = impl_from_IPropertyStore(iface);
++
++    TRACE("iface %p, key %s/%lu, value %p.\n", iface, debugstr_guid(&key->fmtid), key->pid, value);
++
++    memset(value, 0, sizeof(*value));
++    if (!IsEqualGUID(&key->fmtid, &resampler_properties))
++        return MF_E_TRANSFORM_PROPERTY_PID_NOT_RECOGNIZED;
++    switch (key->pid)
++    {
++    case FILTER_QUALITY:
++        value->vt = VT_I4;
++        value->lVal = impl->quality;
++        return S_OK;
++    case CHANNEL_MATRIX:
++        value->vt = VT_ARRAY | VT_I4;
++        return S_OK;
++    case LOWPASS_BANDWIDTH:
++        value->vt = VT_R4;
++        value->fltVal = impl->bandwidth;
++        return S_OK;
++    }
++    return MF_E_TRANSFORM_PROPERTY_PID_NOT_RECOGNIZED;
++}
++
++static HRESULT WINAPI property_store_SetValue(IPropertyStore *iface, REFPROPERTYKEY key, REFPROPVARIANT value)
++{
++    struct resampler *impl = impl_from_IPropertyStore(iface);
++    HRESULT hr;
++
++    TRACE("iface %p, key %s/%lu, value %p.\n", iface, debugstr_guid(&key->fmtid), key->pid, value);
++
++    if (!IsEqualGUID(&key->fmtid, &resampler_properties) || !key->pid || key->pid > LOWPASS_BANDWIDTH)
++        return MF_E_TRANSFORM_PROPERTY_PID_NOT_RECOGNIZED;
++    if (value->vt != (key->pid == FILTER_QUALITY ? VT_I4 : key->pid == CHANNEL_MATRIX ? VT_ARRAY | VT_I4 : VT_R4))
++        return MF_E_TRANSFORM_PROPERTY_VARIANT_TYPE_WRONG;
++    /* a real one took none of the matrices it was given this way; SetUserChannelMtx does */
++    if (key->pid == CHANNEL_MATRIX || (key->pid == FILTER_QUALITY && value->lVal < 1)
++            || (key->pid == LOWPASS_BANDWIDTH && !(value->fltVal >= 0 && value->fltVal <= 1)))
++        return MF_E_TRANSFORM_PROPERTY_VALUE_OUT_OF_RANGE;
++
++    EnterCriticalSection(&impl->cs);
++    if (key->pid == FILTER_QUALITY)
++        impl->quality = impl->half_length = value->lVal;
++    else
++        impl->bandwidth = value->fltVal;
++    hr = configure(impl);
++    LeaveCriticalSection(&impl->cs);
++    return hr;
++}
++
++static HRESULT WINAPI property_store_Commit(IPropertyStore *iface)
++{
++    TRACE("iface %p.\n", iface);
++    return E_NOTIMPL;
++}
++
++static const IPropertyStoreVtbl property_store_vtbl =
++{
++    property_store_QueryInterface,
++    property_store_AddRef,
++    property_store_Release,
++    property_store_GetCount,
++    property_store_GetAt,
++    property_store_GetValue,
++    property_store_SetValue,
++    property_store_Commit,
++};
++
++/* IWMResamplerProps */
++
++OUTER(IWMResamplerProps, resampler_props)
++
++static HRESULT WINAPI resampler_props_SetHalfFilterLength(IWMResamplerProps *iface, LONG length)
++{
++    struct resampler *impl = impl_from_IWMResamplerProps(iface);
++    HRESULT hr;
++
++    TRACE("iface %p, length %ld.\n", iface, length);
++
++    EnterCriticalSection(&impl->cs);
++    impl->half_length = max(length, 1);
++    hr = configure(impl);
++    LeaveCriticalSection(&impl->cs);
++    return hr;
++}
++
++/* a row for every output channel; only asked when the number of channels changes */
++static HRESULT WINAPI resampler_props_SetUserChannelMtx(IWMResamplerProps *iface, ChMtxType *matrix)
++{
++    struct resampler *impl = impl_from_IWMResamplerProps(iface);
++    HRESULT hr = S_OK;
++    UINT32 in, out;
++
++    TRACE("iface %p, matrix %p.\n", iface, matrix);
++
++    if (!matrix)
++        return E_POINTER;
++    EnterCriticalSection(&impl->cs);
++    if (!is_ready(impl))
++        hr = E_FAIL;
++    else if (impl->mixes && impl->in.channels <= MAX_MIXED && impl->out.channels <= MAX_MIXED)
++    {
++        for (out = 0; out < impl->out.channels; out++)
++            for (in = 0; in < impl->in.channels; in++)
++                impl->user[out][in] = matrix[out * impl->in.channels + in];
++        impl->user_mix = TRUE;
++        hr = configure(impl);
++    }
++    LeaveCriticalSection(&impl->cs);
++    return hr;
++}
++
++static const IWMResamplerPropsVtbl resampler_props_vtbl =
++{
++    resampler_props_QueryInterface,
++    resampler_props_AddRef,
++    resampler_props_Release,
++    resampler_props_SetHalfFilterLength,
++    resampler_props_SetUserChannelMtx,
++};
++
++HRESULT resampler_create(IUnknown *outer, IUnknown **out)
++{
++    struct resampler *impl;
++
++    TRACE("outer %p, out %p.\n", outer, out);
++
++    if (!(impl = calloc(1, sizeof(*impl))))
++        return E_OUTOFMEMORY;
++
++    impl->IUnknown_inner.lpVtbl = &unknown_vtbl;
++    impl->IMFTransform_iface.lpVtbl = &transform_vtbl;
++    impl->IMediaObject_iface.lpVtbl = &media_object_vtbl;
++    impl->IPropertyBag_iface.lpVtbl = &property_bag_vtbl;
++    impl->IPropertyStore_iface.lpVtbl = &property_store_vtbl;
++    impl->IWMResamplerProps_iface.lpVtbl = &resampler_props_vtbl;
++    impl->refcount = 1;
++    impl->outer = outer ? outer : &impl->IUnknown_inner;
++    impl->quality = impl->half_length = 30;
++    InitializeCriticalSection(&impl->cs);
++
++    *out = &impl->IUnknown_inner;
++    TRACE("Created %p\n", *out);
++    return S_OK;
++}
+--- a/dlls/resampledmo/resampledmo.c
++++ b/dlls/resampledmo/resampledmo.c
+@@ -33,11 +33,22 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(dmo);
+ 
++HRESULT resampler_create(IUnknown *outer, IUnknown **out);
++
+ static HRESULT WINAPI resampler_factory_CreateInstance(IClassFactory *iface, IUnknown *outer,
+         REFIID riid, void **out)
+ {
+-    static const GUID CLSID_wg_resampler = {0x92f35e78,0x15a5,0x486b,{0x88,0x8e,0x57,0x5f,0x99,0x65,0x1c,0xe2}};
+-    return CoCreateInstance(&CLSID_wg_resampler, outer, CLSCTX_INPROC_SERVER, riid, out);
++    IUnknown *unknown;
++    HRESULT hr;
++
++    *out = NULL;
++    if (outer && !IsEqualGUID(riid, &IID_IUnknown))
++        return E_NOINTERFACE;
++    if (FAILED(hr = resampler_create(outer, &unknown)))
++        return hr;
++    hr = IUnknown_QueryInterface(unknown, riid, out);
++    IUnknown_Release(unknown);
++    return hr;
+ }
+ 
+ static HRESULT WINAPI class_factory_QueryInterface(IClassFactory *iface, REFIID riid, void **out)
+--- a/dlls/mfplat/main.c
++++ b/dlls/mfplat/main.c
+@@ -1103,6 +1103,21 @@
+         RegQueryValueExW(hmft, nameW, NULL, &reg_type, (BYTE *)flags, &size);
+ 
+     RegCloseKey(hmft);
++}
++
++static WCHAR *mft_read_name(const WCHAR *clsid)
++{
++    WCHAR path[128], *name = NULL;
++    DWORD size;
++
++    swprintf(path, ARRAY_SIZE(path), L"%s\\%s", transform_keyW, clsid);
++    if (!RegGetValueW(HKEY_CLASSES_ROOT, path, NULL, RRF_RT_REG_SZ, NULL, NULL, &size) && (name = malloc(size))
++            && RegGetValueW(HKEY_CLASSES_ROOT, path, NULL, RRF_RT_REG_SZ, NULL, name, &size))
++    {
++        free(name);
++        name = NULL;
++    }
++    return name;
+ }
+ 
+ static HRESULT mft_collect_machine_reg(struct list *mfts, const GUID *category, UINT32 flags,
+@@ -1150,6 +1165,7 @@
+         cur = malloc(sizeof(*cur));
+         /* Reuse allocated type arrays. */
+         *cur = mft;
++        cur->name = mft_read_name(clsidW);
+         list_add_tail(mfts, &cur->entry);
+ 
+     next:

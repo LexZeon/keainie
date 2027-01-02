@@ -1,0 +1,277 @@
+From: Keainie contributors
+Subject: [PATCH] msacm32 和四个压缩声音的驱动：列全、转全
+
+- msacm32：枚举登记的驱动时每次都把两个长度重新给，以前遇到一个长的后面就停；不指定驱动列格式时，同一种 PCM 只报一次；自带的
+  PCM 转换器单子照真机的 16 条和次序，大小向上取整到整块。
+- l3codeca：能直接转成一半采样率和单声道（mpg123 本来就会），大小按一帧多少个样本算。
+- msg711 加 16000 赫兹，msgsm32 去掉真机没有的 48000 和 96000。
+
+答案来自真 Windows（tools/nt-answers/twenty/acmall.c）：十八种转换两种位数一字不差。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/msacm32/format.c
++++ b/dlls/msacm32/format.c
+@@ -569,7 +569,45 @@
+ /***********************************************************************
+  *           acmFormatEnumW (MSACM32.@)
+  */
+-static BOOL MSACM_FormatEnumHelper(PWINE_ACMDRIVERID padid, HACMDRIVER had,
++/* whether one of the drivers before had the same plain samples */
++static BOOL MSACM_ListedBefore(const WINE_ACMDRIVERID *padid, const WAVEFORMATEX *wfx)
++{
++    PWINE_ACMDRIVERID before;
++    union { WAVEFORMATEX wfx; BYTE room[256]; } other;
++    ACMFORMATTAGDETAILSW aftd;
++    ACMFORMATDETAILSW afd;
++    BOOL found = FALSE;
++    HACMDRIVER had;
++    DWORD i;
++
++    if (wfx->wFormatTag != WAVE_FORMAT_PCM) return FALSE;
++    for (before = MSACM_pFirstACMDriverID; before && before != padid && !found; before = before->pNextACMDriverID) {
++        if ((before->fdwSupport & ACMDRIVERDETAILS_SUPPORTF_DISABLED) ||
++            acmDriverOpen(&had, (HACMDRIVERID)before, 0) != MMSYSERR_NOERROR)
++            continue;
++        memset(&aftd, 0, sizeof(aftd));
++        aftd.cbStruct = sizeof(aftd);
++        aftd.dwFormatTag = WAVE_FORMAT_PCM;
++        if (acmFormatTagDetailsW(had, &aftd, ACM_FORMATTAGDETAILSF_FORMATTAG) != MMSYSERR_NOERROR)
++            aftd.cStandardFormats = 0;
++        for (i = 0; i < aftd.cStandardFormats && !found; i++) {
++            memset(&afd, 0, sizeof(afd));
++            memset(&other, 0, sizeof(other));
++            afd.cbStruct = sizeof(afd);
++            afd.dwFormatIndex = i;
++            afd.dwFormatTag = other.wfx.wFormatTag = WAVE_FORMAT_PCM;
++            afd.pwfx = &other.wfx;
++            afd.cbwfx = sizeof(other);
++            if (acmFormatDetailsW(had, &afd, ACM_FORMATDETAILSF_INDEX) == MMSYSERR_NOERROR)
++                found = other.wfx.nChannels == wfx->nChannels && other.wfx.nSamplesPerSec == wfx->nSamplesPerSec &&
++                    other.wfx.wBitsPerSample == wfx->wBitsPerSample;
++        }
++        acmDriverClose(had, 0);
++    }
++    return found;
++}
++
++static BOOL MSACM_FormatEnumHelper(PWINE_ACMDRIVERID padid, HACMDRIVER had, BOOL all,
+ 				   PACMFORMATDETAILSW pafd, PWAVEFORMATEX pwfxRef,
+                                    ACMFORMATENUMCBW fnCallback,
+                                    DWORD_PTR dwInstance, DWORD fdwEnum)
+@@ -650,6 +688,9 @@
+                     !(pafd->fdwSupport & ACMDRIVERDETAILS_SUPPORTF_HARDWARE))
+                     continue;
+ 
++                if (all && MSACM_ListedBefore(padid, pafd->pwfx))
++                    continue;
++
+             /* more checks to be done on fdwEnum */
+ 
+                 if (!(fnCallback)((HACMDRIVERID)padid, pafd, dwInstance, padid->fdwSupport))
+@@ -718,7 +759,7 @@
+ 
+ 	if (acmDriverID((HACMOBJ)had, &hadid, 0) != MMSYSERR_NOERROR)
+ 	    return MMSYSERR_INVALHANDLE;
+-	MSACM_FormatEnumHelper(MSACM_GetDriverID(hadid), had, pafd, &wfxRef,
++	MSACM_FormatEnumHelper(MSACM_GetDriverID(hadid), had, FALSE, pafd, &wfxRef,
+ 			       fnCallback, dwInstance, fdwEnum);
+ 	return MMSYSERR_NOERROR;
+     }
+@@ -727,7 +768,7 @@
+ 	    if ((padid->fdwSupport & ACMDRIVERDETAILS_SUPPORTF_DISABLED) ||
+ 		acmDriverOpen(&had, (HACMDRIVERID)padid, 0) != MMSYSERR_NOERROR)
+ 		continue;
+-	    ret = MSACM_FormatEnumHelper(padid, had, pafd, &wfxRef,
++	    ret = MSACM_FormatEnumHelper(padid, had, TRUE, pafd, &wfxRef,
+ 					 fnCallback, dwInstance, fdwEnum);
+ 	    acmDriverClose(had, 0);
+ 	    if (!ret) break;
+--- a/dlls/msacm32/internal.c
++++ b/dlls/msacm32/internal.c
+@@ -369,14 +369,14 @@
+ 	    *name = 0;
+ 	    MSACM_RegisterDriver(buf, name + 1, 0);
+ 	}
+-	i = 0;
+-	cnt = ARRAY_SIZE(valname);
+-	bufLen = sizeof(buf);
+-	while(RegEnumValueW(hKey, i, valname, &cnt, 0,
+-		    &type, (BYTE*)buf, &bufLen) == ERROR_SUCCESS){
++	for (i = 0;; i++) {
++	    /* both come back with the sizes of this one */
++	    cnt = ARRAY_SIZE(valname);
++	    bufLen = sizeof(buf);
++	    if (RegEnumValueW(hKey, i, valname, &cnt, 0, &type, (BYTE*)buf, &bufLen))
++		break;
+ 	    if (!wcsnicmp(valname, msacmW, ARRAY_SIZE(msacmW)))
+ 		MSACM_RegisterDriver(valname, buf, 0);
+-	    ++i;
+ 	}
+     	RegCloseKey( hKey );
+     }
+--- a/dlls/msacm32/pcmconverter.c
++++ b/dlls/msacm32/pcmconverter.c
+@@ -96,13 +96,21 @@
+     int		nBits;
+     int		rate;
+ } PCM_Formats[] = {
+-    {1,  8,  8000}, {2,  8,  8000}, {1, 16,  8000}, {2, 16,  8000}, {1, 24,  8000}, {2, 24,  8000},
+-    {1,  8, 11025}, {2,  8, 11025}, {1, 16, 11025}, {2, 16, 11025}, {1, 24, 11025}, {2, 24, 11025},
+-    {1,  8, 22050}, {2,  8, 22050}, {1, 16, 22050}, {2, 16, 22050}, {1, 24, 22050}, {2, 24, 22050},
+-    {1,  8, 44100}, {2,  8, 44100}, {1, 16, 44100}, {2, 16, 44100}, {1, 24, 44100}, {2, 24, 44100},
+-    {1,  8, 48000}, {2,  8, 48000}, {1, 16, 48000}, {2, 16, 48000}, {1, 24, 48000}, {2, 24, 48000},
+-    {1,  8, 96000}, {2,  8, 96000}, {1, 16, 96000}, {2, 16, 96000}, {1, 24, 96000}, {2, 24, 96000},
++    {1,  8,  8000}, {2,  8,  8000}, {1, 16,  8000}, {2, 16,  8000},
++    {1,  8, 11025}, {2,  8, 11025}, {1, 16, 11025}, {2, 16, 11025},
++    {1,  8, 22050}, {2,  8, 22050}, {1, 16, 22050}, {2, 16, 22050},
++    {1,  8, 44100}, {2,  8, 44100}, {1, 16, 44100}, {2, 16, 44100},
++    /* converted too, but not among the ones a real one lists */
++    {1,  8, 48000}, {2,  8, 48000}, {1, 16, 48000}, {2, 16, 48000},
++    {1,  8, 96000}, {2,  8, 96000}, {1, 16, 96000}, {2, 16, 96000},
++    {1, 24,  8000}, {2, 24,  8000},
++    {1, 24, 11025}, {2, 24, 11025},
++    {1, 24, 22050}, {2, 24, 22050},
++    {1, 24, 44100}, {2, 24, 44100},
++    {1, 24, 48000}, {2, 24, 48000},
++    {1, 24, 96000}, {2, 24, 96000},
+ };
++#define PCM_LISTED 16
+ 
+ /***********************************************************************
+  *           PCM_GetFormatIndex
+@@ -1032,7 +1040,7 @@
+     aftd->dwFormatTag = WAVE_FORMAT_PCM;
+     aftd->cbFormatSize = sizeof(PCMWAVEFORMAT);
+     aftd->fdwSupport = ACMDRIVERDETAILS_SUPPORTF_CONVERTER;
+-    aftd->cStandardFormats = ARRAY_SIZE(PCM_Formats);
++    aftd->cStandardFormats = PCM_LISTED;
+     aftd->szFormatTag[0] = 0;
+ 
+     return MMSYSERR_NOERROR;
+@@ -1241,23 +1249,22 @@
+  */
+ static	LRESULT PCM_StreamSize(PACMDRVSTREAMINSTANCE adsi, PACMDRVSTREAMSIZE adss)
+ {
+-    DWORD	srcMask = ~(adsi->pwfxSrc->nBlockAlign - 1);
+-    DWORD	dstMask = ~(adsi->pwfxDst->nBlockAlign - 1);
++    DWORD	src = adsi->pwfxSrc->nBlockAlign, dst = adsi->pwfxDst->nBlockAlign;
+ 
+     TRACE("(%p, %p)\n", adsi, adss);
+ 
+     switch (adss->fdwSize) {
+     case ACM_STREAMSIZEF_DESTINATION:
+ 	/* cbDstLength => cbSrcLength */
+-	adss->cbSrcLength = PCM_round(adss->cbDstLength & dstMask,
+-				      adsi->pwfxSrc->nAvgBytesPerSec,
+-				      adsi->pwfxDst->nAvgBytesPerSec) & srcMask;
++	adss->cbSrcLength = (PCM_round(adss->cbDstLength / dst * dst,
++				       adsi->pwfxSrc->nAvgBytesPerSec,
++				       adsi->pwfxDst->nAvgBytesPerSec) + src - 1) / src * src;
+ 	break;
+     case ACM_STREAMSIZEF_SOURCE:
+ 	/* cbSrcLength => cbDstLength */
+-	adss->cbDstLength =  PCM_round(adss->cbSrcLength & srcMask,
++	adss->cbDstLength = (PCM_round(adss->cbSrcLength / src * src,
+ 				       adsi->pwfxDst->nAvgBytesPerSec,
+-				       adsi->pwfxSrc->nAvgBytesPerSec) & dstMask;
++				       adsi->pwfxSrc->nAvgBytesPerSec) + dst - 1) / dst * dst;
+ 	break;
+     default:
+ 	WARN("Unsupported query %08lx\n", adss->fdwSize);
+--- a/dlls/l3codeca.acm/mpegl3.c
++++ b/dlls/l3codeca.acm/mpegl3.c
+@@ -175,6 +175,7 @@
+ static LRESULT MPEG3_StreamOpen(ACMDRVSTREAMINSTANCE *instance)
+ {
+     mpg123_handle *handle;
++    BOOL halved;
+     int err;
+ 
+     assert(!(instance->fdwOpen & ACM_STREAMOPENF_ASYNC));
+@@ -199,13 +200,19 @@
+             return ACMERR_NOTPOSSIBLE;
+     }
+ 
+-    if (instance->pwfxSrc->nSamplesPerSec != instance->pwfxDst->nSamplesPerSec
+-            || instance->pwfxSrc->nChannels != instance->pwfxDst->nChannels
++    /* it also gives half the rate, and one channel for two */
++    halved = instance->pwfxSrc->nSamplesPerSec == instance->pwfxDst->nSamplesPerSec * 2;
++    if ((instance->pwfxSrc->nSamplesPerSec != instance->pwfxDst->nSamplesPerSec && !halved)
++            || instance->pwfxSrc->nChannels < instance->pwfxDst->nChannels
+             || instance->pwfxDst->wBitsPerSample != 16)
+         return MMSYSERR_NOTSUPPORTED;
+ 
+     handle = mpg123_new(NULL, &err);
+     instance->dwDriver = (DWORD_PTR)handle;
++    if (halved)
++        mpg123_param(handle, MPG123_DOWN_SAMPLE, 1, 0);
++    if (instance->pwfxSrc->nChannels > instance->pwfxDst->nChannels)
++        mpg123_param(handle, MPG123_ADD_FLAGS, MPG123_MONO_MIX, 0);
+     mpg123_open_feed(handle);
+ 
+     /* mpg123 may find a XING header in the mp3 and use that information
+@@ -427,7 +434,8 @@
+  */
+ static	LRESULT MPEG3_StreamSize(PACMDRVSTREAMINSTANCE adsi, PACMDRVSTREAMSIZE adss)
+ {
+-    DWORD nblocks;
++    /* what a block of 1152 becomes */
++    DWORD nblocks, samples = adsi->pwfxSrc->nSamplesPerSec == adsi->pwfxDst->nSamplesPerSec * 2 ? 576 : 1152;
+ 
+     switch (adss->fdwSize)
+     {
+@@ -446,7 +454,7 @@
+                  adsi->pwfxSrc->wFormatTag == WAVE_FORMAT_MPEG) &&
+                  adsi->pwfxDst->wFormatTag == WAVE_FORMAT_PCM)
+         {
+-            nblocks = adss->cbDstLength / (adsi->pwfxDst->nBlockAlign * 1152);
++            nblocks = adss->cbDstLength / (adsi->pwfxDst->nBlockAlign * samples);
+             if (nblocks == 0)
+                 return ACMERR_NOTPOSSIBLE;
+             adss->cbSrcLength = nblocks * (DWORD)(adsi->pwfxSrc->nAvgBytesPerSec * 1152 / adsi->pwfxSrc->nSamplesPerSec);
+@@ -480,7 +488,7 @@
+                 nblocks++;
+             if (nblocks == 0)
+                 return ACMERR_NOTPOSSIBLE;
+-            adss->cbDstLength = nblocks * 1152 * adsi->pwfxDst->nBlockAlign;
++            adss->cbDstLength = nblocks * samples * adsi->pwfxDst->nBlockAlign;
+ 	}
+         else
+         {
+--- a/dlls/msg711.acm/msg711.c
++++ b/dlls/msg711.acm/msg711.c
+@@ -71,6 +71,7 @@
+ {
+     /*{1,  8,  8000}, {2,  8,  8000}, */{1, 16,  8000}, {2, 16,  8000},
+     /*{1,  8, 11025}, {2,  8, 11025}, */{1, 16, 11025}, {2, 16, 11025},
++    /*{1,  8, 16000}, {2,  8, 16000}, */{1, 16, 16000}, {2, 16, 16000},
+     /*{1,  8, 22050}, {2,  8, 22050}, */{1, 16, 22050}, {2, 16, 22050},
+     /*{1,  8, 44100}, {2,  8, 44100}, */{1, 16, 44100}, {2, 16, 44100},
+ };
+@@ -78,12 +79,14 @@
+ static const Format ALaw_Formats[] =
+ {
+     {1,  8,  8000}, {2,	8,  8000},  {1,  8, 11025}, {2,	 8, 11025},
++    {1,  8, 16000}, {2,	8, 16000},
+     {1,  8, 22050}, {2,	8, 22050},  {1,  8, 44100}, {2,	 8, 44100},
+ };
+ 
+ static const Format ULaw_Formats[] =
+ {
+     {1,  8,  8000}, {2,	8,  8000},  {1,  8, 11025}, {2,	 8, 11025},
++    {1,  8, 16000}, {2,	8, 16000},
+     {1,  8, 22050}, {2,	8, 22050},  {1,  8, 44100}, {2,	 8, 44100},
+ };
+ 
+--- a/dlls/msgsm32.acm/msgsm32.c
++++ b/dlls/msgsm32.acm/msgsm32.c
+@@ -131,7 +131,7 @@
+     return FALSE;
+ }
+ 
+-static const DWORD gsm_rates[] = { 8000, 11025, 22050, 44100, 48000, 96000 };
++static const DWORD gsm_rates[] = { 8000, 11025, 22050, 44100 };
+ 
+ /***********************************************************************
+  *           GSM_FormatTagDetails

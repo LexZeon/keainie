@@ -1,0 +1,107 @@
+From: Keainie contributors
+Subject: [PATCH] winmm, mciwave: 放声音的老接口照真机
+
+设备名单读 CurrentVersion\MCI32 底下的数值，以前读的是另一个键的子键，新环境里一个设备也没有。没有的设备、别名、扩展名答
+263；新建的 wave 长度是 0；没有声音设备时打开 wav 答 326。
+
+答案来自真 Windows（tools/nt-answers/twenty/mcisay.c）。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/winmm/driver.c
++++ b/dlls/winmm/driver.c
+@@ -250,7 +250,8 @@
+     lRet = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows NT\\CurrentVersion",
+                          0, KEY_QUERY_VALUE, &hKey);
+     if (lRet == ERROR_SUCCESS) {
+-	lRet = RegOpenKeyExW(hKey, sectName, 0, KEY_QUERY_VALUE, &hSecKey);
++	/* the section [mci] of system.ini is called MCI32 here */
++	lRet = RegOpenKeyExW(hKey, wcsicmp(sectName, L"MCI") ? sectName : L"MCI32", 0, KEY_QUERY_VALUE, &hSecKey);
+ 	if (lRet == ERROR_SUCCESS) {
+             bufLen = sz;
+ 	    lRet = RegQueryValueExW(hSecKey, keyName, 0, 0, (void*)buf, &bufLen);
+--- a/dlls/winmm/mci.c
++++ b/dlls/winmm/mci.c
+@@ -62,7 +62,7 @@
+ #define MCI_MAGIC 0x0001
+ 
+ /* MCI settings */
+-static const WCHAR wszHklmMci  [] = L"Software\\Microsoft\\Windows NT\\CurrentVersion\\MCI";
++static const WCHAR wszHklmMci  [] = L"Software\\Microsoft\\Windows NT\\CurrentVersion\\MCI32";
+ 
+ static WINE_MCIDRIVER *MciDrivers;
+ 
+@@ -520,7 +520,8 @@
+         }
+ 	TRACE("No ...\\MCI Extensions entry for %s found.\n", debugstr_w(tmp));
+     }
+-    return MCIERR_EXTENSION_NOT_FOUND;
++    /* neither a device, an alias nor a kind of file it knows: to a real one that is a wrong name */
++    return MCIERR_INVALID_DEVICE_NAME;
+ }
+ 
+ /**************************************************************************
+@@ -1903,10 +1904,10 @@
+ 		TRACE("MCI_SYSINFO_QUANTITY: # of installed MCI drivers\n");
+ 		if (RegOpenKeyExW( HKEY_LOCAL_MACHINE, wszHklmMci,
+ 			  	   0, KEY_QUERY_VALUE, &hKey ) == ERROR_SUCCESS) {
+-		    RegQueryInfoKeyW( hKey, 0, 0, 0, &cnt, 0, 0, 0, 0, 0, 0, 0);
++		    RegQueryInfoKeyW( hKey, 0, 0, 0, 0, 0, 0, &cnt, 0, 0, 0, 0);
+ 		    RegCloseKey( hKey );
+ 		}
+-		if (GetPrivateProfileStringW(L"MCI", 0, L"", buf, ARRAY_SIZE(buf), L"system.ini"))
++		if (!cnt && GetPrivateProfileStringW(L"MCI", 0, L"", buf, ARRAY_SIZE(buf), L"system.ini"))
+ 		    for (s = buf; *s; s += lstrlenW(s) + 1) cnt++;
+ 	    }
+ 	} else {
+@@ -1973,17 +1974,15 @@
+ 	    TRACE("MCI_SYSINFO_NAME: device #%ld\n", lpParms->dwNumber);
+ 	    if (RegOpenKeyExW( HKEY_LOCAL_MACHINE, wszHklmMci, 0, 
+                                KEY_QUERY_VALUE, &hKey ) == ERROR_SUCCESS) {
+-		if (RegQueryInfoKeyW( hKey, 0, 0, 0, &cnt, 
+-                                      0, 0, 0, 0, 0, 0, 0) == ERROR_SUCCESS && 
+-                    lpParms->dwNumber <= cnt) {
+-		    DWORD bufLen = ARRAY_SIZE(buf);
+-		    if (RegEnumKeyExW(hKey, lpParms->dwNumber - 1, 
+-                                      buf, &bufLen, 0, 0, 0, 0) == ERROR_SUCCESS)
+-                        s = buf;
+-		}
++		DWORD bufLen = ARRAY_SIZE(buf);
++
++		RegQueryInfoKeyW( hKey, 0, 0, 0, 0, 0, 0, &cnt, 0, 0, 0, 0);
++		if (lpParms->dwNumber && lpParms->dwNumber <= cnt &&
++		    RegEnumValueW( hKey, lpParms->dwNumber - 1, buf, &bufLen, 0, 0, 0, 0 ) == ERROR_SUCCESS)
++		    s = buf;
+ 	        RegCloseKey( hKey );
+ 	    }
+-	    if (!s) {
++	    if (!s && !cnt) {
+ 		if (GetPrivateProfileStringW(L"MCI", 0, L"", buf, ARRAY_SIZE(buf), L"system.ini")) {
+ 		    for (p = buf; *p; p += lstrlenW(p) + 1, cnt++) {
+                         TRACE("%ld: %s\n", cnt, debugstr_w(p));
+--- a/dlls/mciwave/mciwave.c
++++ b/dlls/mciwave/mciwave.c
+@@ -550,6 +550,9 @@
+ 	    dwRet = MCIERR_UNRECOGNIZED_COMMAND;
+ 	} else {
+             dwRet = WAVE_mciOpenFile(wmw, lpOpenParms->lpstrElementName);
++            /* a file, but nothing to play it on */
++            if (!dwRet && wmw->hFile && !waveOutGetNumDevs())
++                dwRet = MCIERR_WAVE_OUTPUTSUNSUITABLE;
+ 	}
+     }
+     TRACE("hFile=%p\n", wmw->hFile);
+@@ -1478,12 +1481,8 @@
+             TRACE("MCI_STATUS_CURRENT_TRACK => %Iu\n", lpParms->dwReturn);
+ 	    break;
+ 	case MCI_STATUS_LENGTH:
+-	    if (!wmw->hFile) {
+-		lpParms->dwReturn = 0;
+-		return MCIERR_UNSUPPORTED_FUNCTION;
+-	    }
+ 	    /* only one track in file is currently handled, so don't take care of MCI_TRACK flag */
+-	    lpParms->dwReturn = WAVE_ConvertByteToTimeFormat(wmw, wmw->ckWaveData.cksize);
++	    lpParms->dwReturn = wmw->hFile ? WAVE_ConvertByteToTimeFormat(wmw, wmw->ckWaveData.cksize) : 0;
+             TRACE("MCI_STATUS_LENGTH => %Iu\n", lpParms->dwReturn);
+ 	    break;
+ 	case MCI_STATUS_MODE:

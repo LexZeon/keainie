@@ -67,6 +67,23 @@ void keainie_sleep(void (*tell)(unsigned)) {
             queue:[K(NSOperationQueue) mainQueue] usingBlock:^(NSNotification *note){tell(3);}];
 }
 
+// Apple「NSScreen.visibleFrame」：除掉菜单栏和程序坞的那一块；「NSDeviceDescriptionKey」的 NSScreenNumber 是显示器编号。
+// 交回去每块屏左、上、右、下各被占了多少点。
+unsigned keainie_edges(unsigned *ids, double (*sides)[4], unsigned most) {
+    unsigned count = 0;
+    for (NSScreen *screen in [K(NSScreen) screens]) {
+        if (count == most) break;
+        NSRect whole = screen.frame, free = screen.visibleFrame;
+        ids[count] = [[screen.deviceDescription objectForKey:str("NSScreenNumber")] unsignedIntValue];
+        sides[count][0] = NSMinX(free) - NSMinX(whole);
+        sides[count][1] = NSMaxY(whole) - NSMaxY(free);
+        sides[count][2] = NSMaxX(whole) - NSMaxX(free);
+        sides[count][3] = NSMinY(free) - NSMinY(whole);
+        ++count;
+    }
+    return count;
+}
+
 // Apple NSWindow.didMoveNotification、didResizeNotification、contentRect(forFrameRect:) 和
 // NSApplication.didChangeScreenParametersNotification。只往输入线程送，不在通知里摆窗。
 void keainie_displays(void (*tell)(void *,double,double,double,double)) {

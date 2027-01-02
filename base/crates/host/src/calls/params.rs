@@ -53,9 +53,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if let Some(value) = changed {
             return self.give_parameter(Answer::Write(value.to_le_bytes().to_vec()), at);
         }
+        // 文档「SystemParametersInfoW」的 SPI_SETWORKAREA：几个进程一份，要说一声的（SPIF_SENDCHANGE）告诉每扇顶层窗口
+        if action == params::SPI_GETWORKAREA - 1 {
+            let mut b = [0; 16];
+            let Some(rect) = self.memory.read(at, &mut b).then(|| rect_from(&b)).flatten() else {
+                self.set_last_error(params::ERROR_NOACCESS);
+                return Status(0);
+            };
+            return Status(self.set_work_area(rect, a.get(3) & 2 != 0).into());
+        }
         let size = self.parameter_size(action, at);
         let scale = self.caller_scale();
-        let screen = self.screen_at(scale);
+        let screen = if action == params::SPI_GETWORKAREA { self.room_screen() } else { self.screen_at(scale) };
         let empty = if action == params::SPI_GETHIGHCONTRAST { self.empty_string() } else { 0 };
         let cx = Context { folded: !base_nt::metrics::new_program(), work: screen.work, pointer: 8, empty };
         self.give_parameter(params::get_at(action, size, &cx, 96 * scale as u32), at)

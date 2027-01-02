@@ -120,6 +120,7 @@ CrossOver 或者公开的 Windows 实测数字（写明出处）。
 | 第十一批二十款 | 2027-01-01，v5-136 | 20 / 20 | 19 / 20 | 没过的是 GitHub Desktop：仓库建好了、提交也成，可一进去就弹报错框（它带的 git-lfs 一启动就问「Negotiate」安全包，我们没有；v5-137 写好以后二十款全做成）；Collapse Launcher、OpenToonz 停在条款那一步，换了别的 |
 | 第十二批二十款 | 2027-01-02，v5-137 | 16 / 20 | 13 / 20 | 十九款开得到，十九款做成一件平常的事：Pale Moon 的粗体中文、mRemoteNG 的属性表和里头的 PuTTY、electerm 的终端、Dependencies、TiddlyDesktop 都好了（TiddlyDesktop「建一个空库」会退，真 Windows 上一样，是它自己的毛病，改成加一个现成的库、写一条）；PDF4QT 要的朗读写好了，打开了一份三页的 PDF（v5-138）；剩 Wings 3D（B341）；Money Manager Ex 停在条款、AssaultCube 要先装的 OpenAL 带条款，换了别的 |
 | 第十三批二十款 | 2027-01-02，v5-139 | 19 / 20 | 19 / 20 | 没过的是 Praat：一开就拿 `sscanf "%td"` 自查，我们不认；整类重写以后二十款全做成（顺手照出来它的菜单条是空的：插菜单项时说的那一项不在，真 Windows 加在最后，我们没加）；GanttProject 停在条款那一步，换了 Ludusavi |
+| 第十四批二十款 | 2027-01-02，v5-140 | 19 / 20 | 16 / 20 | 四款照出四类根：Captura 录完弹「问不到任务栏」，Giada 一开声音就弹空白的警告框，Archi 的欢迎页整个空白，Kinovea 一开就崩。四类各照真机修完以后 20 / 20（Kinovea 打开一段片子、走几帧、画一条线都成）；BespokeSynth 停在条款那一步，换了 Surge XT |
 
 ## 测量记录
 
@@ -267,6 +268,7 @@ Rio 终端打得了命令（它默认开 PowerShell，成品里没有引擎，�
 **按验收那把尺子数：第九批 15/20、第十批 16/20、第十一批 19/20，合起来 50/60，还差四款到九成（54）。** 
 **第十二批头一次 13/20，第十、十一、十二批合起来 48/60，离 54 差六款，没过。** 往后滚：第十一、十二、十三批最多 52，所以要第十三、十四两批都好才够。
 **第十三批头一次 19/20，第十一、十二、十三批合起来 51/60，离 54 差三款，没过。** 第十二、十三、十四批最多 52，也不够；要第十四、十五两批合起来至少 35/40。
+**第十四批头一次 16/20，第十二、十三、十四批合起来 48/60，离 54 差六款，没过。** 第十五批要 19/20 才够（第十三、十四、十五批合起来）。
 
 第十一批各做了什么（头一次，都在动手修以前记）：
 
@@ -342,6 +344,31 @@ Rio 终端打得了命令（它默认开 PowerShell，成品里没有引擎，�
 | Hourglass | WPF | 倒数十秒 |
 | TrenchBroom | Qt、OpenGL | 新建地图、画一块、存 |
 | Goxel | ImGui、OpenGL | 画几个体素、存 |
+
+第十四批各做了什么（头一次，都在动手修以前记）：
+
+| 软件 | 画界面用的 | 做了什么 |
+| --- | --- | --- |
+| Archi | Java SWT、网页控件 | 放两个框、连一条线、存；开头的欢迎页是空白，没算 |
+| REHex | wxWidgets | 改一个字节、存 |
+| Digital | Java Swing | 两个输入接一个与门，跑起来会亮 |
+| Textadept | Qt | 写两行代码、存 |
+| Zeal | Qt WebEngine | 下一份文档、搜一个词 |
+| GDevelop | Electron、WebGL | 新建项目、放一行字、预览 |
+| Surge XT | JUCE | 换音色、存成自己的 |
+| NuGet Package Explorer | WPF、新 .NET | 打开一个包，看里头的文件 |
+| GPXSee | Qt | 打开一条轨迹，地图和高度图都在 |
+| Captura | WPF | 录两秒存成 GIF；录完弹一个错误框，没算 |
+| Hydrogen | Qt 5 | 填一段鼓点、存 |
+| Giada | FLTK、RtAudio | 存得成；一开弹的警告框是空白的，没算 |
+| Unciv | LibGDX、自带 Java | 开一局、走一回合 |
+| Pure Data | Tcl/Tk | 放两块、连起来、存 |
+| Tux Paint | SDL | 画一笔、存 |
+| gitui | 控制台、Rust | 看改动、暂存、提交 |
+| AkelPad | Win32 | 打一段中英文、存 |
+| Simon Tatham 的拼图集 | Win32 GDI | 玩一局 |
+| Chocolate Doom 加 Freedoom | SDL 2 | 进游戏走几步、开枪 |
+| Kinovea | WinForms、.NET Framework、VB.NET | 没开 |
 
 每次一段：版本、来源、摘要核没核、哪条路、到了几档、卡在哪。
 

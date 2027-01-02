@@ -1,0 +1,11 @@
+parent and kids just made: ABDCE
+asked A B C D E: ABDCE
+asked E D C B A: ABDCE
+asked D E: DE
+asked E D: DE
+asked D C: DCE
+B at the bottom, asked A B C D E: ACEBD
+another one with a kid: FGACEBD
+only the kids E G: GE
+only the kids G E: GE
+A on top, G E: EG

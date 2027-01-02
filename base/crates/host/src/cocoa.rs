@@ -509,8 +509,7 @@ unsafe fn apply_levels(runtime: &Runtime, active: bool) {
 pub fn hide_menu_bar_and_dock(hide: bool) {
     const HIDE_DOCK: u64 = 1 << 1;
     const HIDE_MENU_BAR: u64 = 1 << 3;
-    static NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if NOW.swap(hide, std::sync::atomic::Ordering::AcqRel) == hide {
+    if BARS_HIDDEN.swap(hide, std::sync::atomic::Ordering::AcqRel) == hide {
         return;
     }
     on_main(move |runtime| {
@@ -521,6 +520,13 @@ pub fn hide_menu_bar_and_dock(hide: bool) {
             with_integer(runtime, application, c"setPresentationOptions:", options);
         }
     });
+}
+
+static BARS_HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// 菜单栏和程序坞是不是我们为盖满屏的窗口藏着
+pub(crate) fn bars_hidden() -> bool {
+    BARS_HIDDEN.load(std::sync::atomic::Ordering::Acquire)
 }
 
 /// 测试用：现在的 `presentationOptions`（脚本的 `frame`）

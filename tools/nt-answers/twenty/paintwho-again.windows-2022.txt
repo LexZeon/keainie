@@ -1,0 +1,2 @@
+always dirty: CCCCCCCCC
+taken, never painted: CCCCCC

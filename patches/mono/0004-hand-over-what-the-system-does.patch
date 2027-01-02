@@ -1,0 +1,1773 @@
+From: Keainie contributors
+Subject: [PATCH] marshal: hand over and take back what the system does
+
+Asked of .NET Framework, on two versions of Windows and with both pointer sizes:
+
+- Visual Basic's Declare marks every String as VBByRefStr.  The callee gets a
+  buffer with the text (wide or not, as the method says) and what is in it
+  afterwards comes back as a new string of the same length.  A null string took
+  the program down, Unicode ones went out one byte a character, and anything
+  outside ASCII threw on the way back.
+- CharSet.Ansi means the code page of the system, not UTF-8 and not the low
+  byte: fixed strings and characters in structures, character arrays, single
+  characters in and out, results, AsAny.
+- A DateTime is a DATE wherever it travels: by reference (the address of the
+  argument went out instead), in structures and classes, arrays, results,
+  callbacks.
+- A BOOL result is true when anything in its four bytes is set.  bool[] goes by
+  its ArraySubType.
+- AsAny takes StringBuilder and bool[], copies arrays, and copies back only for
+  [Out].
+- StringToHGlobalAnsi (null) is zero.
+- A ref that is marked neither [In] nor [Out] travels both ways.  A COM interface
+  only went in, so what the callee put there was lost; a class went out as the
+  address of the variable itself; an array came back empty.  The callee now gets
+  a copy it may free and replace, and references are counted the way COM asks.
+  The same holds for refs in callbacks and for interfaces in structures.
+- An array that comes back through a ref has as many elements as MarshalAs says,
+  and one when it says nothing.
+- string[] comes back when it is [Out], which it never did, and arrays of
+  interfaces only when they are.
+- Marshal.FinalReleaseComObject on an object that was let go already returns.
+  It went round for ever.
+
+The list of JIT icalls grew, so the version of precompiled images changes too.
+
+
+--- a/mono/metadata/cominterop.c
++++ b/mono/metadata/cominterop.c
+@@ -83,6 +83,13 @@
+ 	return pUnk ? pUnk->vtable->Release (pUnk) : 0;
+ }
+ 
++/* Gives back the reference that a native structure or array holds on an interface. */
++void
++mono_cominterop_release (gpointer interface_ptr)
++{
++	mono_IUnknown_Release ((MonoIUnknown*)interface_ptr);
++}
++
+ #endif
+ 
+ /*
+@@ -273,6 +280,9 @@
+ 
+ static gpointer
+ cominterop_get_ccw (MonoObject* object, MonoClass* itf);
++
++static MonoMethod*
++mono_get_addref (void);
+ 
+ static gpointer
+ cominterop_get_ccw_checked (MonoObjectHandle object, MonoClass *itf, MonoError *error);
+@@ -686,7 +696,10 @@
+ 	guint8 iid [16];
+ 	gboolean const found = cominterop_class_guid (ic, iid);
+ 	g_assert (found);
+-	g_assert (MONO_HANDLE_GETVAL (obj, iunknown));
++	if (!MONO_HANDLE_GETVAL (obj, iunknown)) {
++		mono_error_set_generic_error (error, "System.Runtime.InteropServices", "InvalidComObjectException", "%s", "This object has already been released.");
++		return NULL;
++	}
+ 	int const hr = mono_IUnknown_QueryInterface (MONO_HANDLE_GETVAL (obj, iunknown), iid, &itf);
+ 	if (hr < 0) {
+ 		g_assert (!itf);
+@@ -1009,6 +1022,13 @@
+ 		mono_mb_emit_byte (mb, CEE_STIND_I);
+ 
+ 		mono_mb_patch_short_branch (mb, pos_end);
++
++		/* the native copy holds a reference of its own, mono_struct_delete_old gives it back */
++		mono_mb_emit_ldloc (mb, 1);
++		mono_mb_emit_byte (mb, CEE_LDIND_I);
++		mono_mb_emit_managed_call (mb, mono_get_addref (), NULL);
++		mono_mb_emit_byte (mb, CEE_POP);
++
+ 		mono_mb_patch_short_branch (mb, pos_null);
+ 		break;
+ 	}
+@@ -1394,6 +1414,19 @@
+ 	return AddRef;
+ }
+ 
++/* A ref that says neither [In] nor [Out] travels both ways, as [In, Out] does. */
++static gboolean
++byref_in (const MonoType *t)
++{
++	return t->byref && ((t->attrs & PARAM_ATTRIBUTE_IN) || !(t->attrs & PARAM_ATTRIBUTE_OUT));
++}
++
++static gboolean
++byref_out (const MonoType *t)
++{
++	return t->byref && ((t->attrs & PARAM_ATTRIBUTE_OUT) || !(t->attrs & PARAM_ATTRIBUTE_IN));
++}
++
+ int
+ mono_cominterop_emit_marshal_com_interface (EmitMarshalContext *m, int argnum, 
+ 											MonoType *t,
+@@ -1455,7 +1488,7 @@
+ 		mono_mb_emit_stloc (mb, conv_arg);	
+ 
+ 		/* we dont need any conversions for out parameters */
+-		if (t->byref && t->attrs & PARAM_ATTRIBUTE_OUT)
++		if (t->byref && !byref_in (t))
+ 			break;
+ 
+ 		mono_mb_emit_ldarg (mb, argnum);	
+@@ -1482,12 +1515,18 @@
+ 		else
+ 			g_assert_not_reached ();
+ 		mono_mb_emit_stloc (mb, conv_arg);
++		if (byref_out (t)) {
++			/* the callee may put another pointer there, and then it releases this one */
++			mono_mb_emit_ldloc (mb, conv_arg);
++			mono_mb_emit_managed_call (mb, mono_get_addref (), NULL);
++			mono_mb_emit_byte (mb, CEE_POP);
++		}
+ 		mono_mb_patch_short_branch (mb, pos_null);
+ 		break;
+ 	}
+ 
+ 	case MARSHAL_ACTION_CONV_OUT: {
+-		if (t->byref && (t->attrs & PARAM_ATTRIBUTE_OUT)) {
++		if (byref_out (t)) {
+ 			int ccw_obj;
+ 			guint32 pos_null = 0, pos_ccw = 0, pos_end = 0;
+ 			ccw_obj = mono_mb_add_local (mb, mono_get_object_type ());
+@@ -1603,7 +1642,7 @@
+ 
+ 		mono_mb_emit_byte (mb, CEE_LDNULL);
+ 		mono_mb_emit_stloc (mb, conv_arg);
+-		if (t->attrs & PARAM_ATTRIBUTE_OUT)
++		if (t->byref ? !byref_in (t) : (t->attrs & PARAM_ATTRIBUTE_OUT))
+ 			break;
+ 
+ 		mono_mb_emit_ldarg (mb, argnum);
+@@ -1645,9 +1684,18 @@
+ 	}
+ 
+ 	case MARSHAL_ACTION_MANAGED_CONV_OUT: {
+-		if (t->byref && t->attrs & PARAM_ATTRIBUTE_OUT) {
++		if (byref_out (t)) {
+ 			guint32 pos_null = 0;
++			int old_ptr = 0;
+ 
++			if (byref_in (t)) {
++				/* the pointer that came in is ours to release once another one is in its place */
++				old_ptr = mono_mb_add_local (mb, mono_get_int_type ());
++				mono_mb_emit_ldarg (mb, argnum);
++				mono_mb_emit_byte (mb, CEE_LDIND_I);
++				mono_mb_emit_stloc (mb, old_ptr);
++			}
++
+ 			mono_mb_emit_ldarg (mb, argnum);
+ 			mono_mb_emit_byte (mb, CEE_LDC_I4_0);
+ 			mono_mb_emit_byte (mb, CEE_STIND_I);
+@@ -1679,6 +1727,15 @@
+ 			mono_mb_emit_byte (mb, CEE_POP);
+ 
+ 			mono_mb_patch_short_branch (mb, pos_null);
++
++			if (byref_in (t)) {
++				mono_mb_emit_ldloc (mb, old_ptr);
++				pos_null = mono_mb_emit_short_branch (mb, CEE_BRFALSE_S);
++				mono_mb_emit_ldloc (mb, old_ptr);
++				mono_mb_emit_managed_call (mb, marshal_release, NULL);
++				mono_mb_emit_byte (mb, CEE_POP);
++				mono_mb_patch_short_branch (mb, pos_null);
++			}
+ 		}
+ 		break;
+ 	}
+@@ -2224,8 +2281,9 @@
+ 	MonoComInteropProxyHandle proxy = MONO_HANDLE_CAST (MonoComInteropProxy, real_proxy);
+ 	g_assert (!MONO_HANDLE_IS_NULL (proxy));
+ 
++	/* Nothing left to let go of.  Marshal.FinalReleaseComObject asks until it hears 0. */
+ 	if (MONO_HANDLE_GETVAL (proxy, ref_count) == 0)
+-		return -1;
++		return 0;
+ 
+ 	gint32 ref_count = mono_atomic_dec_i32 (&MONO_HANDLE_GETVAL (proxy, ref_count));
+ 	g_assert (ref_count >= 0);
+--- a/mono/metadata/cominterop.h
++++ b/mono/metadata/cominterop.h
+@@ -41,6 +41,9 @@
+ MonoMethod *
+ mono_cominterop_get_invoke (MonoMethod *method);
+ 
++void
++mono_cominterop_release (gpointer interface_ptr);
++
+ int
+ mono_cominterop_emit_marshal_com_interface (EmitMarshalContext *m, int argnum, 
+ 											MonoType *t,
+--- a/mono/metadata/icall-def.h
++++ b/mono/metadata/icall-def.h
+@@ -1174,6 +1174,7 @@
+ MONO_HANDLE_REGISTER_ICALL (mono_array_from_lparray, void, 2, (MonoArray, gpointer_ptr))
+ MONO_HANDLE_REGISTER_ICALL (mono_array_to_byte_byvalarray, void, 3, (gpointer, MonoArray, guint32))
+ MONO_HANDLE_REGISTER_ICALL (mono_array_to_lparray, gpointer, 1, (MonoArray))
++MONO_HANDLE_REGISTER_ICALL (mono_lparray_free, void, 2, (MonoArray, gpointer))
+ MONO_HANDLE_REGISTER_ICALL (mono_array_to_savearray, gpointer, 1, (MonoArray))
+ MONO_HANDLE_REGISTER_ICALL (mono_byvalarray_to_byte_array, void, 3, (MonoArray, const_char_ptr, guint32))
+ MONO_HANDLE_REGISTER_ICALL (mono_delegate_to_ftnptr, gpointer, 1, (MonoDelegate))
+@@ -1189,6 +1190,7 @@
+ MONO_HANDLE_REGISTER_ICALL (mono_string_from_byvalstr, MonoString, 2, (const_char_ptr, int))
+ MONO_HANDLE_REGISTER_ICALL (mono_string_from_byvalwstr, MonoString, 2, (const_gunichar2_ptr, int))
+ MONO_HANDLE_REGISTER_ICALL (mono_string_from_tbstr, MonoString, 1, (gpointer))
++MONO_HANDLE_REGISTER_ICALL (mono_string_from_vbbyrefstr, MonoString, 3, (gpointer, MonoString, int))
+ MONO_HANDLE_REGISTER_ICALL (mono_string_new_len_wrapper, MonoString, 2, (const_char_ptr, guint))
+ MONO_HANDLE_REGISTER_ICALL (mono_string_new_wrapper_internal, MonoString, 1, (const_char_ptr))
+ MONO_HANDLE_REGISTER_ICALL (mono_string_to_ansibstr, char_ptr, 1, (MonoString))
+--- a/mono/metadata/icall-signatures.h
++++ b/mono/metadata/icall-signatures.h
+@@ -159,6 +159,7 @@
+ ICALL_SIG (2, (int, obj))			\
+ ICALL_SIG (2, (int16, double))			\
+ ICALL_SIG (2, (int32, double))			\
++ICALL_SIG (2, (int32, int32))			\
+ ICALL_SIG (2, (int32, obj))			\
+ ICALL_SIG (2, (int32, object))			\
+ ICALL_SIG (2, (int8, double))			\
+@@ -226,6 +227,7 @@
+ ICALL_SIG (4, (int32, int32, ptr, ptrref))	\
+ ICALL_SIG (4, (int32, ptr, int32, ptr))		\
+ ICALL_SIG (4, (int32, ptr, int32, ptrref))	\
++ICALL_SIG (4, (obj, ptr, obj, int))		\
+ ICALL_SIG (4, (object, int, object, object))	\
+ ICALL_SIG (4, (object, object, ptr, ptr))	\
+ ICALL_SIG (4, (object, ptr, int, int))		\
+--- a/mono/metadata/jit-icall-reg.h
++++ b/mono/metadata/jit-icall-reg.h
+@@ -160,6 +160,7 @@
+ MONO_JIT_ICALL (mono_array_from_lparray) \
+ MONO_JIT_ICALL (mono_array_to_byte_byvalarray) \
+ MONO_JIT_ICALL (mono_array_to_lparray) \
++MONO_JIT_ICALL (mono_lparray_free) \
+ MONO_JIT_ICALL (mono_array_to_savearray) \
+ MONO_JIT_ICALL (mono_break) \
+ MONO_JIT_ICALL (mono_byvalarray_to_byte_array) \
+@@ -236,6 +237,8 @@
+ MONO_JIT_ICALL (mono_marshal_asany) \
+ MONO_JIT_ICALL (mono_marshal_check_domain_image) \
+ MONO_JIT_ICALL (mono_marshal_clear_last_error) \
++MONO_JIT_ICALL (mono_marshal_char_from_ansi) \
++MONO_JIT_ICALL (mono_marshal_char_to_ansi) \
+ MONO_JIT_ICALL (mono_marshal_free) \
+ MONO_JIT_ICALL (mono_marshal_free_array) \
+ MONO_JIT_ICALL (mono_marshal_free_asany) \
+@@ -290,6 +293,7 @@
+ MONO_JIT_ICALL (mono_string_from_byvalstr) \
+ MONO_JIT_ICALL (mono_string_from_byvalwstr) \
+ MONO_JIT_ICALL (mono_string_from_tbstr) \
++MONO_JIT_ICALL (mono_string_from_vbbyrefstr) \
+ MONO_JIT_ICALL (mono_string_new_len_wrapper) \
+ MONO_JIT_ICALL (mono_string_new_wrapper_internal) \
+ MONO_JIT_ICALL (mono_string_to_ansistr) \
+--- a/mono/metadata/marshal-ilgen.c
++++ b/mono/metadata/marshal-ilgen.c
+@@ -1066,15 +1066,73 @@
+ 
+ 	g_assert (get_object_for_native_variant);
+ 	return get_object_for_native_variant;
++}
++
++/* one byte of the code page of the system, or the two it is */
++static gboolean
++char_is_ansi (EmitMarshalContext *m, MonoMarshalSpec *spec)
++{
++	if (spec) {
++		switch (spec->native) {
++		case MONO_NATIVE_I1:
++		case MONO_NATIVE_U1:
++			return TRUE;
++		case MONO_NATIVE_I2:
++		case MONO_NATIVE_U2:
++			return FALSE;
++		default:
++			break;
++		}
++	}
++	return mono_marshal_get_string_encoding (m->piinfo, NULL) != MONO_NATIVE_LPWSTR;
+ }
+ 
++/* A DATE comes back in a floating point register; 32-bit Windows refuses to take one. */
++static gboolean
++returns_date (MonoType *t)
++{
++	return TARGET_SIZEOF_VOID_P == 8 && !t->byref && t->type == MONO_TYPE_VALUETYPE &&
++		mono_class_from_mono_type_internal (t) == mono_class_get_date_time_class ();
++}
++
++/* A DateTime is a DATE outside, a double: from the address in local 0 to the address in local 1. */
+ static void
++emit_date_conv (MonoMethodBuilder *mb, gboolean to_object)
++{
++	MonoClass *date_time_class = mono_class_get_date_time_class ();
++
++	MONO_STATIC_POINTER_INIT (MonoMethod, to_oadate)
++		to_oadate = get_method_nofail (date_time_class, "ToOADate", 0, 0);
++	MONO_STATIC_POINTER_INIT_END (MonoMethod, to_oadate)
++	MONO_STATIC_POINTER_INIT (MonoMethod, from_oadate)
++		from_oadate = get_method_nofail (date_time_class, "FromOADate", 1, 0);
++	MONO_STATIC_POINTER_INIT_END (MonoMethod, from_oadate)
++	g_assert (to_oadate && from_oadate);
++
++	mono_mb_emit_ldloc (mb, 1);
++	mono_mb_emit_ldloc (mb, 0);
++	if (to_object) {
++		mono_mb_emit_byte (mb, CEE_LDIND_R8);
++		mono_mb_emit_managed_call (mb, from_oadate, NULL);
++		mono_mb_emit_op (mb, CEE_STOBJ, date_time_class);
++	} else {
++		mono_mb_emit_managed_call (mb, to_oadate, NULL);
++		mono_mb_emit_byte (mb, CEE_STIND_R8);
++	}
++}
++
++static void
+ emit_struct_conv_full (MonoMethodBuilder *mb, MonoClass *klass, gboolean to_object,
+ 						int offset_of_first_child_field, MonoMarshalNative string_encoding)
+ {
+ 	MonoMarshalType *info;
+ 	int i;
+ 
++	if (klass == mono_class_get_date_time_class ()) {
++		emit_date_conv (mb, to_object);
++		return;
++	}
++
+ 	if (!m_class_is_blittable (klass) && m_class_get_parent (klass))
+ 		emit_struct_conv_full (mb, m_class_get_parent (klass), to_object, offset_of_first_nonstatic_field (klass), string_encoding);
+ 
+@@ -1182,9 +1240,11 @@
+ 				if (t == MONO_TYPE_CHAR && ntype == MONO_NATIVE_U1 && string_encoding != MONO_NATIVE_LPWSTR) {
+ 					if (to_object) {
+ 						mono_mb_emit_byte (mb, CEE_LDIND_U1);
++						mono_mb_emit_icall (mb, mono_marshal_char_from_ansi);
+ 						mono_mb_emit_byte (mb, CEE_STIND_I2);
+ 					} else {
+ 						mono_mb_emit_byte (mb, CEE_LDIND_U2);
++						mono_mb_emit_icall (mb, mono_marshal_char_to_ansi);
+ 						mono_mb_emit_byte (mb, CEE_STIND_I1);
+ 					}
+ 				} else {
+@@ -1336,6 +1396,55 @@
+ 	mono_mb_emit_icall (mb, mono_struct_delete_old);
+ }
+ 
++/*
++ * Copies the interfaces in the native structure that argument ARGNUM points at into locals.
++ * Returns one local for each field, 0 where there is none.
++ */
++static int*
++emit_load_interface_fields (MonoMethodBuilder *mb, MonoClass *klass, int argnum)
++{
++	MonoMarshalType *info = mono_marshal_load_type_info (klass);
++	int *locals = g_new0 (int, info->num_fields + 1);
++
++	for (int i = 0; i < info->num_fields; i++) {
++		MonoType *ftype = info->fields [i].field->type;
++		MonoMarshalConv conv;
++
++		if (ftype->attrs & FIELD_ATTRIBUTE_STATIC)
++			continue;
++		mono_type_to_unmanaged (ftype, info->fields [i].mspec, TRUE, m_class_is_unicode (klass), &conv);
++		if (conv != MONO_MARSHAL_CONV_OBJECT_INTERFACE && conv != MONO_MARSHAL_CONV_OBJECT_IUNKNOWN && conv != MONO_MARSHAL_CONV_OBJECT_IDISPATCH)
++			continue;
++
++		locals [i] = mono_mb_add_local (mb, mono_get_int_type ());
++		mono_mb_emit_ldarg (mb, argnum);
++		mono_mb_emit_icon (mb, info->fields [i].offset);
++		mono_mb_emit_byte (mb, CEE_ADD);
++		mono_mb_emit_byte (mb, CEE_LDIND_I);
++		mono_mb_emit_stloc (mb, locals [i]);
++	}
++	return locals;
++}
++
++static void
++emit_release_interfaces (MonoMethodBuilder *mb, MonoClass *klass, const int *locals)
++{
++	MonoMarshalType *info = mono_marshal_load_type_info (klass);
++
++	for (int i = 0; i < info->num_fields; i++) {
++		int pos;
++
++		if (!locals [i])
++			continue;
++		mono_mb_emit_ldloc (mb, locals [i]);
++		pos = mono_mb_emit_branch (mb, CEE_BRFALSE);
++		mono_mb_emit_ldloc (mb, locals [i]);
++		mono_mb_emit_managed_call (mb, get_method_nofail (mono_defaults.marshal_class, "Release", 1, 0), NULL);
++		mono_mb_emit_byte (mb, CEE_POP);
++		mono_mb_patch_branch (mb, pos);
++	}
++}
++
+ static void
+ emit_thread_interrupt_checkpoint_call (MonoMethodBuilder *mb, MonoJitICallId checkpoint_icall_id)
+ {
+@@ -2082,6 +2191,14 @@
+ 		 * MarshalNativeToManaged.
+ 		 */
+ 		csig->ret = int_type;
++	} else if (!sig->ret->byref) {
++		/* what the native side leaves there is not what the managed side calls it */
++		if (sig->ret->type == MONO_TYPE_BOOLEAN)
++			csig->ret = mono_marshal_boolean_conv_in_get_local_type (mspecs [0], NULL);
++		else if (sig->ret->type == MONO_TYPE_CHAR && char_is_ansi (&m, mspecs [0]))
++			csig->ret = m_class_get_byval_arg (mono_defaults.byte_class);
++		else if (returns_date (sig->ret))
++			csig->ret = m_class_get_byval_arg (mono_defaults.double_class);
+ 	}
+ 
+ 	/* we first do all conversions */
+@@ -2148,7 +2265,7 @@
+ 			mono_mb_emit_native_call (mb, csig, func);
+ 	}
+ 
+-	if (MONO_TYPE_ISSTRUCT (sig->ret)) {
++	if (MONO_TYPE_ISSTRUCT (sig->ret) && !returns_date (sig->ret)) {
+ 		MonoClass *klass = mono_class_from_mono_type_internal (sig->ret);
+ 		mono_class_init_internal (klass);
+ 		if (!(mono_class_is_explicit_layout (klass) || m_class_is_blittable (klass))) {
+@@ -2246,6 +2363,7 @@
+ 		case MONO_TYPE_OBJECT:
+ 		case MONO_TYPE_SZARRAY:
+ 		case MONO_TYPE_BOOLEAN:
++		case MONO_TYPE_CHAR:
+ 			mono_emit_marshal (&m, argnum, t, spec, tmp_locals [i], NULL, MARSHAL_ACTION_CONV_OUT);
+ 			break;
+ 		default:
+@@ -2412,7 +2530,7 @@
+ 	int param_num = -1;
+ 	int num_elem = 0;
+ 
+-	if ((t->attrs & PARAM_ATTRIBUTE_OUT) && spec && spec->native == MONO_NATIVE_LPARRAY)
++	if (spec && spec->native == MONO_NATIVE_LPARRAY)
+ 	{
+ 		param_num = spec->data.array_data.param_num;
+ 		num_elem = spec->data.array_data.num_elem;
+@@ -2420,26 +2538,17 @@
+ 			/* param_num is not specified */
+ 			param_num = -1;
+ 
+-		if (param_num == -1 && num_elem <= 0) {
+-			//g_assert_not_reached ();
+-			num_elem = 0;
+-		}
+ 	}
+ 
+ 	if (param_num == -1) {
+-		mono_mb_emit_icon (mb, num_elem);
++		/* nobody says how many: one */
++		mono_mb_emit_icon (mb, num_elem > 0 ? num_elem : 1);
+ 	} else {
+-		mono_mb_emit_ldarg (mb, param_num);
++		mono_mb_emit_ldarg (mb, param_num + m->sig->hasthis);
+ 
+ 		MonoType *param_type = m->sig->params [param_num];
+-		if (param_type->byref) {
+-			if (param_type->type != MONO_TYPE_I4) {
+-				char *msg = g_strdup ("Not implemented.");
+-				mono_mb_emit_exception_marshal_directive (mb, msg);
+-				return;
+-			}
+-			mono_mb_emit_byte (mb, CEE_LDIND_I4);
+-		}
++		if (param_type->byref)
++			mono_mb_emit_byte (mb, mono_type_to_ldind (m_class_get_byval_arg (mono_class_from_mono_type_internal (param_type))));
+ 
+ 		if (num_elem > 0) {
+ 			mono_mb_emit_icon (mb, num_elem);
+@@ -2450,6 +2559,35 @@
+ 	}
+ }
+ 
++/* Leaves the size in bytes of the array in the local SRC_VAR on the stack, EKLASS being blittable. */
++static void
++emit_lparray_bytes (MonoMethodBuilder *mb, int src_var, MonoClass *eklass)
++{
++	mono_mb_emit_ldloc (mb, src_var);
++	mono_mb_emit_byte (mb, CEE_LDLEN);
++	mono_mb_emit_byte (mb, CEE_CONV_I4);
++	mono_mb_emit_icon (mb, mono_class_native_size (eklass, NULL));
++	mono_mb_emit_byte (mb, CEE_MUL);
++}
++
++/* How the elements of a bool[] travel: what ArraySubType says, or a BOOL each. */
++static MonoMarshalNative
++bool_element_native (MonoClass *eklass, MonoMarshalSpec *spec)
++{
++	if (eklass == mono_defaults.boolean_class && spec && spec->native == MONO_NATIVE_LPARRAY) {
++		switch (spec->data.array_data.elem_type) {
++		case MONO_NATIVE_I1:
++		case MONO_NATIVE_U1:
++			return MONO_NATIVE_U1;
++		case MONO_NATIVE_VARIANTBOOL:
++			return MONO_NATIVE_VARIANTBOOL;
++		default:
++			break;
++		}
++	}
++	return MONO_NATIVE_BOOLEAN;
++}
++
+ static int
+ emit_marshal_array_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
+ 					MonoMarshalSpec *spec, 
+@@ -2465,14 +2603,55 @@
+ 	MonoType *object_type = mono_get_object_type ();
+ 
+ 	MonoClass *eklass = m_class_get_element_class (klass);
++	MonoMarshalNative const bool_native = bool_element_native (eklass, spec);
++	if (eklass == mono_defaults.char_class && (encoding == MONO_NATIVE_U2 || encoding == MONO_NATIVE_I2))
++		encoding = MONO_NATIVE_LPWSTR; /* ArraySubType */
++	gboolean const ansi_chars = eklass == mono_defaults.char_class && encoding != MONO_NATIVE_LPWSTR;
++	/* what the callee wrote comes back: always from a ref, otherwise when [Out] says so */
++	gboolean const comes_back = t->byref ? is_out (t) : (t->attrs & PARAM_ATTRIBUTE_OUT) != 0;
++	gboolean const strings_back = eklass == mono_defaults.string_class && comes_back;
+ 
+ 	switch (action) {
+ 	case MARSHAL_ACTION_CONV_IN:
+ 		*conv_arg_type = object_type;
+ 		conv_arg = mono_mb_add_local (mb, object_type);
+ 
+-		if (m_class_is_blittable (eklass)) {
++		if (t->byref && !is_in (t)) {
++			/* only comes out */
++			mono_mb_emit_byte (mb, CEE_LDNULL);
++			mono_mb_emit_stloc (mb, conv_arg);
++			break;
++		}
++
++		if (t->byref && m_class_is_blittable (eklass) && m_class_is_valuetype (eklass)) {
++			/* The callee may free what it gets and put something else there, so it gets a copy. */
++			int const src_var = mono_mb_add_local (mb, object_type);
++			int label_null;
++
++			mono_mb_emit_byte (mb, CEE_LDNULL);
++			mono_mb_emit_stloc (mb, conv_arg);
+ 			mono_mb_emit_ldarg (mb, argnum);
++			mono_mb_emit_byte (mb, CEE_LDIND_REF);
++			mono_mb_emit_stloc (mb, src_var);
++			mono_mb_emit_ldloc (mb, src_var);
++			label_null = mono_mb_emit_branch (mb, CEE_BRFALSE);
++
++			emit_lparray_bytes (mb, src_var, eklass);
++			mono_mb_emit_byte (mb, CEE_CONV_I);
++			mono_mb_emit_icall (mb, ves_icall_marshal_alloc);
++			mono_mb_emit_stloc (mb, conv_arg);
++
++			mono_mb_emit_ldloc (mb, conv_arg);
++			mono_mb_emit_ldloc (mb, src_var);
++			mono_mb_emit_icall_id (mb, conv_to_icall (MONO_MARSHAL_CONV_ARRAY_LPARRAY, NULL));
++			emit_lparray_bytes (mb, src_var, eklass);
++			mono_mb_emit_byte (mb, CEE_CONV_I4);
++			mono_mb_emit_byte (mb, CEE_PREFIX1);
++			mono_mb_emit_byte (mb, CEE_CPBLK);
++
++			mono_mb_patch_branch (mb, label_null);
++		} else if (m_class_is_blittable (eklass)) {
++			mono_mb_emit_ldarg (mb, argnum);
+ 			if (t->byref)
+ 				mono_mb_emit_byte (mb, CEE_LDIND_I);
+ 			mono_mb_emit_icall_id (mb, conv_to_icall (MONO_MARSHAL_CONV_ARRAY_LPARRAY, NULL));
+@@ -2520,8 +2699,10 @@
+ 
+ 			if (is_string)
+ 				esize = TARGET_SIZEOF_VOID_P;
+-			else if (eklass == mono_defaults.char_class) /*can't call mono_marshal_type_size since it causes all sorts of asserts*/
+-				esize = mono_pinvoke_is_unicode (m->piinfo) ? 2 : 1;
++			else if (eklass == mono_defaults.char_class) /* in some code pages a character takes two bytes too */
++				esize = 2;
++			else if (bool_native != MONO_NATIVE_BOOLEAN)
++				esize = bool_native == MONO_NATIVE_VARIANTBOOL ? 2 : 1;
+ 			else
+ 				esize = mono_class_native_size (eklass, NULL);
+ 
+@@ -2536,10 +2717,49 @@
+ 				mono_mb_emit_byte (mb, CEE_ADD);
+ 			}
+ 			mono_mb_emit_byte (mb, CEE_MUL);
+-			mono_mb_emit_byte (mb, CEE_PREFIX1);
+-			mono_mb_emit_byte (mb, CEE_LOCALLOC);
++			if (t->byref) {
++				/* the callee may free it */
++				mono_mb_emit_byte (mb, CEE_CONV_I);
++				mono_mb_emit_icall (mb, ves_icall_marshal_alloc);
++			} else {
++				mono_mb_emit_byte (mb, CEE_PREFIX1);
++				mono_mb_emit_byte (mb, CEE_LOCALLOC);
++			}
+ 			mono_mb_emit_stloc (mb, conv_arg);
+ 
++			if (!t->byref && !is_in (t) && eklass != mono_class_try_get_stringbuilder_class () && (eklass != mono_defaults.char_class || ansi_chars)) {
++				/* [Out] alone: the callee gets an empty array.  Wide characters are the array itself. */
++				mono_mb_emit_ldloc (mb, conv_arg);
++				mono_mb_emit_byte (mb, CEE_LDC_I4_0);
++				mono_mb_emit_ldloc (mb, src_var);
++				mono_mb_emit_byte (mb, CEE_LDLEN);
++				mono_mb_emit_byte (mb, CEE_CONV_I4);
++				if (eklass == mono_defaults.string_class) {
++					mono_mb_emit_byte (mb, CEE_LDC_I4_1);
++					mono_mb_emit_byte (mb, CEE_ADD);
++				}
++				mono_mb_emit_icon (mb, esize);
++				mono_mb_emit_byte (mb, CEE_MUL);
++				mono_mb_emit_byte (mb, CEE_PREFIX1);
++				mono_mb_emit_byte (mb, CEE_INITBLK);
++				mono_mb_patch_branch (mb, label1);
++				break;
++			}
++
++			if (ansi_chars) {
++				/* all at once */
++				mono_mb_emit_ldloc (mb, conv_arg);
++				mono_mb_emit_ldloc (mb, src_var);
++				mono_mb_emit_ldloc (mb, src_var);
++				mono_mb_emit_byte (mb, CEE_LDLEN);
++				mono_mb_emit_byte (mb, CEE_CONV_I4);
++				mono_mb_emit_icon (mb, esize);
++				mono_mb_emit_byte (mb, CEE_MUL);
++				mono_mb_emit_icall (mb, mono_array_to_byte_byvalarray);
++				mono_mb_patch_branch (mb, label1);
++				break;
++			}
++
+ 			mono_mb_emit_ldloc (mb, conv_arg);
+ 			mono_mb_emit_stloc (mb, dest_ptr);
+ 
+@@ -2561,8 +2781,25 @@
+ 				mono_mb_emit_ldloc (mb, src_var);
+ 				mono_mb_emit_ldloc (mb, index_var);
+ 				mono_mb_emit_byte (mb, CEE_LDELEM_REF);
+-				mono_mb_emit_icall_id (mb, conv_to_icall (conv, &stind_op));
++				if (strings_back && conv == MONO_MARSHAL_CONV_STR_LPWSTR) {
++					/* not the characters of the string itself: the callee may free them */
++					mono_mb_emit_icall (mb, mono_marshal_string_to_utf16_copy);
++					stind_op = CEE_STIND_I;
++				} else {
++					mono_mb_emit_icall_id (mb, conv_to_icall (conv, &stind_op));
++				}
+ 				mono_mb_emit_byte (mb, stind_op);
++			} else if (bool_native != MONO_NATIVE_BOOLEAN) {
++				mono_mb_emit_ldloc (mb, dest_ptr);
++				mono_mb_emit_ldloc (mb, src_var);
++				mono_mb_emit_ldloc (mb, index_var);
++				mono_mb_emit_byte (mb, CEE_LDELEM_U1);
++				if (bool_native == MONO_NATIVE_VARIANTBOOL) {
++					mono_mb_emit_byte (mb, CEE_NEG);
++					mono_mb_emit_byte (mb, CEE_STIND_I2);
++				} else {
++					mono_mb_emit_byte (mb, CEE_STIND_I1);
++				}
+ 			} else {
+ 				/* set the src_ptr */
+ 				mono_mb_emit_ldloc (mb, src_var);
+@@ -2599,23 +2836,47 @@
+ 		break;
+ 
+ 	case MARSHAL_ACTION_CONV_OUT: {
++		guint32 label_none = 0;
++		gboolean const own_array = m_class_is_blittable (eklass) && !m_class_is_valuetype (eklass); /* interfaces and variants */
++
+ 		if (t->byref) {
+-			mono_mb_emit_ldarg (mb, argnum);
++			if (comes_back) {
++				mono_mb_emit_ldarg (mb, argnum);
++				mono_mb_emit_byte (mb, CEE_LDNULL);
++				mono_mb_emit_byte (mb, CEE_STIND_REF);
++			}
+ 
+-			/* Create the managed array */
+-			emit_lparray_size (mb, m, t, spec);
+-			mono_mb_emit_op (mb, CEE_NEWARR, eklass);
++			mono_mb_emit_ldloc (mb, conv_arg);
++			label_none = mono_mb_emit_branch (mb, CEE_BRFALSE);
+ 
+-			/* Store into argument */
+-			mono_mb_emit_byte (mb, CEE_STIND_REF);
++			if (comes_back) {
++				mono_mb_emit_ldarg (mb, argnum);
++
++				/* Create the managed array */
++				emit_lparray_size (mb, m, t, spec);
++				mono_mb_emit_op (mb, CEE_NEWARR, eklass);
++
++				/* Store into argument */
++				mono_mb_emit_byte (mb, CEE_STIND_REF);
++			}
+ 		}
+ 
++		do {
+ 		if (m_class_is_blittable (eklass)) {
+-			mono_mb_emit_ldarg (mb, argnum);
+-			if (t->byref)
+-				mono_mb_emit_byte (mb, CEE_LDIND_REF);
+-			mono_mb_emit_ldloc (mb, conv_arg);
+-			mono_mb_emit_icall_id (mb, conv_to_icall (MONO_MARSHAL_CONV_LPARRAY_ARRAY, NULL));
++			if (own_array ? comes_back : (!t->byref || comes_back)) {
++				mono_mb_emit_ldarg (mb, argnum);
++				if (t->byref)
++					mono_mb_emit_byte (mb, CEE_LDIND_REF);
++				mono_mb_emit_ldloc (mb, conv_arg);
++				mono_mb_emit_icall_id (mb, conv_to_icall (MONO_MARSHAL_CONV_LPARRAY_ARRAY, NULL));
++			}
++			if (own_array) {
++				mono_mb_emit_ldarg (mb, argnum);
++				if (t->byref)
++					mono_mb_emit_byte (mb, CEE_LDIND_REF);
++				mono_mb_emit_ldloc (mb, conv_arg);
++				mono_mb_emit_icall (mb, mono_lparray_free);
++			}
+ 			break;
+ 		}
+ 
+@@ -2625,9 +2886,34 @@
+ #else
+ 		gboolean need_convert, need_free;
+ 		/* Unicode character arrays are implicitly marshalled as [Out] under MS.NET */
+-		need_convert = ((eklass == mono_defaults.char_class) && (encoding == MONO_NATIVE_LPWSTR)) || (eklass == mono_class_try_get_stringbuilder_class ()) || (t->attrs & PARAM_ATTRIBUTE_OUT);
+-		need_free = mono_marshal_need_free (m_class_get_byval_arg (eklass), m->piinfo, spec);
++		need_convert = ((eklass == mono_defaults.char_class) && (encoding == MONO_NATIVE_LPWSTR)) || (eklass == mono_class_try_get_stringbuilder_class ()) || comes_back;
++		if (t->byref && !comes_back)
++			need_convert = FALSE;
++		need_free = strings_back || mono_marshal_need_free (m_class_get_byval_arg (eklass), m->piinfo, spec);
+ 
++		if (ansi_chars) {
++			if (need_convert) {
++				guint32 label_null;
++
++				mono_mb_emit_ldarg (mb, argnum);
++				if (t->byref)
++					mono_mb_emit_byte (mb, CEE_LDIND_REF);
++				label_null = mono_mb_emit_branch (mb, CEE_BRFALSE);
++				mono_mb_emit_ldarg (mb, argnum);
++				if (t->byref)
++					mono_mb_emit_byte (mb, CEE_LDIND_REF);
++				mono_mb_emit_ldloc (mb, conv_arg);
++				mono_mb_emit_ldarg (mb, argnum);
++				if (t->byref)
++					mono_mb_emit_byte (mb, CEE_LDIND_REF);
++				mono_mb_emit_byte (mb, CEE_LDLEN);
++				mono_mb_emit_byte (mb, CEE_CONV_I4);
++				mono_mb_emit_icall (mb, mono_byvalarray_to_byte_array);
++				mono_mb_patch_branch (mb, label_null);
++			}
++			break;
++		}
++
+ 		if (need_convert || need_free) {
+ 			guint32 label1, label2, label3;
+ 			int index_var, src_ptr, loc, esize;
+@@ -2635,7 +2921,9 @@
+ 			if ((eklass == mono_class_try_get_stringbuilder_class ()) || (eklass == mono_defaults.string_class))
+ 				esize = TARGET_SIZEOF_VOID_P;
+ 			else if (eklass == mono_defaults.char_class)
+-				esize = mono_pinvoke_is_unicode (m->piinfo) ? 2 : 1;
++				esize = 2;
++			else if (bool_native != MONO_NATIVE_BOOLEAN)
++				esize = bool_native == MONO_NATIVE_VARIANTBOOL ? 2 : 1;
+ 			else
+ 				esize = mono_class_native_size (eklass, NULL);
+ 			src_ptr = mono_mb_add_local (mb, int_type);
+@@ -2692,14 +2980,51 @@
+ 				}
+ 			}
+ 			else if (eklass == mono_defaults.string_class) {
++				if (need_convert) {
++					gboolean need_free2;
++					MonoMarshalConv const conv = mono_marshal_get_ptr_to_string_conv (m->piinfo, spec, &need_free2);
++
++					g_assert (conv != MONO_MARSHAL_CONV_INVALID);
++
++					mono_mb_emit_ldarg (mb, argnum);
++					if (t->byref)
++						mono_mb_emit_byte (mb, CEE_LDIND_REF);
++					mono_mb_emit_ldloc (mb, index_var);
++					mono_mb_emit_ldloc (mb, src_ptr);
++					mono_mb_emit_byte (mb, CEE_LDIND_I);
++					mono_mb_emit_icall_id (mb, conv_to_icall (conv, NULL));
++					mono_mb_emit_byte (mb, CEE_STELEM_REF);
++				}
++
+ 				if (need_free) {
+ 					/* src */
+ 					mono_mb_emit_ldloc (mb, src_ptr);
+ 					mono_mb_emit_byte (mb, CEE_LDIND_I);
+ 
+-					mono_mb_emit_icall (mb, mono_marshal_free);
++					switch (mono_marshal_get_string_to_ptr_conv (m->piinfo, spec)) {
++					case MONO_MARSHAL_CONV_STR_BSTR:
++					case MONO_MARSHAL_CONV_STR_ANSIBSTR:
++					case MONO_MARSHAL_CONV_STR_TBSTR:
++						mono_mb_emit_icall (mb, mono_free_bstr);
++						break;
++					default:
++						mono_mb_emit_icall (mb, mono_marshal_free);
++						break;
++					}
+ 				}
+ 			}
++			else if (bool_native != MONO_NATIVE_BOOLEAN) {
++				mono_mb_emit_ldarg (mb, argnum);
++				if (t->byref)
++					mono_mb_emit_byte (mb, CEE_LDIND_REF);
++				mono_mb_emit_ldloc (mb, index_var);
++				mono_mb_emit_ldloc (mb, src_ptr);
++				mono_mb_emit_byte (mb, bool_native == MONO_NATIVE_VARIANTBOOL ? CEE_LDIND_I2 : CEE_LDIND_U1);
++				mono_mb_emit_byte (mb, CEE_LDC_I4_0);
++				mono_mb_emit_byte (mb, CEE_PREFIX1);
++				mono_mb_emit_byte (mb, CEE_CGT_UN);
++				mono_mb_emit_byte (mb, CEE_STELEM_I1);
++			}
+ 			else {
+ 				if (need_convert) {
+ 					/* set the src_ptr */
+@@ -2735,6 +3060,15 @@
+ 			mono_mb_patch_branch (mb, label3);
+ 		}
+ #endif
++		} while (0);
++
++		if (t->byref) {
++			if (!own_array) {
++				mono_mb_emit_ldloc (mb, conv_arg);
++				mono_mb_emit_icall (mb, mono_marshal_free);
++			}
++			mono_mb_patch_branch (mb, label_none);
++		}
+ 		break;
+ 	}
+ 
+@@ -3298,7 +3632,10 @@
+ 		break;
+ 
+ 	case MARSHAL_ACTION_CONV_RESULT:
+-		/* maybe we need to make sure that it fits within 8 bits */
++		/* csig says how wide it is: anything in there is true */
++		mono_mb_emit_byte (mb, CEE_LDC_I4_0);
++		mono_mb_emit_byte (mb, CEE_PREFIX1);
++		mono_mb_emit_byte (mb, CEE_CGT_UN);
+ 		mono_mb_emit_stloc (mb, 3);
+ 		break;
+ 
+@@ -3390,17 +3727,42 @@
+ 		   MonoType **conv_arg_type, MarshalAction action)
+ {
+ 	MonoMethodBuilder *mb = m->mb;
++	MonoType *byte_type = m_class_get_byval_arg (mono_defaults.byte_class);
+ 
+ 	switch (action) {
+-	case MARSHAL_ACTION_PUSH:
+-		/* fixme: dont know how to marshal that. We cant simply
+-		 * convert it to a one byte UTF8 character, because an
+-		 * unicode character may need more that one byte in UTF8 */
++	case MARSHAL_ACTION_CONV_IN:
++		if (!char_is_ansi (m, spec))
++			break;
++		*conv_arg_type = t->byref ? mono_get_int_type () : byte_type;
++		conv_arg = mono_mb_add_local (mb, byte_type);
+ 		mono_mb_emit_ldarg (mb, argnum);
++		if (t->byref)
++			mono_mb_emit_byte (mb, CEE_LDIND_U2);
++		mono_mb_emit_icall (mb, mono_marshal_char_to_ansi);
++		mono_mb_emit_stloc (mb, conv_arg);
+ 		break;
+ 
++	case MARSHAL_ACTION_PUSH:
++		if (!conv_arg)
++			mono_mb_emit_ldarg (mb, argnum);
++		else if (t->byref)
++			mono_mb_emit_ldloc_addr (mb, conv_arg);
++		else
++			mono_mb_emit_ldloc (mb, conv_arg);
++		break;
++
++	case MARSHAL_ACTION_CONV_OUT:
++		if (!conv_arg || !t->byref || ((t->attrs & PARAM_ATTRIBUTE_IN) && !(t->attrs & PARAM_ATTRIBUTE_OUT)))
++			break;
++		mono_mb_emit_ldarg (mb, argnum);
++		mono_mb_emit_ldloc (mb, conv_arg);
++		mono_mb_emit_icall (mb, mono_marshal_char_from_ansi);
++		mono_mb_emit_byte (mb, CEE_STIND_I2);
++		break;
++
+ 	case MARSHAL_ACTION_CONV_RESULT:
+-		/* fixme: we need conversions here */
++		if (char_is_ansi (m, spec))
++			mono_mb_emit_icall (mb, mono_marshal_char_from_ansi);
+ 		mono_mb_emit_stloc (mb, 3);
+ 		break;
+ 
+@@ -4914,7 +5276,10 @@
+ 					g_assert (to_oadate);
+ 				MONO_STATIC_POINTER_INIT_END (MonoMethod, to_oadate)
+ 
+-				mono_mb_emit_ldarg_addr (mb, argnum);
++				if (t->byref)
++					mono_mb_emit_ldarg (mb, argnum);
++				else
++					mono_mb_emit_ldarg_addr (mb, argnum);
+ 				mono_mb_emit_managed_call (mb, to_oadate, NULL);
+ 				mono_mb_emit_stloc (mb, conv_arg);
+ 			}
+@@ -5080,6 +5445,22 @@
+ 
+ 	case MARSHAL_ACTION_CONV_RESULT:
+ 		if (mono_class_is_explicit_layout (klass) || m_class_is_blittable (klass)) {
++			mono_mb_emit_stloc (mb, 3);
++			break;
++		}
++
++		if (klass == date_time_class) {
++			if (!returns_date (t)) {
++				mono_mb_emit_exception_marshal_directive (mb, g_strdup ("Cannot marshal 'return value': Invalid managed/unmanaged type combination."));
++				break;
++			}
++
++			MONO_STATIC_POINTER_INIT (MonoMethod, date_of_double)
++				date_of_double = get_method_nofail (date_time_class, "FromOADate", 1, 0);
++			MONO_STATIC_POINTER_INIT_END (MonoMethod, date_of_double)
++
++			g_assert (date_of_double);
++			mono_mb_emit_managed_call (mb, date_of_double, NULL);
+ 			mono_mb_emit_stloc (mb, 3);
+ 			break;
+ 		}
+@@ -5105,6 +5486,9 @@
+ 
+ 		conv_arg = mono_mb_add_local (mb, m_class_get_byval_arg (klass));
+ 
++		if (klass == date_time_class && !t->byref)
++			*conv_arg_type = double_type;
++
+ 		if (t->attrs & PARAM_ATTRIBUTE_OUT)
+ 			break;
+ 
+@@ -5147,8 +5531,17 @@
+ 		mono_mb_emit_ldarg (mb, argnum);
+ 		mono_mb_emit_stloc (mb, 1);
+ 
+-		/* emit valuetype conversion code */
+-		emit_struct_conv (mb, klass, FALSE);
++		if (t->byref && is_in (t)) {
++			/* the interfaces that came in are ours to release once others are in their place */
++			int *old_interfaces = emit_load_interface_fields (mb, klass, argnum);
++
++			emit_struct_conv (mb, klass, FALSE);
++			emit_release_interfaces (mb, klass, old_interfaces);
++			g_free (old_interfaces);
++		} else {
++			/* emit valuetype conversion code */
++			emit_struct_conv (mb, klass, FALSE);
++		}
+ 
+ 		mono_mb_patch_branch (mb, pos2);
+ 		break;
+@@ -5197,7 +5590,55 @@
+ 		mono_mb_emit_icall (mb, mono_marshal_free);
+ }
+ 
++/* Visual Basic's Declare: every String is a VBByRefStr.  The callee gets a buffer with the text, not a pointer to one,
++ * wide or not as the method says; what the buffer holds afterwards is a new string of the same length. */
+ static int
++emit_marshal_vbbyrefstr (EmitMarshalContext *m, int argnum, MonoType *t, int conv_arg, MonoType **conv_arg_type, MarshalAction action)
++{
++	MonoMethodBuilder *mb = m->mb;
++	gboolean wide = mono_marshal_get_string_encoding (m->piinfo, NULL) == MONO_NATIVE_LPWSTR;
++	/* needs both directions; C# writes neither mark for a plain ref */
++	gboolean valid = t->byref && (t->attrs & (PARAM_ATTRIBUTE_IN | PARAM_ATTRIBUTE_OUT)) != PARAM_ATTRIBUTE_IN;
++
++	switch (action) {
++	case MARSHAL_ACTION_CONV_IN:
++		*conv_arg_type = mono_get_int_type ();
++		conv_arg = mono_mb_add_local (mb, mono_get_int_type ());
++		if (!valid) {
++			mono_mb_emit_exception_marshal_directive (mb, g_strdup ("VBByRefStr marshalling requires a ref parameter."));
++			break;
++		}
++		mono_mb_emit_ldarg (mb, argnum);
++		mono_mb_emit_byte (mb, CEE_LDIND_REF);
++		if (wide)
++			mono_mb_emit_icall (mb, mono_marshal_string_to_utf16_copy);
++		else
++			mono_mb_emit_icall (mb, mono_string_to_ansistr);
++		mono_mb_emit_stloc (mb, conv_arg);
++		break;
++	case MARSHAL_ACTION_PUSH:
++		mono_mb_emit_ldloc (mb, conv_arg);
++		break;
++	case MARSHAL_ACTION_CONV_OUT:
++		if (!valid)
++			break;
++		mono_mb_emit_ldarg (mb, argnum);
++		mono_mb_emit_ldloc (mb, conv_arg);
++		mono_mb_emit_ldarg (mb, argnum);
++		mono_mb_emit_byte (mb, CEE_LDIND_REF);
++		mono_mb_emit_icon (mb, wide);
++		mono_mb_emit_icall (mb, mono_string_from_vbbyrefstr);
++		mono_mb_emit_byte (mb, CEE_STIND_REF);
++		mono_mb_emit_ldloc (mb, conv_arg);
++		mono_mb_emit_icall (mb, mono_marshal_free);
++		break;
++	default:
++		g_assert_not_reached ();
++	}
++	return conv_arg;
++}
++
++static int
+ emit_marshal_string_ilgen (EmitMarshalContext *m, int argnum, MonoType *t,
+ 					 MonoMarshalSpec *spec, 
+ 					 int conv_arg, MonoType **conv_arg_type, 
+@@ -5210,6 +5651,11 @@
+ 
+ 	MonoType *int_type = mono_get_int_type ();
+ 	MonoType *object_type = mono_get_object_type ();
++
++	if (encoding == MONO_NATIVE_VBBYREFSTR &&
++	    (action == MARSHAL_ACTION_CONV_IN || action == MARSHAL_ACTION_PUSH || action == MARSHAL_ACTION_CONV_OUT))
++		return emit_marshal_vbbyrefstr (m, argnum, t, conv_arg, conv_arg_type, action);
++
+ 	switch (action) {
+ 	case MARSHAL_ACTION_CONV_IN:
+ 		*conv_arg_type = int_type;
+@@ -5243,33 +5689,7 @@
+ 			break;
+ 		}
+ 
+-		if (encoding == MONO_NATIVE_VBBYREFSTR) {
+-
+-			if (!t->byref) {
+-				char *msg = g_strdup ("VBByRefStr marshalling requires a ref parameter.");
+-				mono_mb_emit_exception_marshal_directive (mb, msg);
+-				break;
+-			}
+-
+-			MONO_STATIC_POINTER_INIT (MonoMethod, m)
+-
+-				m = get_method_nofail (mono_defaults.string_class, "get_Length", -1, 0);
+-
+-			MONO_STATIC_POINTER_INIT_END (MonoMethod, m)
+-
+-			/* 
+-			 * Have to allocate a new string with the same length as the original, and
+-			 * copy the contents of the buffer pointed to by CONV_ARG into it.
+-			 */
+-			g_assert (t->byref);
+-			mono_mb_emit_ldarg (mb, argnum);
+-			mono_mb_emit_ldloc (mb, conv_arg);
+-			mono_mb_emit_ldarg (mb, argnum);
+-			mono_mb_emit_byte (mb, CEE_LDIND_I);				
+-			mono_mb_emit_managed_call (mb, m, NULL);
+-			mono_mb_emit_icall (mb, mono_string_new_len_wrapper);
+-			mono_mb_emit_byte (mb, CEE_STIND_REF);
+-		} else if (t->byref && (t->attrs & PARAM_ATTRIBUTE_OUT || !(t->attrs & PARAM_ATTRIBUTE_IN))) {
++		if (t->byref && (t->attrs & PARAM_ATTRIBUTE_OUT || !(t->attrs & PARAM_ATTRIBUTE_IN))) {
+ 			int stind_op;
+ 			mono_mb_emit_ldarg (mb, argnum);
+ 			mono_mb_emit_ldloc (mb, conv_arg);
+@@ -5285,7 +5705,7 @@
+ 		break;
+ 
+ 	case MARSHAL_ACTION_PUSH:
+-		if (t->byref && encoding != MONO_NATIVE_VBBYREFSTR)
++		if (t->byref)
+ 			mono_mb_emit_ldloc_addr (mb, conv_arg);
+ 		else
+ 			mono_mb_emit_ldloc (mb, conv_arg);
+@@ -5401,6 +5821,12 @@
+ 				mono_mb_emit_icon (mb, 0);
+ 				mono_mb_emit_stloc (mb, conv_arg);
+ 			} else {
++				mono_mb_emit_ldarg (mb, argnum);
++				mono_mb_emit_byte (mb, CEE_LDIND_REF);
++				pos = mono_mb_emit_branch (mb, CEE_BRTRUE);
++				mono_mb_emit_exception (mb, "ArgumentNullException", NULL);
++				mono_mb_patch_branch (mb, pos);
++
+ 				/* safehandle.DangerousAddRef (ref release) */
+ 				mono_mb_emit_ldarg (mb, argnum);
+ 				mono_mb_emit_byte (mb, CEE_LDIND_REF);
+@@ -5691,6 +6117,33 @@
+ 
+ 			mono_mb_emit_icall_id (mb, conv_to_icall (conv, NULL));
+ 			mono_mb_emit_stloc (mb, conv_arg);
++		} else if (t->byref) {
++			/* The callee gets the address of a pointer to a structure of its own, which it may free and replace. */
++			mono_mb_emit_byte (mb, CEE_LDNULL);
++			mono_mb_emit_stloc (mb, conv_arg);
++			if (!is_in (t))
++				break;
++
++			mono_mb_emit_ldarg (mb, argnum);
++			mono_mb_emit_byte (mb, CEE_LDIND_I);
++			mono_mb_emit_stloc (mb, 0);
++			mono_mb_emit_ldloc (mb, 0);
++			pos = mono_mb_emit_branch (mb, CEE_BRFALSE);
++
++			mono_mb_emit_icon (mb, mono_class_native_size (klass, NULL));
++			mono_mb_emit_byte (mb, CEE_CONV_I);
++			mono_mb_emit_icall (mb, ves_icall_marshal_alloc);
++			mono_mb_emit_stloc (mb, conv_arg);
++
++			mono_mb_emit_ldarg (mb, argnum);
++			mono_mb_emit_byte (mb, CEE_LDIND_REF);
++			mono_mb_emit_ldflda (mb, MONO_ABI_SIZEOF (MonoObject));
++			mono_mb_emit_stloc (mb, 0);
++			mono_mb_emit_ldloc (mb, conv_arg);
++			mono_mb_emit_stloc (mb, 1);
++			emit_struct_conv (mb, klass, FALSE);
++
++			mono_mb_patch_branch (mb, pos);
+ 		} else if (m_class_is_blittable (klass)) {
+ 			mono_mb_emit_byte (mb, CEE_LDNULL);
+ 			mono_mb_emit_stloc (mb, conv_arg);
+@@ -5816,6 +6269,40 @@
+ 			break;
+ 		}
+ 
++		if (t->byref) {
++			if (is_out (t)) {
++				mono_mb_emit_ldarg (mb, argnum);
++				mono_mb_emit_byte (mb, CEE_LDNULL);
++				mono_mb_emit_byte (mb, CEE_STIND_REF);
++			}
++
++			mono_mb_emit_ldloc (mb, conv_arg);
++			pos = mono_mb_emit_branch (mb, CEE_BRFALSE);
++
++			if (is_out (t)) {
++				/* always a new object, whatever the callee did */
++				mono_mb_emit_ldarg (mb, argnum);
++				mono_mb_emit_byte (mb, MONO_CUSTOM_PREFIX);
++				mono_mb_emit_op (mb, CEE_MONO_NEWOBJ, klass);
++				mono_mb_emit_byte (mb, CEE_STIND_REF);
++
++				mono_mb_emit_ldloc (mb, conv_arg);
++				mono_mb_emit_stloc (mb, 0);
++				mono_mb_emit_ldarg (mb, argnum);
++				mono_mb_emit_byte (mb, CEE_LDIND_REF);
++				mono_mb_emit_ldflda (mb, MONO_ABI_SIZEOF (MonoObject));
++				mono_mb_emit_stloc (mb, 1);
++				emit_struct_conv (mb, klass, TRUE);
++			}
++
++			emit_struct_free (mb, klass, conv_arg);
++			mono_mb_emit_ldloc (mb, conv_arg);
++			mono_mb_emit_icall (mb, mono_marshal_free);
++
++			mono_mb_patch_branch (mb, pos);
++			break;
++		}
++
+ 		if (t->byref && (t->attrs & PARAM_ATTRIBUTE_OUT)) {
+ 			/* allocate a new object */
+ 			mono_mb_emit_ldarg (mb, argnum);
+@@ -6443,10 +6930,13 @@
+ 		clause->try_offset = mono_mb_get_label (mb);
+ 	}
+ 
++	/* What travels is what the delegate declares: a lambda carries no [In] or [Out] of its own. */
++	gboolean const as_declared = method->wrapper_type != MONO_WRAPPER_COMINTEROP && sig->param_count == invoke_sig->param_count;
++
+ 	/* we first do all conversions */
+ 	tmp_locals = g_newa (int, sig->param_count);
+ 	for (i = 0; i < sig->param_count; i ++) {
+-		MonoType *t = sig->params [i];
++		MonoType *t = as_declared ? invoke_sig->params [i] : sig->params [i];
+ 		MarshalAction action = MARSHAL_ACTION_MANAGED_CONV_IN;
+ 
+ 		switch (t->type) {
+@@ -6484,7 +6974,7 @@
+ 	}
+ 
+ 	for (i = 0; i < sig->param_count; i++) {
+-		MonoType *t = sig->params [i];
++		MonoType *t = as_declared ? invoke_sig->params [i] : sig->params [i];
+ 
+ 		if (tmp_locals [i]) {
+ 			if (t->byref)
+@@ -6563,7 +7053,7 @@
+ 
+ 	/* Convert byref arguments back */
+ 	for (i = 0; i < sig->param_count; i ++) {
+-		MonoType *t = sig->params [i];
++		MonoType *t = as_declared ? invoke_sig->params [i] : sig->params [i];
+ 		MonoMarshalSpec *spec = mspecs [i + 1];
+ 
+ 		if (spec && spec->native == MONO_NATIVE_CUSTOM) {
+--- a/mono/metadata/marshal-internals.h
++++ b/mono/metadata/marshal-internals.h
+@@ -35,6 +35,18 @@
+ void*
+ mono_marshal_alloc_hglobal_error (gsize size, MonoError*);
+ 
++#ifdef HOST_WIN32
++MonoStringHandle
++mono_string_from_ansi_buffer (const char *text, MonoStringHandle was, MonoError *error);
++
++/* The code page of the system.  Whole characters only, no zero at the end; the answer is how many bytes or characters. */
++int
++mono_utf16_to_ansi (const gunichar2 *chars, int count, char *bytes, int size);
++
++int
++mono_ansi_to_utf16 (const char *bytes, int count, gunichar2 *chars, int size);
++#endif
++
+ typedef enum {
+ 	TYPECHECK_OBJECT_ARG_POS = 0,
+ 	TYPECHECK_CLASS_ARG_POS = 1,
+--- a/mono/metadata/marshal-windows.c
++++ b/mono/metadata/marshal-windows.c
+@@ -84,6 +84,8 @@
+ ves_icall_System_Runtime_InteropServices_Marshal_StringToHGlobalAnsi (const gunichar2 *s, int length)
+ {
+ 	ERROR_DECL (error);
++	if (!s)
++		return NULL;
+ 	size_t len = WideCharToMultiByte (CP_ACP, 0, s, length, NULL, 0, NULL, NULL);
+ 	char* res = mono_marshal_alloc_hglobal_error (len+1, error);
+ 	if (!res)
+@@ -163,9 +165,55 @@
+ 	}
+ 	mono_gchandle_free_internal (gchandle);
+ 	return as;
++}
++
++int
++mono_utf16_to_ansi (const gunichar2 *chars, int count, char *bytes, int size)
++{
++	int fits = 0, taken = 0;
++	if (count <= 0 || size <= 0)
++		return 0;
++	int const all = WideCharToMultiByte (CP_ACP, 0, chars, count, NULL, 0, NULL, NULL);
++	if (all <= size)
++		return WideCharToMultiByte (CP_ACP, 0, chars, count, bytes, size, NULL, NULL);
++	/* too long: as many characters as there is room for */
++	for (; taken < count; ++taken) {
++		char one [8];
++		int const needs = WideCharToMultiByte (CP_ACP, 0, chars + taken, 1, one, sizeof (one), NULL, NULL);
++		if (fits + needs > size)
++			break;
++		memcpy (bytes + fits, one, needs);
++		fits += needs;
++	}
++	return fits;
++}
++
++int
++mono_ansi_to_utf16 (const char *bytes, int count, gunichar2 *chars, int size)
++{
++	if (count <= 0 || size <= 0)
++		return 0;
++	return MultiByteToWideChar (CP_ACP, 0, bytes, count, chars, size);
+ }
+ 
++/* What a buffer holds that WAS went out in: as many bytes as that took, zeros and all.  With a code page of two byte
++ * characters that is more than the length of the string. */
+ MonoStringHandle
++mono_string_from_ansi_buffer (const char *text, MonoStringHandle was, MonoError *error)
++{
++	MonoGCHandle gchandle = NULL;
++	gunichar2 *chars = mono_string_handle_pin_chars (was, &gchandle);
++	int const bytes = WideCharToMultiByte (CP_ACP, 0, chars, mono_string_handle_length (was), NULL, 0, NULL, NULL);
++	mono_gchandle_free_internal (gchandle);
++	int const count = MultiByteToWideChar (CP_ACP, 0, text, bytes, NULL, 0);
++	gunichar2 *back = g_new (gunichar2, count + 1);
++	MultiByteToWideChar (CP_ACP, 0, text, bytes, back, count);
++	MonoStringHandle now = mono_string_new_utf16_handle (mono_domain_get (), back, count, error);
++	g_free (back);
++	return now;
++}
++
++MonoStringHandle
+ mono_string_from_ansistr_impl (const char *text, MonoError *error)
+ {
+ 	MonoString *result;
+--- a/mono/metadata/marshal.c
++++ b/mono/metadata/marshal.c
+@@ -135,6 +135,7 @@
+ /* Lazy class loading functions */
+ //used by marshal-ilgen.c
+ GENERATE_TRY_GET_CLASS_WITH_CACHE (stringbuilder, "System.Text", "StringBuilder");
++static GENERATE_GET_CLASS_WITH_CACHE (date_time, "System", "DateTime");
+ static GENERATE_TRY_GET_CLASS_WITH_CACHE (unmanaged_function_pointer_attribute, "System.Runtime.InteropServices", "UnmanagedFunctionPointerAttribute");
+ 
+ 
+@@ -237,6 +238,7 @@
+ 		register_icall (mono_string_new_wrapper_internal, mono_icall_sig_obj_ptr, FALSE);
+ 		register_icall (ves_icall_string_new_wrapper, mono_icall_sig_obj_ptr, FALSE);
+ 		register_icall (mono_string_new_len_wrapper, mono_icall_sig_obj_ptr_int, FALSE);
++		register_icall (mono_string_from_vbbyrefstr, mono_icall_sig_obj_ptr_obj_int, FALSE);
+ 		register_icall (ves_icall_mono_string_to_utf8, mono_icall_sig_ptr_obj, FALSE);
+ 		register_icall (mono_string_to_ansistr, mono_icall_sig_ptr_obj, FALSE);
+ 		register_icall (mono_string_to_utf8str, mono_icall_sig_ptr_obj, FALSE);
+@@ -248,6 +250,7 @@
+ 		register_icall (mono_array_to_savearray, mono_icall_sig_ptr_object, FALSE);
+ 		register_icall (mono_array_to_lparray, mono_icall_sig_ptr_object, FALSE);
+ 		register_icall (mono_array_from_lparray, mono_icall_sig_void_object_ptr, FALSE);
++		register_icall (mono_lparray_free, mono_icall_sig_void_object_ptr, FALSE);
+ 		register_icall (mono_byvalarray_to_byte_array, mono_icall_sig_void_object_ptr_int32, FALSE);
+ 		register_icall (mono_array_to_byte_byvalarray, mono_icall_sig_void_ptr_object_int32, FALSE);
+ 		register_icall (mono_delegate_to_ftnptr, mono_icall_sig_ptr_object, FALSE);
+@@ -256,6 +259,8 @@
+ 		register_icall (mono_marshal_free_asany, mono_icall_sig_void_object_ptr_int32_int32, FALSE);
+ 		register_icall (ves_icall_marshal_alloc, mono_icall_sig_ptr_ptr, FALSE);
+ 		register_icall (mono_marshal_free, mono_icall_sig_void_ptr, FALSE);
++		register_icall (mono_marshal_char_to_ansi, mono_icall_sig_int32_int32, TRUE);
++		register_icall (mono_marshal_char_from_ansi, mono_icall_sig_int32_int32, TRUE);
+ 		register_icall (mono_marshal_set_last_error, mono_icall_sig_void, TRUE);
+ 		register_icall (mono_marshal_set_last_error_windows, mono_icall_sig_void_int32, TRUE);
+ 		register_icall (mono_marshal_clear_last_error, mono_icall_sig_void, TRUE);
+@@ -644,10 +649,18 @@
+ 	while (len < max_len - 1 && data [len])
+ 		len++;
+ 
++#ifdef HOST_WIN32
++	gunichar2 *wide = g_new (gunichar2, len + 1);
++	int const count = mono_ansi_to_utf16 (data, len, wide, len);
++	MonoStringHandle now = mono_string_new_utf16_handle (mono_domain_get (), wide, count, error);
++	g_free (wide);
++	return now;
++#else
+ 	// FIXMEcoop
+ 	MonoString *s = mono_string_new_len_checked (mono_domain_get (), data, len, error);
+ 	return_val_if_nok (error, NULL_HANDLE_STRING);
+ 	return MONO_HANDLE_NEW (MonoString, s);
++#endif
+ }
+ 
+ /* This is a JIT icall, it sets the pending exception (in wrapper) and return NULL on error */
+@@ -697,7 +710,9 @@
+ 		break;
+ 	case MONO_TYPE_OBJECT:
+ 		nativeArraySize = array->max_length;
+-		nativeVarArray = g_new (struct native_variant, nativeArraySize);
++		nativeVarArray = (struct native_variant *)mono_marshal_alloc (nativeArraySize * sizeof (struct native_variant), error);
++		return_val_if_nok (error, NULL);
++		memset (nativeVarArray, 0, nativeArraySize * sizeof (struct native_variant));
+ 		method = mono_get_Marshal_GetNativeVariantForObject ();
+ 
+ 		// FIXME: Fill with NULL if marshaling attribute is not In
+@@ -715,16 +730,19 @@
+ 		return nativeVarArray;
+ 	case MONO_TYPE_CLASS:
+ 		nativeArraySize = array->max_length;
+-		nativeArray = g_new (gpointer, nativeArraySize);
++		nativeArray = (gpointer *)mono_marshal_alloc (nativeArraySize * sizeof (gpointer), error);
++		return_val_if_nok (error, NULL);
++		memset (nativeArray, 0, nativeArraySize * sizeof (gpointer));
+ 
+ 		// FIXME: Fill with NULL if marshaling attribute is not In
+ 
+ 		for (i = 0; i < nativeArraySize; ++i) {
+ 			nativeArray [i] = mono_cominterop_get_com_interface (((MonoObject **)array->vector)[i], klass_element_class, error);
+-			if (!is_ok (error)) {
+-				// FIXME? Returns uninitialized.
++			if (!is_ok (error))
+ 				break;
+-			}
++			/* the native array holds references of its own, mono_lparray_free gives them back */
++			if (nativeArray [i])
++				ves_icall_System_Runtime_InteropServices_Marshal_AddRefInternal ((MonoIUnknown*)nativeArray [i]);
+ 		}
+ 		return nativeArray;
+ 	case MONO_TYPE_U1:
+@@ -809,11 +827,6 @@
+ 	case MONO_TYPE_OBJECT:
+ 		method = mono_get_Marshal_GetObjectForNativeVariant ();
+ 		for (i = 0; i < array->max_length; i++) {
+-			if (!nativeArray[i]) {
+-				((MonoObject **)array->vector)[i] = NULL;
+-				continue;
+-			}
+-
+ 			gpointer variant_addr = nativeVarArray + i;
+ 			gpointer args [1] = { &variant_addr };
+ 
+@@ -828,9 +841,8 @@
+ 				// FIXME? Returns uninitialized.
+ 				break;
+ 			}
+-			((MonoObject **)array->vector)[i] = object;
++			mono_gc_wbarrier_generic_store_internal (&((MonoObject **)array->vector)[i], object);
+ 		}
+-		g_free (nativeArray);
+ 		break;
+ 	case MONO_TYPE_CLASS:
+ 		method = mono_get_Marshal_GetObjectForIUnknown ();
+@@ -853,9 +865,8 @@
+ 				// FIXME? Returns uninitialized.
+ 				break;
+ 			}
+-			((MonoObject **)array->vector)[i] = object;
++			mono_gc_wbarrier_generic_store_internal (&((MonoObject **)array->vector)[i], object);
+ 		}
+-		g_free (nativeArray);
+ 		break;
+ 	case MONO_TYPE_U1:
+ 	case MONO_TYPE_BOOLEAN:
+@@ -883,7 +894,42 @@
+ 	default:
+ 		g_warning ("type 0x%x not handled", m_class_get_byval_arg (klass_element_class)->type);
+ 		g_assert_not_reached ();
++	}
++#endif
++}
++
++/*
++ * mono_lparray_free:
++ * \param array the managed array that was passed
++ * \param native_array what mono_array_to_lparray made of it, or what the callee put in its place
++ *
++ * Interfaces and variants travel in an array of their own.  It goes away with what it holds.
++ */
++void
++mono_lparray_free_impl (MonoArrayHandle array_handle, gpointer native_array, MonoError *error)
++{
++#ifndef DISABLE_COM
++	if (!native_array || MONO_HANDLE_IS_NULL (array_handle))
++		return;
++
++	MonoClass * const eklass = m_class_get_element_class (mono_handle_class (array_handle));
++	gsize const count = mono_array_handle_length (array_handle);
++
++	switch (m_class_get_byval_arg (eklass)->type) {
++	case MONO_TYPE_OBJECT:
++#ifdef HOST_WIN32
++		for (gsize i = 0; i < count; i++)
++			VariantClear ((VARIANT*)((struct native_variant *)native_array + i));
++#endif
++		break;
++	case MONO_TYPE_CLASS:
++		for (gsize i = 0; i < count; i++)
++			mono_cominterop_release (((gpointer *)native_array) [i]);
++		break;
++	default:
++		return;
+ 	}
++	mono_marshal_free (native_array);
+ #endif
+ }
+ 
+@@ -893,6 +939,14 @@
+ {
+ 	g_assert (m_class_get_element_class (mono_handle_class (arr)) == mono_defaults.char_class);
+ 
++#ifdef HOST_WIN32
++	MonoGCHandle pin = NULL;
++	int const room = (int)mono_array_handle_length (arr);
++	gunichar2 *chars = MONO_ARRAY_HANDLE_PIN (arr, gunichar2, 0, &pin);
++	int const count = mono_ansi_to_utf16 (native_arr, (int)elnum, chars, room);
++	memset (chars + count, 0, (room - count) * sizeof (gunichar2));
++	mono_gchandle_free_internal (pin);
++#else
+ 	GError *gerror = NULL;
+ 	glong items_written;
+ 	gunichar2 *ut = g_utf8_to_utf16 (native_arr, elnum, NULL, &items_written, &gerror);
+@@ -905,6 +959,7 @@
+ 	memcpy (MONO_ARRAY_HANDLE_PIN (arr, gunichar2, 0, &gchandle), ut, items_written * sizeof (gunichar2));
+ 	mono_gchandle_free_internal (gchandle);
+ 	g_free (ut);
++#endif
+ }
+ 
+ /* This is a JIT icall, it sets the pending exception (in wrapper) and returns on error */
+@@ -913,6 +968,12 @@
+ {
+ 	g_assert (m_class_get_element_class (mono_handle_class (arr)) == mono_defaults.char_class);
+ 
++#ifdef HOST_WIN32
++	MonoGCHandle pin = NULL;
++	int const count = (int)mono_array_handle_length (arr);
++	mono_utf16_to_ansi (MONO_ARRAY_HANDLE_PIN (arr, gunichar2, 0, &pin), count, (char *)native_arr, (int)elnum);
++	mono_gchandle_free_internal (pin);
++#else
+ 	GError *gerror = NULL;
+ 
+ 	MonoGCHandle gchandle = NULL;
+@@ -925,6 +986,7 @@
+ 	}
+ 	memcpy (native_arr, as, MIN (strlen (as), elnum));
+ 	g_free (as);
++#endif
+ }
+ 
+ MonoStringBuilderHandle
+@@ -1298,6 +1360,12 @@
+ 	if (!MONO_HANDLE_BOOL (src))
+ 		return;
+ 
++#ifdef HOST_WIN32
++	MonoGCHandle gchandle = NULL;
++	gunichar2 *chars = mono_string_handle_pin_chars (src, &gchandle);
++	mono_utf16_to_ansi (chars, mono_string_handle_length (src), dst, size - 1);
++	mono_gchandle_free_internal (gchandle);
++#else
+ 	// FIXME convert right into dst instead of the double copy.
+ 
+ 	char *s = mono_string_handle_to_utf8 (src, error);
+@@ -1307,6 +1375,7 @@
+ 	memcpy (dst, s, len);
+ 	dst [len] = 0;
+ 	g_free (s);
++#endif
+ }
+ 
+ /**
+@@ -1347,6 +1416,54 @@
+ 	return MONO_HANDLE_NEW (MonoString, s);
+ }
+ 
++/* One character of CharSet.Ansi that stands alone: a field, a parameter, a result. */
++int
++mono_marshal_char_to_ansi (int c)
++{
++#ifdef HOST_WIN32
++	gunichar2 const wide = (gunichar2)c;
++	char bytes [8];
++	if (wide < 0x80)
++		return wide;
++	return mono_utf16_to_ansi (&wide, 1, bytes, sizeof (bytes)) ? (guint8)bytes [0] : 0;
++#else
++	return (guint8)c;
++#endif
++}
++
++int
++mono_marshal_char_from_ansi (int c)
++{
++#ifdef HOST_WIN32
++	char const byte = (char)c;
++	gunichar2 wide = 0;
++	if (!(c & 0x80))
++		return (guint8)c;
++	mono_ansi_to_utf16 (&byte, 1, &wide, 1);
++	return wide;
++#else
++	return (guint8)c;
++#endif
++}
++
++/* this is an icall, it sets the pending exception and returns NULL on error */
++MonoStringHandle
++mono_string_from_vbbyrefstr_impl (gpointer text, MonoStringHandle was, int wide, MonoError *error)
++{
++	if (!text || MONO_HANDLE_IS_NULL (was))
++		return NULL_HANDLE_STRING;
++	int const length = mono_string_handle_length (was);
++	if (!length)
++		return was;
++	if (wide)
++		return mono_string_new_utf16_handle (mono_domain_get (), (const gunichar2 *)text, length, error);
++#ifdef HOST_WIN32
++	return mono_string_from_ansi_buffer ((const char *)text, was, error);
++#else
++	return mono_string_new_len_wrapper_impl ((const char *)text, length, error);
++#endif
++}
++
+ guint
+ mono_type_to_ldind (MonoType *type)
+ {
+@@ -5773,6 +5890,14 @@
+ 		case MONO_MARSHAL_CONV_STR_BSTR:
+ 			mono_free_bstr (*(gpointer*)cpos);
+ 			break;
++#ifndef DISABLE_COM
++		case MONO_MARSHAL_CONV_OBJECT_INTERFACE:
++		case MONO_MARSHAL_CONV_OBJECT_IUNKNOWN:
++		case MONO_MARSHAL_CONV_OBJECT_IDISPATCH:
++			mono_cominterop_release (*(gpointer*)cpos);
++			*(gpointer*)cpos = NULL;
++			break;
++#endif
+ 		default:
+ 			continue;
+ 		}
+@@ -6382,8 +6507,8 @@
+ 		case MONO_NATIVE_LPWSTR:
+ 			return mono_marshal_string_to_utf16_copy_impl (MONO_HANDLE_CAST (MonoString, o), error);
+ 		case MONO_NATIVE_LPSTR:
++			return mono_string_to_ansistr_impl (MONO_HANDLE_CAST (MonoString, o), error);
+ 		case MONO_NATIVE_UTF8STR:
+-			// Same code path, because in Mono, we treated strings as Utf8
+ 			return mono_string_to_utf8str_impl (MONO_HANDLE_CAST (MonoString, o), error);
+ 		default:
+ 			g_warning ("marshaling conversion %d not implemented", string_encoding);
+@@ -6395,7 +6520,13 @@
+ 
+ 		MonoClass *klass = t->data.klass;
+ 
+-		if (mono_class_is_auto_layout (klass))
++		if (klass == mono_class_try_get_stringbuilder_class ()) {
++			MonoStringBuilderHandle sb = MONO_HANDLE_CAST (MonoStringBuilder, o);
++			return string_encoding == MONO_NATIVE_LPWSTR ? (gpointer)mono_string_builder_to_utf16_impl (sb, error)
++				: (gpointer)mono_string_builder_to_ansi_impl (sb, error);
++		}
++
++		if (mono_class_is_auto_layout (klass) || m_class_is_enumtype (klass) || klass == mono_class_get_date_time_class ())
+ 			break;
+ 
+ 		if (m_class_is_valuetype (klass) && (mono_class_is_explicit_layout (klass) || m_class_is_blittable (klass) || m_class_is_enumtype (klass)))
+@@ -6415,19 +6546,15 @@
+ 
+ 		return res;
+ 	}
++	case MONO_TYPE_ARRAY:
+ 	case MONO_TYPE_SZARRAY: {
+-		//TODO: Implement structs and in-params for all value types	
+-		MonoClass *klass = t->data.klass;
+-		MonoClass *eklass = m_class_get_element_class (klass);
++		/* arrays of numbers, characters and booleans; not of structures, strings or other arrays */
++		MonoClass *eklass = m_class_get_element_class (mono_handle_class (o));
+ 		MonoArray *arr = (MonoArray *) MONO_HANDLE_RAW (o);
+ 
+-		// we only support char[] for in-params; we return a pointer to the managed heap here, and that's not 'in'-safe
+-		if ((param_attrs & PARAM_ATTRIBUTE_IN) && eklass != mono_get_char_class ())
++		if (m_class_get_rank (eklass) > 0)
+ 			break;
+ 
+-		if (m_class_get_rank (klass) > 1)
+-			break;
+-
+ 		if (arr->bounds)
+ 			if (arr->bounds->lower_bound != 0)
+ 				break;
+@@ -6435,14 +6562,38 @@
+ 		if (mono_class_is_auto_layout (eklass))
+ 			break;
+ 
+-		if (m_class_is_valuetype (eklass) && (mono_class_is_explicit_layout (eklass) || m_class_is_blittable (eklass) || m_class_is_enumtype (eklass)))
+-			return arr->vector;
++		if (m_class_get_byval_arg (eklass)->type == MONO_TYPE_VALUETYPE && !m_class_is_enumtype (eklass))
++			break;
+ 
+-		if (eklass == mono_get_char_class ()) {
+-			char *res =  mono_utf16_to_utf8 ((mono_unichar2 *) arr->vector, arr->max_length, error);
++		if (m_class_is_valuetype (eklass) && (mono_class_is_explicit_layout (eklass) || m_class_is_blittable (eklass) || m_class_is_enumtype (eklass))) {
++			/* a copy: what the callee writes comes back only when the parameter is marked [Out] */
++			gsize const bytes = (gsize)arr->max_length * mono_class_array_element_size (eklass);
++			char *copy = (char *)mono_marshal_alloc (MAX (bytes, 1), error);
++			return_val_if_nok (error, NULL);
++			memcpy (copy, ((MonoArray *)MONO_HANDLE_RAW (o))->vector, bytes);
++			return copy;
++		}
++
++		if (eklass == mono_get_char_class ()) {
++			/* two bytes are room for a character whatever the code page */
++			gsize const room = (gsize)arr->max_length * 2;
++			char *res = (char *)mono_marshal_alloc (MAX (room, 1), error);
+ 			return_val_if_nok (error, NULL);
++			if (string_encoding == MONO_NATIVE_LPWSTR)
++				memcpy (res, ((MonoArray *)MONO_HANDLE_RAW (o))->vector, room);
++			else
++				mono_array_to_byte_byvalarray_impl (res, MONO_HANDLE_CAST (MonoArray, o), (guint32)room, error);
+ 			return res;
+ 		}
++
++		if (eklass == mono_defaults.boolean_class) {
++			gint32 *res = (gint32 *)mono_marshal_alloc (MAX (arr->max_length, 1) * sizeof (gint32), error);
++			return_val_if_nok (error, NULL);
++			arr = (MonoArray *) MONO_HANDLE_RAW (o);
++			for (gsize i = 0; i < arr->max_length; ++i)
++				res [i] = mono_array_get_internal (arr, MonoBoolean, i);
++			return res;
++		}
+ 		break;
+ 	}
+ 	default:
+@@ -6482,6 +6633,18 @@
+ 	case MONO_TYPE_CLASS:
+ 	case MONO_TYPE_VALUETYPE: {
+ 		klass = t->data.klass;
++
++		if (klass == mono_class_try_get_stringbuilder_class ()) {
++			MonoStringBuilderHandle sb = MONO_HANDLE_CAST (MonoStringBuilder, o);
++			if (param_attrs & PARAM_ATTRIBUTE_OUT) {
++				if (string_encoding == MONO_NATIVE_LPWSTR)
++					mono_string_utf16_to_builder_impl (sb, (const gunichar2 *)ptr, error);
++				else
++					mono_string_ansi_to_builder_impl (sb, (const char *)ptr, error);
++			}
++			mono_marshal_free (ptr);
++			break;
++		}
+ 
+ 		if (m_class_is_valuetype (klass) && (mono_class_is_explicit_layout (klass) || m_class_is_blittable (klass) || m_class_is_enumtype (klass)))
+ 			break;
+@@ -6505,18 +6668,30 @@
+ 		mono_marshal_free (ptr);
+ 		break;
+ 	}
++	case MONO_TYPE_ARRAY:
+ 	case MONO_TYPE_SZARRAY: {
+-		MonoClass *klass = t->data.klass;
+-		MonoClass *eklass = m_class_get_element_class (klass);
++		MonoClass *eklass = m_class_get_element_class (mono_handle_class (o));
+ 		MonoArray *arr = (MonoArray *) MONO_HANDLE_RAW (o);
+ 
+-		if (eklass != mono_get_char_class ())
+-			break;
+-
+-		mono_unichar2 *utf16_array = g_utf8_to_utf16 ((const char *)ptr, arr->max_length, NULL, NULL, NULL);
+-		g_free (ptr);
+-		memcpy (arr->vector, utf16_array, arr->max_length * sizeof (mono_unichar2));
+-		g_free (utf16_array);
++		if (eklass == mono_get_char_class ()) {
++			if (param_attrs & PARAM_ATTRIBUTE_OUT) {
++				if (string_encoding == MONO_NATIVE_LPWSTR)
++					memcpy (arr->vector, ptr, arr->max_length * sizeof (gunichar2));
++				else
++					mono_byvalarray_to_byte_array_impl (MONO_HANDLE_CAST (MonoArray, o), (const char *)ptr, arr->max_length, error);
++			}
++			mono_marshal_free (ptr);
++		} else if (eklass == mono_defaults.boolean_class) {
++			if (param_attrs & PARAM_ATTRIBUTE_OUT) {
++				for (gsize i = 0; i < arr->max_length; ++i)
++					mono_array_set_internal (arr, MonoBoolean, i, ((gint32 *)ptr) [i] != 0);
++			}
++			mono_marshal_free (ptr);
++		} else {
++			if (param_attrs & PARAM_ATTRIBUTE_OUT)
++				memcpy (arr->vector, ptr, (gsize)arr->max_length * mono_class_array_element_size (eklass));
++			mono_marshal_free (ptr);
++		}
+ 		break;
+ 	}
+ 	default:
+--- a/mono/metadata/marshal.h
++++ b/mono/metadata/marshal.h
+@@ -570,6 +570,14 @@
+ ICALL_EXTERN_C
+ void 
+ mono_marshal_free (gpointer ptr);
++
++ICALL_EXTERN_C
++int
++mono_marshal_char_to_ansi (int c);
++
++ICALL_EXTERN_C
++int
++mono_marshal_char_from_ansi (int c);
+ 
+ ICALL_EXTERN_C
+ void
+--- a/mono/mini/aot-runtime.h
++++ b/mono/mini/aot-runtime.h
+@@ -11,7 +11,8 @@
+ #include "mini.h"
+ 
+ /* Version number of the AOT file format */
+-#define MONO_AOT_FILE_VERSION 181
++/* 181 and the list of JIT icalls of Keainie */
++#define MONO_AOT_FILE_VERSION 10181
+ 
+ #define MONO_AOT_TRAMP_PAGE_SIZE 16384
+ 

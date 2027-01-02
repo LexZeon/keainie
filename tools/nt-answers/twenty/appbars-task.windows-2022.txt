@@ -1,0 +1,18 @@
+there is a taskbar 1
+where 1 edge is one 1 window is it 0 kept 1 callback 7 lParam 11
+  is what the work area leaves at that edge 1
+  same as the window 1
+size 0: 1 edge told 1 size now 0
+size 4: 1 edge told 1 size now 4
+size 1000: 0 edge told 0 size now 1000
+four short: 1 edge told 1
+state 0
+hides at 0: 0 with a screen 0
+hides at 1: 0 with a screen 0
+hides at 2: 0 with a screen 0
+hides at 3: 0 with a screen 0
+hides at 4: 0 with a screen 0
+hides at 5: 0 with a screen 0
+activate nobody 1 somebody 1 moved 1 unknown 0 new for nobody 1 for a made up one 1
+set the state as it is 1 now 0
+remove a made up one 1

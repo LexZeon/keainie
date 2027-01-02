@@ -96,6 +96,8 @@ pub enum Event {
     LeavePointer(u32),
     /// ADR 0339、0353：Mac 的内容区（半点），没有矩形的是屏幕配置变了。
     Screen(u32, Option<crate::metrics::Rect>),
+    /// 工作区变了（程序坞、停靠的条）：最大化着的重新摆
+    Room(u32),
     Choose(u32),
     /// 文档「RegisterDragDrop」：在登记窗口的线程取消息时问拖放目标。只排编号，过时的不用做。
     Drag(u64),
@@ -173,6 +175,7 @@ impl Event {
                 | Event::LeaveCaption(_)
                 | Event::LeavePointer(_)
                 | Event::Screen(..)
+                | Event::Room(_)
                 | Event::Edit(_)
                 | Event::Ime(_)
                 | Event::Drag(_)
@@ -1965,6 +1968,7 @@ impl Queue {
             | Event::Show { hwnd: h, .. }
             | Event::ForceMinimize(h)
             | Event::Screen(h, _)
+            | Event::Room(h)
             | Event::Reframe { hwnd: h, .. } => *h != hwnd,
             _ => true,
         });

@@ -8,6 +8,7 @@ pub mod adapters;
 pub mod alert;
 pub mod alpc;
 pub mod apc;
+pub mod appbar;
 pub mod atom;
 pub mod attach;
 #[cfg(test)]

@@ -1,0 +1,72 @@
+new 1 again 0
+  heard after new: 0000 0000 0000 setting 0
+  work after new 0 0 R B
+  monitor says the same 1
+query left 1 edge 0
+  -> 0 0 50 B
+query top 1 edge 1
+  -> 0 0 R 50
+query right 1 edge 2
+  -> R-50 0 R B
+query bottom 1 edge 3
+  -> 0 B-2 R B
+query past the last 1 edge 4
+  -> 0 B-2 R B
+query the whole screen at the top 1 edge 1
+  -> 0 0 R B
+query in the middle at the top 1 edge 1
+  -> 100 200 300 260
+query outside at the left 1 edge 0
+  -> -100 -50 20 B-268
+  heard after queries: 0000 0000 0000 setting 0
+  work after queries 0 0 R B
+  monitor says the same 1
+set the top 1 edge 1
+  -> 0 0 R 40
+  heard after set: 0000 0000 0000 setting 1
+  work after set 0 40 R B
+  monitor says the same 1
+the window itself moved 0
+the same again 1 edge 1
+  -> 0 0 R 40
+  heard after the same: 0000 0000 0000 setting 0
+  work after the same 0 40 R B
+  monitor says the same 1
+a second one 1
+  heard after the second: 0000 0000 0000 setting 0
+query the top too 1 edge 1
+  -> 0 40 R 30
+  height -10
+set it there as asked 1 edge 1
+  -> 0 40 R 30
+  heard after set the second: 0100 0000 0000 setting 0
+  work after two 0 40 R B
+  monitor says the same 1
+move the second to the left 1 edge 0
+  -> 0 40 60 B
+  heard after moved the second: 0100 0000 0000 setting 1
+  work after left 60 40 R B
+  monitor says the same 1
+the first gets thinner 1 edge 1
+  -> 0 0 R 20
+  heard after thinner: 0000 0100 0000 setting 1
+  work after thinner 60 20 R B
+  monitor says the same 1
+one that never came 1 edge 1
+  -> 0 0 R 20
+  heard after a stranger: 0000 0000 0000 setting 0
+  work after a stranger 60 20 R B
+  monitor says the same 1
+remove the first 1 again 1
+  heard after removed: 0000 0100 0000 setting 1
+  work after removed 60 0 R B
+  monitor says the same 1
+  work after the second was destroyed 60 0 R B
+  monitor says the same 1
+  heard after destroyed: 0000 0000 0000 setting 0
+take it away 1
+  work without it 0 0 R B
+  monitor says the same 1
+hide at the left without coming 1 after coming 1 who 0 another 0 stop 1 who now 0
+  work at the end 0 0 R B
+  monitor says the same 1
