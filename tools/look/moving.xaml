@@ -1,0 +1,17 @@
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Background="#FFF0E0D0">
+  <Grid.Triggers><EventTrigger RoutedEvent="FrameworkElement.Loaded"><BeginStoryboard><Storyboard>
+    <DoubleAnimation Storyboard.TargetName="appear" Storyboard.TargetProperty="Opacity" From="0" To="1" Duration="0:0:0.5" />
+    <DoubleAnimation Storyboard.TargetName="fade" Storyboard.TargetProperty="Opacity" To="0.3" Duration="0:0:0.5" />
+    <DoubleAnimation Storyboard.TargetName="move" Storyboard.TargetProperty="X" From="0" To="200" Duration="0:0:0.5" />
+    <DoubleAnimation Storyboard.TargetName="now" Storyboard.TargetProperty="Opacity" To="0.5" Duration="0" />
+    <ObjectAnimationUsingKeyFrames Storyboard.TargetName="set" Storyboard.TargetProperty="Opacity"><DiscreteObjectKeyFrame KeyTime="0" Value="0.5" /></ObjectAnimationUsingKeyFrames>
+  </Storyboard></BeginStoryboard></EventTrigger></Grid.Triggers>
+  <StackPanel Spacing="10" Margin="12">
+    <Border x:Name="appear" Width="200" Height="40" Background="Red" HorizontalAlignment="Left" />
+    <Border x:Name="fade" Width="200" Height="40" Background="Blue" HorizontalAlignment="Left" />
+    <Border x:Name="moved" Width="200" Height="40" Background="Green" HorizontalAlignment="Left"><Border.RenderTransform><TranslateTransform x:Name="move" /></Border.RenderTransform></Border>
+    <Border x:Name="now" Width="200" Height="40" Background="Purple" HorizontalAlignment="Left" />
+    <Border x:Name="set" Width="200" Height="40" Background="Orange" HorizontalAlignment="Left" />
+    <Border x:Name="implicit" Width="200" Height="40" Background="Teal" HorizontalAlignment="Left"><Border.OpacityTransition><ScalarTransition /></Border.OpacityTransition></Border>
+  </StackPanel>
+</Grid>

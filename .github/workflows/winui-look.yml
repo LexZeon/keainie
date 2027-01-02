@@ -1,0 +1,26 @@
+# 拿 build-winui-host 编好的 host.exe，在真 Windows 上看引擎叫了显卡、Direct2D 的什么、答案是什么
+name: winui-look
+on:
+  push:
+    branches: [build-winui-look]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  look:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}', LOOK_WALK: '3000000' }
+        run: |
+          cd tools/look
+          gh run download (Get-Content host-run.txt) -n host -D out
+          gcc -O1 -w -shared -DDLL -o spy.dll spy.c -luser32
+          gcc -O1 -w -o spy.exe spy.c -luser32
+          New-Item -ItemType Directory -Force shots | Out-Null
+          foreach ($x in Get-ChildItem *.xaml) { $c = $x.BaseName; cmd /c "spy.exe 15 %CD%\shots\$c.spy %CD%\out\host.exe %CD%\$c.xaml 800 500 2>&1"; Copy-Item "$c.out" shots -ErrorAction SilentlyContinue; if (Test-Path shots/$c.spy) { (Get-Item shots/$c.spy).Length } }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: look, path: tools/look/shots, retention-days: 5 }
