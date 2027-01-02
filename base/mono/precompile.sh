@@ -2,9 +2,8 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # 把 Mono 的系统库事先编成机器码：base/mono/precompile.sh <底座运行时> <Mono 的夹> <编译器夹> <放哪> [x86_64|x86 …]
 #   底座运行时：base/pack.sh 拼好的那一份（编译器是 Windows 程序，在底座上跑）
-#   Mono 的夹：wine-mono-<版本>/，官方原件，一个字节不改
-#   编译器夹：.github/workflows/mono-compiler.yml 编的 libmono-2.0-{x86_64,x86}.dll。和官方原件同一笔源码，
-#     只多 patches/mono 的补丁；只在这里用，不随包走
+#   Mono 的夹：wine-mono-<版本>/，要随包走的那一份
+#   编译器夹：.github/workflows/mono.yml 编的 libmono-2.0-{x86_64,x86}.dll，和官方原件同一笔源码，只多 patches/mono 的补丁
 #   放哪：出 <放哪>/{amd64,x86}/<程序集>.dll.dll，放进 Mono 的 lib/mono/aot-cache/ 就生效。
 # Mono 按程序集的唯一编号（MVID）核对，程序自带别的版本时不会错用。同样的东西两回编出来一个字节不差。
 set -euo pipefail

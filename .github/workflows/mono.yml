@@ -1,5 +1,5 @@
-# Mono 附件：官方 wine-mono 原样，加上事先编好的系统库（docs/research/mono-aot.md）。
-# compiler：同一笔源码打 patches/mono 的补丁，编出只在打包时用的 libmono；pack：拿已发布的底座在这里跑它，编好、对答案、打包。
+# Mono 附件：官方 wine-mono，换掉打了补丁的 libmono 和 System.Drawing，加上事先编好的系统库（docs/research/mono-aot.md）。
+# compiler：同一笔源码打 patches/mono 的补丁，编出 libmono；pack：拿已发布的底座在这里跑它，编 System.Drawing、事先编好系统库、对答案、打包。
 name: mono
 on:
   push:
@@ -14,8 +14,8 @@ jobs:
     strategy:
       matrix:
         include:
-          - { arch: x86_64, host: x86_64-w64-mingw32, pkg: gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 }
-          - { arch: x86, host: i686-w64-mingw32, pkg: gcc-mingw-w64-i686 g++-mingw-w64-i686 }
+          - { arch: x86_64, host: x86_64-w64-mingw32 }
+          - { arch: x86, host: i686-w64-mingw32 }
     env:
       MONO_COMMIT: 1c2dfe7443db0c9d4d0c3195f657d567ca7c3ebb # wine-mono-10.4.1 用的那一笔
       HOST: ${{ matrix.host }}
@@ -23,7 +23,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: repo, persist-credentials: false }
-      - run: sudo apt-get update -q && sudo apt-get install -yq autoconf automake libtool libtool-bin gettext cmake ${{ matrix.pkg }}
+      - run: sudo apt-get update -q && sudo apt-get install -yq autoconf automake libtool libtool-bin gettext cmake
+      - name: 取编译器（wine-mono 10.4.1 自己用的那一版）
+        run: |
+          n=llvm-mingw-20251118-ucrt-ubuntu-22.04-x86_64
+          curl -fsSL -O "https://github.com/mstorsjo/llvm-mingw/releases/download/20251118/$n.tar.xz"
+          echo "53a0c22caa46b501e1c089e1c31b24a7c0e0d5a86f8ad12b131aafd4cee01ef4  $n.tar.xz" | sha256sum -c -
+          tar -xf "$n.tar.xz" && echo "$PWD/$n/bin" >> "$GITHUB_PATH"
       - name: 取源码、打补丁
         run: |
           git init -q mono && cd mono
@@ -36,8 +42,8 @@ jobs:
           cd mono
           NOCONFIGURE=yes ./autogen.sh > ../autogen.log 2>&1 || { tail -40 ../autogen.log; exit 1; }
           mkdir ../b && cd ../b
-          # 参数照 wine-mono 自己的 mono.make，libgcc 链进去
-          CC="$HOST-gcc -static-libgcc" CXX="$HOST-g++ -static-libgcc" CFLAGS=-O2 CXXFLAGS=-O2 ../mono/configure --prefix="$PWD/../i" \
+          # 参数照 wine-mono 自己的 mono.make
+          CFLAGS=-O2 CXXFLAGS=-O2 ../mono/configure --prefix="$PWD/../i" \
             --build="$(../mono/config.guess)" --target="$HOST" --host="$HOST" --with-tls=none --disable-mcs-build --enable-win32-dllmain=yes \
             --with-libgc-threads=win32 PKG_CONFIG=false mono_cv_clang=no --disable-boehm mono_feature_disable_cleanup=yes > ../configure.log 2>&1 \
             || { tail -60 ../configure.log; exit 1; }
@@ -48,11 +54,20 @@ jobs:
           for d in eglib utils culture zlib sgen metadata; do make -j4 -C "mono/$d" > "../make-$d.log" 2>&1 || { tail -40 "../make-$d.log"; exit 1; }; done
           { make -j4 -C mono/mini built_sources && make -j4 -C mono/mini libmonosgen-2.0.la; } > ../make-mini.log 2>&1 || { tail -40 ../make-mini.log; exit 1; }
           mkdir ../o; cp mono/mini/.libs/libmonosgen-2.0.dll "../o/libmono-2.0-$ARCH.dll"; "$HOST-strip" ../o/*.dll
-          # 还要编译器自己的运行库就一起带上：只在下一步用，不分发
-          "$HOST-objdump" -p ../o/libmono*.dll | sed -n 's/.*DLL Name: //p' | while read -r d; do
-            f=$("$HOST-gcc" -print-file-name="$d"); [ "$f" = "$d" ] || cp "$f" ../o/
-          done
+          # 要随包走：只许用系统自己有的库
+          if "$HOST-objdump" -p ../o/libmono*.dll | sed -n 's/.*DLL Name: //p' | grep -viE '^(api-ms-win-crt-.*|advapi32|bcrypt|kernel32|ntdll|ole32|oleaut32|shell32|user32|version|winmm|ws2_32)\.dll$'; then
+            echo "多要了别的库"; exit 1
+          fi
           sha256sum ../o/*
+      - name: 收 System.Drawing 的源码
+        if: matrix.arch == 'x86_64'
+        run: |
+          cd mono && git submodule update -q --init --depth 1 external/corefx
+          v=$(sed -nE 's/^AC_INIT\(mono, \[([0-9.]+)\].*/\1/p' configure.ac) && [ -n "$v" ]
+          sed "s/@MONO_VERSION@/$v/; s/@MONO_CORLIB_VERSION@/none/" mcs/build/common/Consts.cs.in > mcs/build/common/Consts.cs
+          mkdir ../o/drawing && python3 "$GITHUB_WORKSPACE/repo/base/mono/drawing-files.py" . > ../o/drawing/files.txt
+          { cat ../o/drawing/files.txt; ls mcs/class/System.Drawing/Assembly/*.ico mcs/class/msfinal.pub; } | tar -cf - -T - | tar -xf - -C ../o/drawing
+          wc -l < ../o/drawing/files.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: 'mono-compiler-${{ matrix.arch }}', path: o, retention-days: 14 }
   pack:
