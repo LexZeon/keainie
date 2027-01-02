@@ -154,7 +154,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             .map(|e| e.1);
         if let Some(hit) = hit.filter(|h| !held || h.modifiers & MOD_NOREPEAT == 0) {
             if !self.no_hotkeys() {
-                self.post_hotkey(hit);
+                self.post_hotkey(hit, base_nt::process::this_id());
             }
         }
     }
@@ -169,20 +169,30 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 按下 `vk`（不分左右的）是不是快捷键：是的投 WM_HOTKEY（投递的，所以在还没取的按键前面，`Window/hk_norepeat`），答 true
+    /// 按下 `vk`（不分左右的）是不是快捷键：是的投 WM_HOTKEY（投递的，所以在还没取的按键前面，`Window/hk_norepeat`），答 true。
+    /// 别的进程登记的也算（two/fore.c 的 `hot1`：SendInput 发的键叫得到后台的程序）
     pub(super) fn hot_key(&self, vk: u8, held: bool) -> bool {
         if self.no_hotkeys() {
             return false;
         }
-        let hit = {
-            let hotkeys = self.hotkeys.lock().unwrap_or_else(PoisonError::into_inner);
-            match hotkeys.keys.press(vk, |key| self.desk().is_held(key), held) {
-                Hit::None => return false,
-                Hit::Quiet => return true,
-                Hit::Fire(hit) => hit,
-            }
-        };
-        self.post_hotkey(hit);
+        let down = |key| self.desk().is_held(key);
+        let hit = self.hotkeys.lock().unwrap_or_else(PoisonError::into_inner).keys.press(vk, down, held);
+        match hit {
+            Hit::None => return self.hotkey_abroad(vk, base_nt::hotkey::modifiers_held(down), held),
+            Hit::Quiet => {}
+            Hit::Fire(hit) => self.post_hotkey(hit, base_nt::process::this_id()),
+        }
+        true
+    }
+
+    /// 进程 `by` 里按了一组键：这边登记着没有，登记着的照样投
+    pub(super) fn hotkey_asked(&self, vk: u32, modifiers: u32, held: bool, by: u32) -> bool {
+        let hit = self.hotkeys.lock().unwrap_or_else(PoisonError::into_inner).keys.registered(vk, modifiers, held);
+        match hit {
+            Hit::None => return false,
+            Hit::Quiet => {}
+            Hit::Fire(hit) => self.post_hotkey(hit, by),
+        }
         true
     }
 
@@ -193,7 +203,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         raw.is_some_and(|d| d.flags & RIDEV_NOHOTKEYS != 0)
     }
 
-    fn post_hotkey(&self, hit: Hotkey) {
+    /// 快捷键给了谁，谁就到得了前台，像按键给了它一样（two/fore.c 的 `hot1` 到 `hot10`）：到用户按下一个键为止，隔几秒、用几回都行，
+    /// 前台锁着的不行。`by` 是哪个进程按的，它也行（`hot6`）。投之前就要记好：有的程序一收到就换（`hot2`）
+    fn post_hotkey(&self, hit: Hotkey, by: u32) {
+        self.input.desk().pressed(base_nt::process::this_id(), by, Self::now());
         let message = base_nt::queue::Message {
             hwnd: hit.window,
             message: WM_HOTKEY,

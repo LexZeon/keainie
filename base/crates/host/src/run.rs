@@ -1122,6 +1122,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         && !crate::conpty::attached()
         // 安全：isatty 不改变描述符。
         && unsafe { libc::isatty(1) } != 1;
+    crate::calls::first_show::remember(start.startup);
     // 不另开窗口、也没接着谁的：看不见的控制台先放一张条子，用到才建
     let quiet = if allocate {
         None

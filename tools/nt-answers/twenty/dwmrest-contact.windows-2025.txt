@@ -1,0 +1,37 @@
+flags 0: DwmShowContact(1, f[i]): 00000000
+flags 1: DwmShowContact(1, f[i]): 00000000
+flags 2: DwmShowContact(1, f[i]): 00000000
+flags 3: DwmShowContact(1, f[i]): 00000000
+flags 4: DwmShowContact(1, f[i]): 00000000
+flags 8: DwmShowContact(1, f[i]): 00000000
+flags 10: DwmShowContact(1, f[i]): 00000000
+flags 1f: DwmShowContact(1, f[i]): 00000000
+flags 20: DwmShowContact(1, f[i]): 00000000
+flags 40: DwmShowContact(1, f[i]): 00000000
+flags 100: DwmShowContact(1, f[i]): 00000000
+flags ffffffff: DwmShowContact(1, f[i]): 00000000
+DwmShowContact(0, 0): 00000000
+DwmShowContact(99999, 0): 00000000
+DwmShowContact(0xffffffff, -1): 00000000
+DwmShowContact(GetMessageExtraInfo(), 0): 00000000
+DwmTetherContact(1, TRUE, p): 00000000
+DwmTetherContact(1, FALSE, p): 00000000
+DwmTetherContact(0, TRUE, p): 00000000
+DwmTetherContact(99999, FALSE, p): 00000000
+gesture -1: DwmRenderGesture(i, 1, ids, two): 80070057
+gesture 0: DwmRenderGesture(i, 1, ids, two): 00000000
+gesture 1: DwmRenderGesture(i, 1, ids, two): 00000000
+gesture 2: DwmRenderGesture(i, 1, ids, two): 00000000
+gesture 3: DwmRenderGesture(i, 1, ids, two): 80070057
+gesture 4: DwmRenderGesture(i, 1, ids, two): 00000000
+gesture 5: DwmRenderGesture(i, 1, ids, two): 00000000
+gesture 6: DwmRenderGesture(i, 1, ids, two): 00000000
+gesture 7: DwmRenderGesture(i, 1, ids, two): 00000000
+gesture 8: DwmRenderGesture(i, 1, ids, two): 80070057
+gesture 9: DwmRenderGesture(i, 1, ids, two): 00000000
+gesture 10: DwmRenderGesture(i, 1, ids, two): 80070057
+DwmRenderGesture(0, 0, ids, two): 80070057
+DwmRenderGesture(0, 2, ids, two): 80070057
+DwmRenderGesture(0, 1, 0, two): 80070057
+DwmRenderGesture(0, 1, ids, 0): 80070057
+DwmRenderGesture(0, 0, 0, 0): 80070057

@@ -835,6 +835,7 @@ B175　[下载和 PDF](webview-files.md)用写入句柄交付或取消，待验�
 | 第七批二十款软件照出来的根：写到没碰过的页、网页控件的本地页、字体夹和文件位置、步长为零的字、性能计数器、WMI | 六类；头一次 16/20，修后 19/20 | [seventh-batch-roots.md](seventh-batch-roots.md) |
 | 第八批二十款软件照出来的根：终端字节的输入方式、标题栏缩放、把画布交给控件画、类型图标、控制台的字、把盘当设备打开 | 六类；头一次 18/20，修后 19/20 | [eighth-batch-roots.md](eighth-batch-roots.md) |
 | 第九批二十款软件照出来的根：取消息时什么时候写、附的话、没有声音设备、往回读窗口、标准句柄的权 | 四类；照用户双击的路头一次 20/20 开得到、15/20 做得完一件平常的事 | [ninth-batch-roots.md](ninth-batch-roots.md) |
+| 第十批二十款软件照出来的根：开程序的命令行、常在的登记键、字体次序、热键和前台、建窗口时显示、窗口设置、云母底、汉字同一款 | 八类；头一次 18/20 开得到、16/20 做得完一件平常的事 | [tenth-batch-roots.md](tenth-batch-roots.md) |
 | WinHTTP 的 cookie、请求头、回应、日期（一个聊天软件连不上照出来的） | 三份考题 1,393 行对真 Windows 一行不差；经代理时会崩、同名的头只发最后一行、长头截断、分块正文读成空的都修了 | [winhttp.md](winhttp.md) |
 | 透明窗口里显卡画的画面怎么和底下混（GTK 4、GLFW、SDL） | OpenGL、老式 D3D11、D3D9 都透出底下的窗口；十段满分，带边框的 58 行差 1 行 | [glass-windows.md](glass-windows.md) |
 | 自己翻字体文件的程序（egui、Bevy、Ruffle 一类）找不到微软雅黑 | 那些文件是指着 Mac 字体的链接，里头写的名字不对。开的时候现拼一份写着 Windows 名字的，粗细、行高、登记表照真机，中文画得出来了 | [font-files.md](font-files.md) |

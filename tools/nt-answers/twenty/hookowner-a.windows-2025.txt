@@ -1,0 +1,7 @@
+hooked 1 1
+thread alive, sent: 1
+thread alive, posted: 1
+thread gone, sent: 0
+thread gone, posted: 0
+unhook 0 error 1404
+unhook 0 error 1404

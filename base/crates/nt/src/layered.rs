@@ -289,17 +289,27 @@ pub struct Look {
     framed: bool,
     /// 有标题栏的
     titled: bool,
+    /// 程序藏起来的（[`crate::frame::Frame`]）
+    cloaked: bool,
 }
 
 impl Look {
     pub fn of(layer: Layer, glass: Glass, style: u32) -> Look {
         use crate::window::{WS_CAPTION, WS_THICKFRAME};
         let titled = style & WS_CAPTION == WS_CAPTION;
-        Look { layer, glass, framed: style & WS_THICKFRAME != 0 || titled, titled, shape: None }
+        Look { layer, glass, framed: style & WS_THICKFRAME != 0 || titled, titled, shape: None, cloaked: false }
     }
 
     pub fn shaped(self, shape: Option<std::sync::Arc<crate::region::Region>>) -> Look {
         Look { shape, ..self }
+    }
+
+    pub fn cloaked(self, cloaked: bool) -> Look {
+        Look { cloaked, ..self }
+    }
+
+    pub fn is_cloaked(&self) -> bool {
+        self.cloaked
     }
 
     /// 同 [`Look::shown`]，不乘整扇的透明度：先和合成的内容叠好，再整个乘
@@ -313,7 +323,9 @@ impl Look {
 
     /// 整扇乘的透明度。还没说怎么透明的，只剩合成、交换链的内容（自己画的由 [`Look::cut`] 去掉）；有标题栏的整扇看不见
     pub fn whole_alpha(&self) -> u8 {
-        if self.titled {
+        if self.cloaked {
+            0
+        } else if self.titled {
             self.layer.whole_alpha()
         } else {
             self.layer.content_alpha()
@@ -322,7 +334,7 @@ impl Look {
 
     /// 不透明、也不用混：画面原样上屏
     pub fn is_plain(&self) -> bool {
-        self.layer.is_plain() && self.glass.is_none() && self.shape.is_none()
+        self.layer.is_plain() && self.glass.is_none() && self.shape.is_none() && !self.cloaked
     }
 
     /// 看得透的地方后面是系统画的底，不是背后的窗口：有边框的，还没说怎么透明的除外，要模糊背后的也除外

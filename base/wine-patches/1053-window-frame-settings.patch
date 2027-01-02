@@ -1,0 +1,586 @@
+From: Keainie contributors
+Subject: [PATCH] dwmapi：窗口设置、触点反馈照真机答，不再只答成功
+
+以前 DwmSetWindowAttribute 什么号都答成功、什么都没做；WinUI 3 的软件一点就整个退掉，因为没有 DwmShowContact。
+照真 Windows 的答案（tools/nt-answers/twenty/dwmrest.c、dwmattr.c）：每个号认多大的数、设完问回来是什么、
+子窗口和没了的窗口是什么错误。深色标题栏、先藏起来再亮、标题栏谁画由底座记着、真做出来。
+实时缩略图还没有，照旧答 E_NOTIMPL。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dwmapi/Makefile.in
++++ b/dlls/dwmapi/Makefile.in
+@@ -1,5 +1,5 @@
+ MODULE    = dwmapi.dll
+-IMPORTS   = user32 win32u
++IMPORTS   = advapi32 user32 gdi32 win32u
+ IMPORTLIB = dwmapi
+ 
+ SOURCES = \
+--- a/dlls/dwmapi/dwmapi.spec
++++ b/dlls/dwmapi/dwmapi.spec
+@@ -72,20 +72,21 @@
+ @ stdcall DwmGetGraphicsStreamClient(long ptr)
+ @ stdcall DwmGetGraphicsStreamTransformHint(long ptr)
+ @ stdcall DwmGetTransportAttributes(ptr ptr ptr)
++@ stdcall DwmGetUnmetTabRequirements(long ptr)
+ @ stdcall DwmGetWindowAttribute(ptr long ptr long)
+ @ stdcall DwmInvalidateIconicBitmaps(ptr)
+ @ stdcall DwmIsCompositionEnabled(ptr)
+-@ stub DwmModifyPreviousDxFrameDuration
+-@ stub DwmQueryThumbnailSourceSize
++@ stdcall DwmModifyPreviousDxFrameDuration(long long long)
++@ stdcall DwmQueryThumbnailSourceSize(ptr ptr)
+ @ stdcall DwmRegisterThumbnail(long long ptr)
+-# @ stub DwmRenderGesture
+-@ stub DwmSetDxFrameDuration
++@ stdcall DwmRenderGesture(long long ptr ptr)
++@ stdcall DwmSetDxFrameDuration(long long)
+ @ stdcall DwmSetIconicLivePreviewBitmap(long long ptr long)
+ @ stdcall DwmSetIconicThumbnail(long long long)
+ @ stdcall DwmSetPresentParameters(ptr ptr)
+ @ stdcall DwmSetWindowAttribute(long long ptr long)
+-# @ stub DwmShowContact
+-# @ stub DwmTetherContact
+-# @ stub DwmTransitionOwnedWindow
++@ stdcall DwmShowContact(long long)
++@ stdcall DwmTetherContact(long long int64)
++@ stdcall DwmTransitionOwnedWindow(long long)
+ @ stdcall DwmUnregisterThumbnail(long)
+ @ stdcall DwmUpdateThumbnailProperties(ptr ptr)
+--- a/dlls/dwmapi/dwmapi_main.c
++++ b/dlls/dwmapi/dwmapi_main.c
+@@ -28,12 +28,17 @@
+ #include "wingdi.h"
+ #include "winuser.h"
+ #include "ntuser.h"
++#include "winreg.h"
+ #include "dwmapi.h"
+ #include "wine/debug.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(dwmapi);
+ 
++/* what DWMWA_USE_IMMERSIVE_DARK_MODE was called before Windows 10 version 2004 */
++#define DWMWA_IMMERSIVE_DARK_MODE_BEFORE_20H1 19
+ 
++
++
+ /**********************************************************************
+  *           DwmIsCompositionEnabled         (DWMAPI.@)
+  */
+@@ -59,8 +64,9 @@
+  */
+ HRESULT WINAPI DwmEnableComposition(UINT uCompositionAction)
+ {
+-    FIXME("(%d) stub\n", uCompositionAction);
++    TRACE("(%d)\n", uCompositionAction);
+ 
++    /* it is always on since Windows 8 */
+     return S_OK;
+ }
+ 
+@@ -83,9 +89,18 @@
+  */
+ HRESULT WINAPI DwmGetColorizationColor(DWORD *colorization, BOOL *opaque_blend)
+ {
+-    FIXME("(%p, %p) stub\n", colorization, opaque_blend);
++    DWORD color, opaque, size = sizeof(color);
++    static const WCHAR key[] = L"Software\\Microsoft\\Windows\\DWM";
+ 
+-    return E_NOTIMPL;
++    TRACE("(%p, %p)\n", colorization, opaque_blend);
++
++    if (!colorization || !opaque_blend) return E_INVALIDARG;
++    if (RegGetValueW(HKEY_CURRENT_USER, key, L"ColorizationColor", RRF_RT_REG_DWORD, NULL, &color, &size)) color = 0xc40078d4;
++    size = sizeof(opaque);
++    if (RegGetValueW(HKEY_CURRENT_USER, key, L"ColorizationOpaqueBlend", RRF_RT_REG_DWORD, NULL, &opaque, &size)) opaque = TRUE;
++    *colorization = color;
++    *opaque_blend = !!opaque;
++    return S_OK;
+ }
+ 
+ /**********************************************************************
+@@ -93,11 +108,10 @@
+  */
+ HRESULT WINAPI DwmInvalidateIconicBitmaps(HWND hwnd)
+ {
+-    static BOOL once;
++    TRACE("(%p)\n", hwnd);
+ 
+-    if (!once++) FIXME("(%p) stub\n", hwnd);
+-
+-    return E_NOTIMPL;
++    /* nothing keeps them */
++    return IsWindow(hwnd) ? S_OK : E_INVALIDARG;
+ }
+ 
+ /**********************************************************************
+@@ -105,11 +119,43 @@
+  */
+ HRESULT WINAPI DwmSetWindowAttribute(HWND hwnd, DWORD attributenum, LPCVOID attribute, DWORD size)
+ {
+-    static BOOL once;
++    DWORD value, error;
+ 
+-    if (!once++) FIXME("(%p, %lx, %p, %lx) stub\n", hwnd, attributenum, attribute, size);
++    TRACE("(%p, %lx, %p, %lx)\n", hwnd, attributenum, attribute, size);
+ 
+-    return S_OK;
++    /* Windows 10: the ones from DWMWA_WINDOW_CORNER_PREFERENCE on are not known yet */
++    if (!attribute || size < sizeof(value)) return E_INVALIDARG;
++    switch (attributenum)
++    {
++    case DWMWA_NCRENDERING_POLICY:
++    case DWMWA_TRANSITIONS_FORCEDISABLED:
++    case DWMWA_ALLOW_NCPAINT:
++    case DWMWA_NONCLIENT_RTL_LAYOUT:
++    case DWMWA_FORCE_ICONIC_REPRESENTATION:
++    case DWMWA_HAS_ICONIC_BITMAP:
++    case DWMWA_DISALLOW_PEEK:
++    case DWMWA_EXCLUDED_FROM_PEEK:
++    case DWMWA_CLOAK:
++    case DWMWA_PASSIVE_UPDATE_MODE:
++    case DWMWA_IMMERSIVE_DARK_MODE_BEFORE_20H1:
++    case DWMWA_USE_IMMERSIVE_DARK_MODE:
++        break;
++    case DWMWA_USE_HOSTBACKDROPBRUSH:
++        if (size != sizeof(value)) return E_INVALIDARG;
++        break;
++    /* these can only be asked for */
++    case DWMWA_CAPTION_BUTTON_BOUNDS:
++        return size < sizeof(RECT) ? E_NOT_SUFFICIENT_BUFFER : E_INVALIDARG;
++    case DWMWA_EXTENDED_FRAME_BOUNDS:
++        return size < sizeof(RECT) ? E_NOT_SUFFICIENT_BUFFER : E_ACCESSDENIED;
++    default:
++        return E_INVALIDARG;
++    }
++    value = *(const DWORD *)attribute;
++    /* a policy is 0, 1 or 2, the others are on or off */
++    value = attributenum == DWMWA_NCRENDERING_POLICY ? min( value, DWMNCRP_LAST ) : !!value;
++    error = NtUserCallHwndParam( hwnd, attributenum | value << 8, NtUserCallHwndParam_SetFrame );
++    return HRESULT_FROM_WIN32( error );
+ }
+ 
+ /**********************************************************************
+@@ -117,9 +163,9 @@
+  */
+ HRESULT WINAPI DwmGetGraphicsStreamClient(UINT uIndex, UUID *pClientUuid)
+ {
+-    FIXME("(%d, %p) stub\n", uIndex, pClientUuid);
++    TRACE("(%d, %p)\n", uIndex, pClientUuid);
+ 
+-    return E_NOTIMPL;
++    return DWM_E_COMPOSITIONDISABLED;
+ }
+ 
+ /**********************************************************************
+@@ -127,9 +173,12 @@
+  */
+ HRESULT WINAPI DwmGetTransportAttributes(BOOL *pfIsRemoting, BOOL *pfIsConnected, DWORD *pDwGeneration)
+ {
+-    FIXME("(%p, %p, %p) stub\n", pfIsRemoting, pfIsConnected, pDwGeneration);
++    TRACE("(%p, %p, %p)\n", pfIsRemoting, pfIsConnected, pDwGeneration);
+ 
+-    return DWM_E_COMPOSITIONDISABLED;
++    *pfIsRemoting = FALSE;
++    *pfIsConnected = TRUE;
++    *pDwGeneration = 1;
++    return S_OK;
+ }
+ 
+ /**********************************************************************
+@@ -137,9 +186,10 @@
+  */
+ HRESULT WINAPI DwmUnregisterThumbnail(HTHUMBNAIL thumbnail)
+ {
+-    FIXME("(%p) stub\n", thumbnail);
++    /* DwmRegisterThumbnail never gives one */
++    WARN("(%p)\n", thumbnail);
+ 
+-    return E_NOTIMPL;
++    return E_INVALIDARG;
+ }
+ 
+ /**********************************************************************
+@@ -147,7 +197,7 @@
+  */
+ HRESULT WINAPI DwmEnableMMCSS(BOOL enableMMCSS)
+ {
+-    FIXME("(%d) stub\n", enableMMCSS);
++    TRACE("(%d)\n", enableMMCSS);
+ 
+     return S_OK;
+ }
+@@ -157,9 +207,9 @@
+  */
+ HRESULT WINAPI DwmGetGraphicsStreamTransformHint(UINT uIndex, MilMatrix3x2D *pTransform)
+ {
+-    FIXME("(%d, %p) stub\n", uIndex, pTransform);
++    TRACE("(%d, %p)\n", uIndex, pTransform);
+ 
+-    return E_NOTIMPL;
++    return DWM_E_COMPOSITIONDISABLED;
+ }
+ 
+ /**********************************************************************
+@@ -214,69 +264,85 @@
+     rect->bottom -= inset;
+ }
+ 
++/* where the buttons of the caption are, from the corner of the window */
++static void button_bounds(HWND hwnd, RECT *rect)
++{
++    DWORD style = GetWindowLongW(hwnd, GWL_STYLE), dpi = GetDpiForWindow(hwnd);
++    BOOL thick = !!(style & WS_THICKFRAME);
++    RECT window;
++    int width;
++
++    SetRectEmpty(rect);
++    if ((style & WS_CAPTION) != WS_CAPTION || !GetWindowRect(hwnd, &window)) return;
++    if (!(style & WS_SYSMENU)) width = 0;
++    else width = style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX) ? 146 : 49;
++    rect->right = window.right - window.left - MulDiv(thick ? 7 : 2, dpi, 96);
++    rect->left = rect->right - MulDiv(width, dpi, 96);
++    rect->bottom = MulDiv(thick ? 30 : 25, dpi, 96);
++}
++
+ /**********************************************************************
+  *           DwmGetWindowAttribute         (DWMAPI.@)
+  */
+ HRESULT WINAPI DwmGetWindowAttribute(HWND hwnd, DWORD attribute, PVOID pv_attribute, DWORD size)
+ {
+-    BOOL enabled = FALSE;
++    DPI_AWARENESS_CONTEXT context;
++    RECT *rect = pv_attribute;
++    BOOL unframed;
++    DWORD value;
+     HRESULT hr;
+ 
+     TRACE("(%p %ld %p %ld)\n", hwnd, attribute, pv_attribute, size);
+ 
+-    if (DwmIsCompositionEnabled(&enabled) == S_OK && !enabled)
+-        return E_HANDLE;
+-    if (!IsWindow(hwnd))
+-        return E_HANDLE;
++    if (!IsWindow(hwnd)) return E_HANDLE;
++    if (!pv_attribute || size < sizeof(value)) return E_INVALIDARG;
++    if (hwnd == GetDesktopWindow() && attribute == DWMWA_CLOAKED)
++    {
++        *(DWORD *)pv_attribute = 0;
++        return S_OK;
++    }
+ 
+-    switch (attribute) {
+-    case DWMWA_EXTENDED_FRAME_BOUNDS:
++    switch (attribute)
+     {
+-        RECT *rect = (RECT *)pv_attribute;
+-        DWORD style;
+-        DPI_AWARENESS_CONTEXT context;
++    case DWMWA_CAPTION_BUTTON_BOUNDS:
++    case DWMWA_EXTENDED_FRAME_BOUNDS:
++        if (size < sizeof(*rect)) return E_NOT_SUFFICIENT_BUFFER;
++        if (GetWindowLongW(hwnd, GWL_STYLE) & WS_CHILD || hwnd == GetDesktopWindow()) return E_HANDLE;
++        /* a frame the program draws itself has no buttons of ours, and no invisible edges */
++        unframed = (GetWindowLongW(hwnd, GWL_STYLE) & WS_CAPTION) == WS_CAPTION &&
++                   !NtUserCallHwndParam(hwnd, DWMWA_NCRENDERING_ENABLED, NtUserCallHwndParam_GetFrame);
++        if (attribute == DWMWA_CAPTION_BUTTON_BOUNDS)
++        {
++            if (unframed) SetRectEmpty(rect);
++            else button_bounds(hwnd, rect);
++            return S_OK;
++        }
+ 
+-        if (!rect)
+-            return E_INVALIDARG;
+-        if (size < sizeof(*rect))
+-            return E_NOT_SUFFICIENT_BUFFER;
+-        style = GetWindowLongW(hwnd, GWL_STYLE);
+-        if (style & WS_CHILD)
+-            return E_HANDLE;
+-
+         /* DWM frame bounds are always in physical coords */
+         context = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE);
+         if (GetWindowRect(hwnd, rect))
+         {
+-            visible_tool_bounds(hwnd, style, rect);
++            if (!unframed) visible_tool_bounds(hwnd, GetWindowLongW(hwnd, GWL_STYLE), rect);
+             hr = S_OK;
+         }
+         else
+             hr = HRESULT_FROM_WIN32(GetLastError());
+ 
+         SetThreadDpiAwarenessContext(context);
+-        break;
+-    }
++        return hr;
++    case DWMWA_NCRENDERING_ENABLED:
+     case DWMWA_CLOAKED:
+-    {
+-        /* nothing here hides a window that says it is visible */
+-        DWORD *cloaked = pv_attribute;
+-
+-        if (!cloaked)
+-            return E_INVALIDARG;
+-        if (size < sizeof(*cloaked))
+-            return E_NOT_SUFFICIENT_BUFFER;
+-        *cloaked = 0;
+-        hr = S_OK;
+-        break;
+-    }
++    case DWMWA_FREEZE_REPRESENTATION:
++    case DWMWA_PASSIVE_UPDATE_MODE:
++    case DWMWA_IMMERSIVE_DARK_MODE_BEFORE_20H1:
++    case DWMWA_USE_IMMERSIVE_DARK_MODE:
++        value = NtUserCallHwndParam(hwnd, attribute, NtUserCallHwndParam_GetFrame);
++        if (value == ~0u) return E_HANDLE;
++        *(DWORD *)pv_attribute = value;
++        return S_OK;
+     default:
+-        FIXME("attribute %ld not implemented.\n", attribute);
+-        hr = E_NOTIMPL;
+-        break;
++        return E_INVALIDARG;
+     }
+-
+-    return hr;
+ }
+ 
+ /**********************************************************************
+@@ -322,6 +388,9 @@
+     if (info->cbSize != sizeof(DWM_TIMING_INFO))
+         return MILERR_MISMATCHED_SIZE;
+ 
++    /* only the whole desktop can be asked about since Windows 8.1 */
++    if (hwnd) return E_INVALIDARG;
++
+     if(!i++) FIXME("(%p %p)\n", hwnd, info);
+ 
+     memset(info, 0, info->cbSize);
+@@ -372,8 +441,8 @@
+  */
+ HRESULT WINAPI DwmAttachMilContent(HWND hwnd)
+ {
+-    FIXME("(%p) stub\n", hwnd);
+-    return E_NOTIMPL;
++    TRACE("(%p)\n", hwnd);
++    return DWM_E_COMPOSITIONDISABLED;
+ }
+ 
+ /**********************************************************************
+@@ -381,8 +450,8 @@
+  */
+ HRESULT WINAPI DwmDetachMilContent(HWND hwnd)
+ {
+-    FIXME("(%p) stub\n", hwnd);
+-    return E_NOTIMPL;
++    TRACE("(%p)\n", hwnd);
++    return DWM_E_COMPOSITIONDISABLED;
+ }
+ 
+ /**********************************************************************
+@@ -390,38 +459,135 @@
+  */
+ HRESULT WINAPI DwmUpdateThumbnailProperties(HTHUMBNAIL thumbnail, const DWM_THUMBNAIL_PROPERTIES *props)
+ {
+-    FIXME("(%p, %p) stub\n", thumbnail, props);
+-    return E_NOTIMPL;
++    WARN("(%p, %p)\n", thumbnail, props);
++    return E_INVALIDARG;
+ }
+ 
+ /**********************************************************************
++ *           DwmQueryThumbnailSourceSize         (DWMAPI.@)
++ */
++HRESULT WINAPI DwmQueryThumbnailSourceSize(HTHUMBNAIL thumbnail, SIZE *size)
++{
++    WARN("(%p, %p)\n", thumbnail, size);
++    return E_INVALIDARG;
++}
++
++/**********************************************************************
+  *           DwmSetPresentParameters         (DWMAPI.@)
+  */
+ HRESULT WINAPI DwmSetPresentParameters(HWND hwnd, DWM_PRESENT_PARAMETERS *params)
+ {
+-    FIXME("(%p %p) stub\n", hwnd, params);
+-    return S_OK;
+-};
++    TRACE("(%p %p)\n", hwnd, params);
++    /* gone since Windows 8, like the two below */
++    return E_NOTIMPL;
++}
+ 
+ /**********************************************************************
++ *           DwmSetDxFrameDuration         (DWMAPI.@)
++ */
++HRESULT WINAPI DwmSetDxFrameDuration(HWND hwnd, INT refreshes)
++{
++    TRACE("(%p %d)\n", hwnd, refreshes);
++    return E_NOTIMPL;
++}
++
++/**********************************************************************
++ *           DwmModifyPreviousDxFrameDuration         (DWMAPI.@)
++ */
++HRESULT WINAPI DwmModifyPreviousDxFrameDuration(HWND hwnd, INT refreshes, BOOL relative)
++{
++    TRACE("(%p %d %d)\n", hwnd, refreshes, relative);
++    return E_NOTIMPL;
++}
++
++/* the previews a program draws of itself have to be 32 bits deep, with the bits at hand */
++static BOOL is_preview(HBITMAP bitmap)
++{
++    DIBSECTION dib;
++
++    return GetObjectW(bitmap, sizeof(dib), &dib) == sizeof(dib) && dib.dsBm.bmBitsPixel == 32;
++}
++
++/**********************************************************************
+  *           DwmSetIconicLivePreviewBitmap         (DWMAPI.@)
+  */
+ HRESULT WINAPI DwmSetIconicLivePreviewBitmap(HWND hwnd, HBITMAP hbmp, POINT *pos, DWORD flags)
+ {
+-    FIXME("(%p %p %p %lx) stub\n", hwnd, hbmp, pos, flags);
+-    return S_OK;
+-};
++    TRACE("(%p %p %p %lx)\n", hwnd, hbmp, pos, flags);
+ 
++    if (!IsWindow(hwnd) || !is_preview(hbmp)) return E_INVALIDARG;
++    /* nobody is peeking at it */
++    return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
++}
++
+ /**********************************************************************
+  *           DwmSetIconicThumbnail         (DWMAPI.@)
+  */
+ HRESULT WINAPI DwmSetIconicThumbnail(HWND hwnd, HBITMAP hbmp, DWORD flags)
+ {
+-    FIXME("(%p %p %lx) stub\n", hwnd, hbmp, flags);
++    TRACE("(%p %p %lx)\n", hwnd, hbmp, flags);
++
++    /* only for a window that said so with DWMWA_HAS_ICONIC_BITMAP */
++    if (NtUserCallHwndParam(hwnd, DWMWA_HAS_ICONIC_BITMAP, NtUserCallHwndParam_GetFrame) != 1) return E_INVALIDARG;
++    return is_preview(hbmp) ? S_OK : E_INVALIDARG;
++}
++
++/**********************************************************************
++ *           DwmShowContact         (DWMAPI.@)
++ */
++HRESULT WINAPI DwmShowContact(DWORD pointer, enum DWM_SHOWCONTACT show)
++{
++    /* the circles under a finger or a pen; macOS has none to turn off */
++    TRACE("(%lu %x)\n", pointer, show);
+     return S_OK;
+-};
++}
+ 
+ /**********************************************************************
++ *           DwmTetherContact         (DWMAPI.@)
++ */
++HRESULT WINAPI DwmTetherContact(DWORD pointer, BOOL enable, POINT tether)
++{
++    TRACE("(%lu %d %ld,%ld)\n", pointer, enable, tether.x, tether.y);
++    return S_OK;
++}
++
++/**********************************************************************
++ *           DwmRenderGesture         (DWMAPI.@)
++ */
++HRESULT WINAPI DwmRenderGesture(enum GESTURE_TYPE type, UINT count, const DWORD *pointers, const POINT *points)
++{
++    TRACE("(%d %u %p %p)\n", type, count, pointers, points);
++
++    /* holding is shown by the system itself; pressing and tapping takes two fingers, the others one */
++    if (type < GT_PEN_TAP || type > GT_TOUCH_PRESSANDTAP || type == GT_PEN_PRESSANDHOLD || type == GT_TOUCH_PRESSANDHOLD)
++        return E_INVALIDARG;
++    if (count != (type == GT_TOUCH_PRESSANDTAP ? 2 : 1) || !pointers || !points) return E_INVALIDARG;
++    return S_OK;
++}
++
++/**********************************************************************
++ *           DwmTransitionOwnedWindow         (DWMAPI.@)
++ */
++HRESULT WINAPI DwmTransitionOwnedWindow(HWND hwnd, enum DWMTRANSITION_OWNEDWINDOW_TARGET target)
++{
++    TRACE("(%p %d)\n", hwnd, target);
++
++    /* nothing moves between places here */
++    return GetWindow(hwnd, GW_OWNER) ? S_OK : E_INVALIDARG;
++}
++
++/**********************************************************************
++ *           DwmGetUnmetTabRequirements         (DWMAPI.@)
++ */
++HRESULT WINAPI DwmGetUnmetTabRequirements(HWND hwnd, enum DWM_TAB_WINDOW_REQUIREMENTS *value)
++{
++    TRACE("(%p %p)\n", hwnd, value);
++
++    *value = DWMTWR_IMPLEMENTED_BY_SYSTEM;
++    return S_OK;
++}
++
++/**********************************************************************
+  *           DwmpGetColorizationParameters         (DWMAPI.@)
+  */
+ HRESULT WINAPI DwmpGetColorizationParameters(void *params)
+--- a/include/dwmapi.h
++++ b/include/dwmapi.h
+@@ -83,6 +83,44 @@
+     DWMFLIP3D_LAST
+ };
+ 
++enum GESTURE_TYPE
++{
++    GT_PEN_TAP,
++    GT_PEN_DOUBLETAP,
++    GT_PEN_RIGHTTAP,
++    GT_PEN_PRESSANDHOLD,
++    GT_PEN_PRESSANDHOLDABORT,
++    GT_TOUCH_TAP,
++    GT_TOUCH_DOUBLETAP,
++    GT_TOUCH_RIGHTTAP,
++    GT_TOUCH_PRESSANDHOLD,
++    GT_TOUCH_PRESSANDHOLDABORT,
++    GT_TOUCH_PRESSANDTAP,
++};
++
++enum DWM_SHOWCONTACT
++{
++    DWMSC_NONE = 0x0,
++    DWMSC_DOWN = 0x1,
++    DWMSC_UP = 0x2,
++    DWMSC_DRAG = 0x4,
++    DWMSC_HOLD = 0x8,
++    DWMSC_PENBARREL = 0x10,
++    DWMSC_ALL = 0xffffffff,
++};
++
++enum DWMTRANSITION_OWNEDWINDOW_TARGET
++{
++    DWMTRANSITION_OWNEDWINDOW_NULL = -1,
++    DWMTRANSITION_OWNEDWINDOW_REPOSITION = 0,
++};
++
++enum DWM_TAB_WINDOW_REQUIREMENTS
++{
++    DWMTWR_NONE = 0x0000,
++    DWMTWR_IMPLEMENTED_BY_SYSTEM = 0x0001,
++};
++
+ typedef enum _DWM_SOURCE_FRAME_SAMPLING {
+     DWM_SOURCE_FRAME_SAMPLING_POINT,
+     DWM_SOURCE_FRAME_SAMPLING_COVERAGE,
+--- a/include/ntuser.h
++++ b/include/ntuser.h
+@@ -1457,6 +1457,9 @@
+     NtUserCallHwndParam_SetGlassBlur,
+     /* not in Wine: SetWindowDisplayAffinity */
+     NtUserCallHwndParam_SetDisplayAffinity = 0x1004,
++    /* not in Wine: what DwmSetWindowAttribute said about a window; the low 8 bits are the attribute, the rest the value */
++    NtUserCallHwndParam_SetFrame = 0x1008,
++    NtUserCallHwndParam_GetFrame,
+ };
+ 
+ struct get_window_rects_params

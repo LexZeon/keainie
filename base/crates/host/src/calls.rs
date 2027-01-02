@@ -185,6 +185,8 @@ pub(crate) mod changes;
 mod class_long;
 pub(crate) mod clipboard;
 mod family;
+pub(crate) mod first_show;
+mod frame;
 #[cfg(feature = "named-board")]
 pub use clipboard::matrix::named_board_both_ways;
 mod console;
@@ -5190,7 +5192,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // SetProcessDefaultLayout 说了从右往左的：没有主人、不是子窗口的都带上（`Window/od_layout`）
         let mirrored = inherited || (parent == 0 && owner == 0 && self.default_layout.load(Ordering::Relaxed) != 0);
         let kept_ex_style = kept_ex_style | if mirrored { WS_EX_LAYOUTRTL } else { 0 };
+        // 主人藏着的，建出来就跟着藏（twenty/dwmattr.c 的 cloak2）
+        let cloaked = parent == 0 && owner != 0 && self.windows.see(owner.into(), |w| w.cloaked) == Some(true);
         let mut window = Window {
+            frame: base_nt::frame::Frame { cloaked, ..Default::default() },
             // 文档「GetWindowDpiAwarenessContext」：窗口记住创建时的上下文。
             dpi_context,
             follows_process,
@@ -5414,7 +5419,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.show(hwnd, now, SW_SHOW);
                 SHOWING_NEW_CHILD.set(outer);
             } else {
-                self.show(hwnd, now, SW_SHOW);
+                let way = show_at_creation(style, word(5) as i32, word(6) as i32);
+                let main = style & (WS_CHILD | WS_POPUP) == 0 && owner == 0;
+                self.show(hwnd, now, if main { first_show::instead(way) } else { way });
             }
         }
         if gone() {
@@ -8500,6 +8507,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             CALL_HWND_PARAM_SET_GLASS_MARGINS | CALL_HWND_PARAM_SET_GLASS_BLUR => {
                 return self.set_glass(a.get(0), code, a.get(1))
             }
+            CALL_HWND_PARAM_SET_FRAME => return self.set_frame(a.get(0), a.get(1) as u32),
+            CALL_HWND_PARAM_GET_FRAME => return self.get_frame(a.get(0), a.get(1) as u32),
             CALL_HWND_PARAM_SET_DISPLAY_AFFINITY => return self.set_display_affinity(a.get(0), a.get(1) as u32),
             CALL_HWND_PARAM_IS_CHILD => return Status(u32::from(self.is_child(a.get(0), a.get(1)))),
             CALL_HWND_PARAM_GET_SCROLL_INFO => return self.get_scroll_info(a.get(0), a.get(1)),
@@ -8750,7 +8759,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
-        Status(self.show(hwnd as u32, style, a.get(1) as u32))
+        let mut command = a.get(1) as u32;
+        let main = || self.windows.with(hwnd, |w| w.owner == 0 && w.parent == 0) == Some(true);
+        if style & (base_nt::window::WS_CHILD | base_nt::window::WS_POPUP) == 0 && main() {
+            command = first_show::instead(command);
+        }
+        Status(self.show(hwnd as u32, style, command))
     }
 
     /// ShowWindow 做的事（[`Calls::show_window`]）；建窗口时带 WS_VISIBLE 的也走这里（文档「CreateWindowExW」：
@@ -9448,6 +9462,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         if self.windows.with(u64::from(hwnd), |w| w.affinity != 0) == Some(true) {
             window.set_shared(false);
+        }
+        if let Some(dark @ Some(_)) = self.windows.with(u64::from(hwnd), |w| w.frame.dark) {
+            window.set_dark(dark);
         }
         if style & WS_VISIBLE != 0 {
             self.show_mac(&window, hwnd);

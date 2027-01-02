@@ -1,0 +1,115 @@
+-- hidden window, SetFocus kid
+  other ncactivate 0
+  other activate 0
+  top poschanging 3
+  top ncactivate 1
+  top activate 1
+  other killfocus 0
+  kid setfocus 0
+  says other
+  = asked visible 0 active top focus kid front top
+  top showwindow 1
+  top poschanging 43
+  top poschanged 47
+  top size 0
+  = shown visible 1 active top focus kid front top
+  = activated visible 1 active top focus kid front top
+-- hidden window, SetFocus top
+  other ncactivate 0
+  other activate 0
+  top poschanging 3
+  top ncactivate 1
+  top activate 1
+  other killfocus 0
+  top setfocus 0
+  says other
+  = asked visible 0 active top focus top front top
+  top showwindow 1
+  top poschanging 43
+  top poschanged 47
+  top size 0
+  = shown visible 1 active top focus top front top
+  = activated visible 1 active top focus top front top
+-- hidden window, SetActiveWindow
+  other ncactivate 0
+  other activate 0
+  top poschanging 3
+  top ncactivate 1
+  top activate 1
+  other killfocus 0
+  top setfocus 0
+  says other
+  = asked visible 0 active top focus top front top
+  top showwindow 1
+  top poschanging 43
+  top poschanged 47
+  top size 0
+  = shown visible 1 active top focus top front top
+  = activated visible 1 active top focus top front top
+-- hidden window, SetForegroundWindow
+  other ncactivate 0
+  other activate 0
+  top poschanging 3
+  top ncactivate 1
+  top activate 1
+  other killfocus 0
+  top setfocus 0
+  says 1
+  = asked visible 0 active top focus top front top
+  top showwindow 1
+  top poschanging 43
+  top poschanged 47
+  top size 0
+  = shown visible 1 active top focus top front top
+  = activated visible 1 active top focus top front top
+-- hidden window, SetWindowPos top
+  top poschanging 3
+  other ncactivate 0
+  other activate 0
+  top poschanging 3
+  top ncactivate 1
+  top activate 1
+  other killfocus 0
+  top setfocus 0
+  says 1
+  = asked visible 0 active top focus top front top
+  top showwindow 1
+  top poschanging 43
+  top poschanged 47
+  top size 0
+  = shown visible 1 active top focus top front top
+  = activated visible 1 active top focus top front top
+-- hidden window, SetWindowPos notopmost
+  top poschanging 3
+  other ncactivate 0
+  other activate 0
+  top poschanging 3
+  top ncactivate 1
+  top activate 1
+  other killfocus 0
+  top setfocus 0
+  says 1
+  = asked visible 0 active top focus top front top
+  top showwindow 1
+  top poschanging 43
+  top poschanged 47
+  top size 0
+  = shown visible 1 active top focus top front top
+  = activated visible 1 active top focus top front top
+-- hidden window, BringWindowToTop
+  top poschanging 3
+  other ncactivate 0
+  other activate 0
+  top poschanging 3
+  top ncactivate 1
+  top activate 1
+  other killfocus 0
+  top setfocus 0
+  says 1
+  = asked visible 0 active top focus top front top
+  top showwindow 1
+  top poschanging 43
+  top poschanged 47
+  top size 0
+  = shown visible 1 active top focus top front top
+  = activated visible 1 active top focus top front top

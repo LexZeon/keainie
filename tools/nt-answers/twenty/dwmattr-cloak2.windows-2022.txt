@@ -1,0 +1,26 @@
+  message 31f 1
+  message 31f 1
+  message 31f 1
+cloak owner 00000000: owner 1 owned 1
+  message 31f 1
+  message 31f 1
+made later 1
+uncloak the owned 80070057: owner 1 owned 1
+cloak the owned 00000000: owner 1 owned 1
+uncloak owner 00000000: owner 0 owned 0
+later 0
+uncloak the owned 00000000: owner 0 owned 0
+cloak the owned 00000000: owner 0 owned 1
+cloak owner 00000000: owner 1 owned 1
+cloak owner again 00000000: owner 1 owned 1
+uncloak owner 00000000: owner 0 owned 0
+uncloak owner again 00000000: owner 0 owned 0
+uncloak the owned 00000000: owner 0 owned 0
+popup cloak 00000000 1 nc 00000000 0
+hidden popup cloak 00000000 1 nc 00000000 0
+message only cloak 80070006 0 nc 80070006 4d
+tray 1 cloak 80070005 dark 00000000 get 00000000 0
+shell window 1 cloak 80070005 dark 00000000 get 00000000 0
+20 read as 19: 1
+19 cleared, 20 is 0
+child dark 80070006 4d

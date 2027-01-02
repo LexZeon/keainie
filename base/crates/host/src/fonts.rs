@@ -2247,6 +2247,9 @@ fn registered_in(all: &[Known]) -> Vec<(String, String)> {
     }
     let full = |rows: Vec<base_nt::renamed::Row>| join(rows.iter().map(|r| r.full.to_string()).collect());
     out.extend(windows.into_iter().map(|(file, rows)| (full(rows), file.to_string())));
+    // 真机按名字排，「Segoe UI (TrueType)」排在「Segoe UI Bold」「Segoe UI Emoji」前头（twenty/fontorder.c）：
+    // 照次序取头一个开头相符的程序（Simutrans）才拿得到常规体
+    out.sort_by_cached_key(|(name, _)| name.to_lowercase());
     out
 }
 
@@ -3024,6 +3027,10 @@ mod tests {
         let values = registered();
         for (name, file) in &values {
             assert!(name.encode_utf16().count() <= 255, "{file} 的名字太长");
+        }
+        for family in ["Segoe UI", "Arial", "Microsoft YaHei"] {
+            let first = values.iter().find(|(name, _)| name.starts_with(family)).unwrap();
+            assert!(first.0[family.len()..].starts_with(['&', ' ']) && !first.0.contains("Emoji"), "{first:?}");
         }
         for want in ["Arial (TrueType)", "Arial Bold (TrueType)"] {
             assert!(values.iter().any(|(name, _)| name == want), "{want}");

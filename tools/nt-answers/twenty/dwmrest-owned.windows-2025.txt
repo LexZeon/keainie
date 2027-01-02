@@ -1,0 +1,26 @@
+target -2: DwmTransitionOwnedWindow(o, i): 00000000
+  no owner: DwmTransitionOwnedWindow(w, i): 80070057
+target -1: DwmTransitionOwnedWindow(o, i): 00000000
+  no owner: DwmTransitionOwnedWindow(w, i): 80070057
+target 0: DwmTransitionOwnedWindow(o, i): 00000000
+  no owner: DwmTransitionOwnedWindow(w, i): 80070057
+target 1: DwmTransitionOwnedWindow(o, i): 00000000
+  no owner: DwmTransitionOwnedWindow(w, i): 80070057
+target 2: DwmTransitionOwnedWindow(o, i): 00000000
+  no owner: DwmTransitionOwnedWindow(w, i): 80070057
+target 3: DwmTransitionOwnedWindow(o, i): 00000000
+  no owner: DwmTransitionOwnedWindow(w, i): 80070057
+DwmTransitionOwnedWindow(0, 0): 80070057
+DwmTransitionOwnedWindow(gone, 0): 80070057
+DwmTransitionOwnedWindow(kid, 0): 80070057
+DwmTransitionOwnedWindow(desk, 0): 80070057
+window 0: DwmGetUnmetTabRequirements(h[i], &v): 00000000
+  value 1
+window 1: DwmGetUnmetTabRequirements(h[i], &v): 00000000
+  value 1
+window 2: DwmGetUnmetTabRequirements(h[i], &v): 00000000
+  value 1
+window 3: DwmGetUnmetTabRequirements(h[i], &v): 00000000
+  value 1
+window 4: DwmGetUnmetTabRequirements(h[i], &v): 00000000
+  value 1

@@ -127,11 +127,16 @@ pub struct Card {
     pub message: bool,
     pub ansi: bool,
     pub mixed_host: bool,
+    /// 程序藏起来的、说了边框别让系统画的（[`crate::frame::Frame`]）
+    pub cloaked: bool,
+    pub unframed: bool,
 }
 
 const MESSAGE: u32 = 1;
 const ANSI: u32 = 2;
 const MIXED_HOST: u32 = 4;
+const CLOAKED: u32 = 8;
+const UNFRAMED: u32 = 16;
 
 fn pair(low: u32, high: u32) -> u64 {
     u64::from(high) << 32 | u64::from(low)
@@ -161,7 +166,9 @@ impl Card {
         let corner = |x: i32, y: i32| pair(x as u32, y as u32);
         let flags = if self.message { MESSAGE } else { 0 }
             | if self.ansi { ANSI } else { 0 }
-            | if self.mixed_host { MIXED_HOST } else { 0 };
+            | if self.mixed_host { MIXED_HOST } else { 0 }
+            | if self.cloaked { CLOAKED } else { 0 }
+            | if self.unframed { UNFRAMED } else { 0 };
         [
             pair(self.hwnd, self.thread),
             pair(self.style, self.ex_style),
@@ -208,6 +215,8 @@ impl Card {
             message: flags & MESSAGE != 0,
             ansi: flags & ANSI != 0,
             mixed_host: flags & MIXED_HOST != 0,
+            cloaked: flags & CLOAKED != 0,
+            unframed: flags & UNFRAMED != 0,
         }
     }
 }
@@ -832,6 +841,8 @@ pub(crate) mod tests {
             message: true,
             ansi: false,
             mixed_host: true,
+            cloaked: true,
+            unframed: true,
         }
     }
 

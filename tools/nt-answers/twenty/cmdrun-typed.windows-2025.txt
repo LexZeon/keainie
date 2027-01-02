@@ -1,0 +1,48 @@
+LINE/prog.exe 1 [prog.exe] title=[prog.exe] flags=0 show=1 cwd=<d>
+LINE/prog 1 [prog] title=[prog] flags=0 show=1 cwd=<d>
+LINE/PROG.exe 1 [PROG.exe] title=[PROG.exe] flags=0 show=1 cwd=<d>
+LINE/.\prog.exe 1 [.\prog.exe] title=[.\prog.exe] flags=0 show=1 cwd=<d>
+LINE/"prog.exe" 1 ["prog.exe"] title=["prog.exe"] flags=0 show=1 cwd=<d>
+LINE/"prog" 1 ["prog"] title=["prog"] flags=0 show=1 cwd=<d>
+LINE/"pro g.exe" 1 ["pro g.exe"] title=["pro g.exe"] flags=0 show=1 cwd=<d>
+LINE/"pro g.exe" a b 1 ["pro g.exe"  a b] title=["pro g.exe"  a b] flags=0 show=1 cwd=<d>
+LINE/pro" "g.exe a 1 [pro" "g.exe  a] title=[pro" "g.exe  a] flags=0 show=1 cwd=<d>
+LINE/prog.exe   a   b  1 [prog.exe    a   b ] title=[prog.exe    a   b ] flags=0 show=1 cwd=<d>
+LINE/prog.exe/x 1 [prog.exe /x] title=[prog.exe /x] flags=0 show=1 cwd=<d>
+LINE/prog/x 1 [prog /x] title=[prog /x] flags=0 show=1 cwd=<d>
+LINE/prog.exe,a 1 [prog.exe ,a] title=[prog.exe ,a] flags=0 show=1 cwd=<d>
+LINE/prog.exe;a=b 1 [prog.exe ;a=b] title=[prog.exe ;a=b] flags=0 show=1 cwd=<d>
+LINE/prog.exe a > nul 1 [prog.exe  a ] title=[prog.exe  a ] flags=0 show=1 cwd=<d>
+LINE/prog.exe > nul a 1 [prog.exe   a] title=[prog.exe   a] flags=0 show=1 cwd=<d>
+LINE/prog.exe 2>nul 1 [prog.exe  ] title=[prog.exe  ] flags=0 show=1 cwd=<d>
+LINE/prog.exe "a b 1 [prog.exe  "a b] title=[prog.exe  "a b] flags=0 show=1 cwd=<d>
+LINE/pr^og.exe a^&b 1 [prog.exe  a&b] title=[prog.exe  a&b] flags=0 show=1 cwd=<d>
+LINE/(prog.exe a) 1 [prog.exe  a] title=[prog.exe  a] flags=0 show=1 cwd=<d>
+LINE/(prog.exe) 1 [prog.exe] title=[prog.exe] flags=0 show=1 cwd=<d>
+LINE/prog.exe a & rem x 1 [prog.exe  a ] title=[prog.exe  a ] flags=0 show=1 cwd=<d>
+LINE/prog.exe&rem 1 [prog.exe] title=[prog.exe] flags=0 show=1 cwd=<d>
+LINE/call prog.exe a 1 [prog.exe  a] title=[prog.exe  a] flags=0 show=1 cwd=<d>
+LINE/call prog.exe 1 [prog.exe] title=[prog.exe] flags=0 show=1 cwd=<d>
+LINE/for %%i in (1) do @prog.exe %%i 1 [prog.exe  1] title=[prog.exe  1] flags=0 show=1 cwd=<d>
+LINE/prog.exe a | findstr x 1 [prog.exe  a ] title=[prog.exe  a ] flags=0 show=1 cwd=<d>
+LINE/echo x| prog.exe a 1 [prog.exe  a] title=[prog.exe  a] flags=0 show=1 cwd=<d>
+LINE/if 1==1 prog.exe a 1 [prog.exe  a] title=[prog.exe  a] flags=0 show=1 cwd=<d>
+LINE/%~dp0prog.exe a 1 [<d>\prog.exe  a] title=[<d>\prog.exe  a] flags=0 show=1 cwd=<d>
+LINE/"%~dp0pro g.exe" 1 ["<d>\pro g.exe"] title=["<d>\pro g.exe"] flags=0 show=1 cwd=<d>
+LINE/  prog.exe   1 [prog.exe   ] title=[prog.exe   ] flags=0 show=1 cwd=<d>
+LINE/prog.exe	a 1 [prog.exe 	a] title=[prog.exe 	a] flags=0 show=1 cwd=<d>
+LINE/cmd /c prog.exe a 1 [prog.exe  a] title=[prog.exe  a] flags=0 show=1 cwd=<d>
+LINE/cmd /c "prog.exe a" 1 [prog.exe  a] title=[prog.exe  a] flags=0 show=1 cwd=<d>
+LINE/cmd /c ""%~dp0pro g.exe" a" 1 ["<d>\pro g.exe"  a] title=["<d>\pro g.exe"  a] flags=0 show=1 cwd=<d>
+LINE/cmd /s /c "prog.exe a" 1 [prog.exe  a] title=[prog.exe  a] flags=0 show=1 cwd=<d>
+LINE/cmd /d /c prog.exe %%cmdcmdline%% 1 [prog.exe  cmd  /d /c prog.exe %cmdcmdline%] title=[prog.exe  cmd  /d /c prog.exe %cmdcmdline%] flags=0 show=1 cwd=<d>
+LINE/prog.exe %cmdcmdline% 1 [prog.exe  cmd.exe /c <d>\t.bat] title=[prog.exe  cmd.exe /c <d>\t.bat] flags=0 show=1 cwd=<d>
+LINE/%comspec% /c prog.exe a 1 [prog.exe  a] title=[prog.exe  a] flags=0 show=1 cwd=<d>
+LINE/path: cd \ & prog a 1 [prog  a] title=[prog  a] flags=0 show=1 cwd=C:\
+LINE/path: cd \ & prog.exe 1 [prog.exe] title=[prog.exe] flags=0 show=1 cwd=C:\
+LINE/direct: cmd.exe /c prog.exe a 1 [prog.exe  a] title=[prog.exe  a] flags=0 show=1 cwd=<d>
+LINE/direct: cmd.exe /cprog.exe 1 [prog.exe] title=[prog.exe] flags=0 show=1 cwd=<d>
+LINE/direct: cmd.exe /c prog.exe %cmdcmdline% 1 [prog.exe  cmd.exe /c prog.exe %cmdcmdline%] title=[prog.exe  cmd.exe /c prog.exe %cmdcmdline%] flags=0 show=1 cwd=<d>
+'prog.exe" "cmd' is not recognized as an internal or external command,
+operable program or batch file.
+LINE/direct: cmd /c quoted 1 

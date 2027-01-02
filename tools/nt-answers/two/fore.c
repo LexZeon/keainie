@@ -16,7 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { NEW, SHOW, FRONT, KILL, ALLOW, LOCK, ACTIVE, FOCUS, TOP, POS, LOOK, DEAF, LEAVE, ATTACH, ASYNC, SWITCH, GUI, CAPTURE, HUNG, SEND, PLACE, CLOSE, NOTHING, POPUP, ENABLE, WHERE, LONE, KEY, SETCURSOR, THREAD, END, HELP, UNHELP, TYPE, TIMEOUT, HOLD, STATE };
+enum { NEW, SHOW, FRONT, KILL, ALLOW, LOCK, ACTIVE, FOCUS, TOP, POS, LOOK, DEAF, LEAVE, ATTACH, ASYNC, SWITCH, GUI, CAPTURE, HUNG, SEND, PLACE, CLOSE, NOTHING, POPUP, ENABLE, WHERE, LONE, KEY, SETCURSOR, THREAD, END, HELP, UNHELP, TYPE, TIMEOUT, HOLD, STATE, HOTKEY, CHORD };
 typedef struct {
     volatile LONG quiet[3];
     int op; UINT64 a[5]; INT64 r; DWORD e;
@@ -54,6 +54,8 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
     case WM_DESTROY: note(" %s:destroy", n); break;
     case WM_SHOWWINDOW: note(" %s:show%d,%d", n, (int)w, (int)l); break;
     case WM_APP + 1: return 7;
+    /* 热键来了：wParam 是 1 的只记，2 当场把自己换到前台，3 当场显示自己 */
+    case WM_HOTKEY: note(" %s:hot%d", n, (int)w); if (w == 2) note("=%d", SetForegroundWindow(h)); if (w == 3) note("=%d", ShowWindow(h, SW_SHOW)); return 0;
     /* 字母键：取到它的时候看到 Shift、Ctrl 按着的带上 +S、+C */
     case WM_KEYDOWN: if (w >= 'A' && w <= 'Z') note(" %s:key%c%s%s", n, (int)w, GetKeyState(VK_SHIFT) < 0 ? "+S" : "", GetKeyState(VK_CONTROL) < 0 ? "+C" : ""); break;
     }
@@ -136,6 +138,12 @@ static INT64 act(void)
     /* 按下（a[1] 是 0）、抬起键 a[0]；这条线程看它按着没有：GetKeyState、GetAsyncKeyState，大写锁定的连亮没亮 */
     case HOLD: { INPUT k; memset(&k, 0, sizeof(k)); k.type = INPUT_KEYBOARD; k.ki.wVk = (WORD)a[0]; k.ki.dwFlags = a[1] ? KEYEVENTF_KEYUP : 0; return SendInput(1, &k, sizeof(k)); }
     case STATE: snprintf(s->text, sizeof(s->text), "key=%d async=%d%s", GetKeyState((int)a[0]) < 0, GetAsyncKeyState((int)a[0]) < 0, a[0] != VK_CAPITAL ? "" : GetKeyState(VK_CAPITAL) & 1 ? " on" : " off"); return 1;
+    /* 登记 Ctrl+Shift+F8（a[1] 是 1 的加 Alt）给窗口 a[0]，号是 a[2]；按一下它（a[0] 是 1 的加 Alt） */
+    case HOTKEY: return RegisterHotKey(h, (int)a[2], MOD_CONTROL | MOD_SHIFT | (a[1] ? MOD_ALT : 0), VK_F8);
+    case CHORD: { WORD keys[4] = { VK_CONTROL, VK_SHIFT, VK_MENU, VK_F8 }; INPUT k[8]; int n = 0; memset(k, 0, sizeof(k));
+        for (int i = 0; i < 4; i++) if (i != 2 || a[0]) { k[n].type = INPUT_KEYBOARD; k[n++].ki.wVk = keys[i]; }
+        for (int i = 3; i >= 0; i--) if (i != 2 || a[0]) { k[n].type = INPUT_KEYBOARD; k[n].ki.dwFlags = KEYEVENTF_KEYUP; k[n++].ki.wVk = keys[i]; }
+        return SendInput(n, k, sizeof(*k)) == (UINT)n; }
     /* 前台锁的时间（SPI_SETFOREGROUNDLOCKTIMEOUT）：a[1] 是 1 的设成 a[0]；都答设以后读回来的 */
     case TIMEOUT: { DWORD now = 0; BOOL b = a[1] ? SystemParametersInfoW(SPI_SETFOREGROUNDLOCKTIMEOUT, 0, (void *)(ULONG_PTR)a[0], 0) : TRUE; DWORD e = GetLastError();
         SystemParametersInfoW(SPI_GETFOREGROUNDLOCKTIMEOUT, 0, &now, 0); snprintf(s->text, sizeof(s->text), "now=%lu", now); SetLastError(e); return b; }
@@ -534,6 +542,23 @@ static void s_time1(void)
     PF("p1"); P("lock", LOCK, 1, 0, 0, 0); CF("c1"); P("unlock", LOCK, 2, 0, 0, 0); P("set 200000", TIMEOUT, 200000, 1, 0, 0); CF("c1");
 }
 
+/* 后台的进程登记的热键（文档「RegisterHotKey」「SetForegroundWindow」）按了以后，它到不到得了前台：hot1 先看普通按键给不给，再按热键；
+   hot2、hot3 在收到的当场换、当场显示；hot4 热键以后又按了别的键；hot5 隔三秒；hot6 前台那个自己又换了一回；hot7 前台锁着；hot8 带 Alt；
+   hot9 用过一回再要；hot10 投给线程、不给窗口的 */
+#define KEYP P("key", KEY, 0, 0, 0, 0)
+#define REG(kind) HIDDEN_C1; C("register", HOTKEY, N("c1"), 0, kind, 0); KEYP
+#define CHORDS(alt) P("chord", CHORD, alt, 0, 0, 0)
+static void s_hot1(void) { REG(1); CF("c1"); PF("p1"); KEYP; CHORDS(0); CF("c1"); }
+static void s_hot2(void) { REG(2); CHORDS(0); }
+static void s_hot3(void) { REG(3); C("hide c1", SHOW, N("c1"), SW_HIDE, 0, 0); CHORDS(0); }
+static void s_hot4(void) { REG(1); CHORDS(0); KEYP; CF("c1"); }
+static void s_hot5(void) { REG(1); CHORDS(0); pump(3000); CF("c1"); }
+static void s_hot6(void) { REG(1); CHORDS(0); PF("p2"); CF("c1"); }
+static void s_hot7(void) { REG(1); P("lock", LOCK, 1, 0, 0, 0); CHORDS(0); CF("c1"); }
+static void s_hot8(void) { HIDDEN_C1; C("register", HOTKEY, N("c1"), 1, 1, 0); KEYP; CHORDS(1); CF("c1"); }
+static void s_hot9(void) { REG(1); CHORDS(0); CF("c1"); PF("p1"); CF("c1"); CHORDS(0); PF("p2"); PF("p1"); CF("c1"); }
+static void s_hot10(void) { HIDDEN_C1; C("register", HOTKEY, N("0"), 0, 1, 0); KEYP; CHORDS(0); CF("c1"); }
+
 static const struct { const char *name; void (*run)(void); } scenes[] = {
     { "first", s_first }, { "give", s_give }, { "allow", s_allow }, { "hide", s_hide }, { "leave", s_leave }, { "killed", s_killed }, { "theirs", s_theirs },
     { "behind", s_behind }, { "deaf", s_deaf }, { "kept", s_kept }, { "attach", s_attach }, { "popup", s_popup }, { "owned", s_owned },
@@ -544,7 +569,9 @@ static const struct { const char *name; void (*run)(void); } scenes[] = {
     { "lock1", s_lock1 }, { "lock2", s_lock2 }, { "lock3", s_lock3 }, { "lock4", s_lock4 }, { "lock5", s_lock5 }, { "lock6", s_lock6 }, { "lock7", s_lock7 }, { "lock8", s_lock8 },
     { "lock9", s_lock9 }, { "lock10", s_lock10 }, { "lock11", s_lock11 }, { "lock12", s_lock12 }, { "lock13", s_lock13 }, { "lock14", s_lock14 }, { "lock15", s_lock15 }, { "lock16", s_lock16 }, { "lock17", s_lock17 }, { "lock18", s_lock18 },
     { "mod1", s_mod1 }, { "mod2", s_mod2 }, { "mod3", s_mod3 }, { "mod4", s_mod4 },
-    { "mod5", s_mod5 }, { "mod6", s_mod6 }, { "mod7", s_mod7 }, { "time1", s_time1 } };
+    { "mod5", s_mod5 }, { "mod6", s_mod6 }, { "mod7", s_mod7 }, { "time1", s_time1 },
+    { "hot1", s_hot1 }, { "hot2", s_hot2 }, { "hot3", s_hot3 }, { "hot4", s_hot4 }, { "hot5", s_hot5 }, { "hot6", s_hot6 }, { "hot7", s_hot7 }, { "hot8", s_hot8 },
+    { "hot9", s_hot9 }, { "hot10", s_hot10 } };
 
 int main(int argc, char **argv)
 {

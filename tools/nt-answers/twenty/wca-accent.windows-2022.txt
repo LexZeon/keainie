@@ -1,0 +1,14 @@
+there 1 1
+state -1: set 1 get 0/87
+state 0: set 1 get 0/87
+state 1: set 1 get 0/87
+state 2: set 1 get 0/87
+state 3: set 1 get 0/87
+state 4: set 1 get 0/87
+state 5: set 1 get 0/87
+state 6: set 1 get 0/87
+state 7: set 1 get 0/87
+state 8: set 1 get 0/87
+dark 0: set 1 get 1 0 dwm 00000000 0
+dark 1: set 1 get 1 1 dwm 00000000 1
+dark 2: set 1 get 1 1 dwm 00000000 1

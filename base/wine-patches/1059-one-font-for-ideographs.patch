@@ -1,0 +1,139 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus：字体里没有的汉字统一换一款，借出的画布还回来不管裁剪
+
+以前按字落在哪个老字符集挑字体，「文件」是黑体、「文件夹」是宋体，同一个列表里混着。真机所有汉字都是同一款
+（tools/nt-answers/twenty/onehan.cpp）。从位图借出的画布还回来时不看 Graphics 的裁剪和合成方式；没有透明度的
+位图拿半透明颜色清一遍，写进去的是乘过透明度的（twenty/bmpdc.cpp）。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/graphics.c
++++ b/dlls/gdiplus/graphics.c
+@@ -544,6 +544,20 @@
+ }
+ 
+ /* Draw ARGB data to the given graphics object */
++/* A bitmap without an alpha channel gets a copied colour as if it lay on black, like the clearing does on Windows. */
++static ARGB on_black(ARGB color, BOOL premultiplied)
++{
++    DWORD a = color >> 24, r = (color >> 16) & 0xff, g = (color >> 8) & 0xff, b = color & 0xff;
++
++    if (!premultiplied)
++    {
++        r = (r * a + 127) / 255;
++        g = (g * a + 127) / 255;
++        b = (b * a + 127) / 255;
++    }
++    return 0xff000000 | r << 16 | g << 8 | b;
++}
++
+ static GpStatus alpha_blend_bmp_pixels(GpGraphics *graphics, INT dst_x, INT dst_y,
+     const BYTE *src, INT src_width, INT src_height, INT src_stride, const PixelFormat fmt)
+ {
+@@ -576,6 +590,8 @@
+             {
+                 if (!(src_color & 0xff000000))
+                     GdipBitmapSetPixel(dst_bitmap, x+dst_x, y+dst_y, 0);
++                else if (!(dst_bitmap->format & (PixelFormatAlpha | PixelFormatIndexed | PixelFormatExtended)))
++                    GdipBitmapSetPixel(dst_bitmap, x+dst_x, y+dst_y, on_black(src_color, !!(fmt & PixelFormatPAlpha)));
+                 else
+                     GdipBitmapSetPixel(dst_bitmap, x+dst_x, y+dst_y,
+                         fmt & PixelFormatPAlpha ? color_over_fgpremult(0, src_color) : src_color);
+@@ -6550,8 +6566,50 @@
+ GpStatus WINGDIPAPI GdipIsVisibleRectI(GpGraphics *graphics, INT x, INT y, INT width, INT height, BOOL *result)
+ {
+     return GdipIsVisibleRect(graphics, (REAL)x, (REAL)y, (REAL)width, (REAL)height, result);
++}
++
++enum east_asian { NOT_EAST_ASIAN, HAN, KANA, HANGUL };
++
++static enum east_asian east_asian(WCHAR ch)
++{
++    if ((ch >= 0x3040 && ch <= 0x30ff) || (ch >= 0x31f0 && ch <= 0x31ff) || (ch >= 0xff66 && ch <= 0xff9f)) return KANA;
++    if ((ch >= 0x1100 && ch <= 0x11ff) || (ch >= 0x3130 && ch <= 0x318f) || (ch >= 0xac00 && ch <= 0xd7af)) return HANGUL;
++    if ((ch >= 0x2e80 && ch <= 0x9fff) || (ch >= 0xf900 && ch <= 0xfaff) || (ch >= 0xff00 && ch <= 0xffef)) return HAN;
++    return NOT_EAST_ASIAN;
+ }
+ 
++/* East Asian characters that the font does not have: Windows takes all the ideographs of a program from one font,
++ * whatever old character set they happen to be in, and Hangul from Malgun Gothic (GDI+ on Windows Server 2022).
++ * Which font has the ideographs goes by the language of the system, and Japanese is recognised by its kana. */
++static GpFont *east_asian_font(const WCHAR *string, DWORD length, enum east_asian kind, const GpFont *base)
++{
++    const WCHAR *name = L"Microsoft YaHei UI";
++    GpFontFamily *family;
++    GpFont *font = NULL;
++    INT style = FontStyleRegular;
++    DWORD i;
++
++    if (kind == HANGUL) name = L"Malgun Gothic";
++    else
++    {
++        switch (GetACP())
++        {
++        case 932: name = L"Yu Gothic UI"; break;
++        case 949: name = L"Malgun Gothic"; break;
++        case 950: name = L"Microsoft JhengHei UI"; break;
++        }
++        for (i = 0; i < length; i++) if (east_asian(string[i]) == KANA) name = L"Yu Gothic UI";
++    }
++    if (GdipCreateFontFamilyFromName(name, NULL, &family) != Ok) return NULL;
++    if (base->otm.otmTextMetrics.tmWeight > FW_MEDIUM) style |= FontStyleBold;
++    if (base->otm.otmTextMetrics.tmItalic) style |= FontStyleItalic;
++    if (base->otm.otmTextMetrics.tmUnderlined) style |= FontStyleUnderline;
++    if (base->otm.otmTextMetrics.tmStruckOut) style |= FontStyleStrikeout;
++    GdipCreateFont(family, base->emSize, style, base->unit, &font);
++    GdipDeleteFontFamily(family);
++    return font;
++}
++
+ /* Populates gdip_font_link_info struct based on the base_font and input string */
+ static void generate_font_link_info(struct gdip_format_string_info *info, DWORD length, GDIPCONST GpFont *base_font)
+ {
+@@ -6593,6 +6651,18 @@
+             processed = 0;
+             while (progress + processed < length && glyph_indices[progress + processed] != 0xffff)
+                 processed++;
++        }
++        else if (east_asian(info->string[progress]) != NOT_EAST_ASIAN &&
++                 (section->font = east_asian_font(info->string, length, east_asian(info->string[progress]), base_font)))
++        {
++            BOOL hangul = east_asian(info->string[progress]) == HANGUL;
++            enum east_asian kind;
++
++            for (processed = 1; progress + processed < length; processed++)
++            {
++                kind = east_asian(info->string[progress + processed]);
++                if (glyph_indices[progress + processed] != 0xffff || kind == NOT_EAST_ASIAN || (kind == HANGUL) != hangul) break;
++            }
+         }
+         else
+         {
+@@ -8428,6 +8498,8 @@
+     }
+     else if (graphics->temp_hdc == hdc)
+     {
++        CompositingMode mode;
++        HRGN whole;
+         DWORD* pos;
+         int i;
+ 
+@@ -8442,10 +8514,15 @@
+             pos++;
+         }
+ 
+-        /* Write the changed pixels to the real target. */
+-        alpha_blend_pixels(graphics, 0, 0, graphics->temp_bits,
++        /* Write the changed pixels to the real target; neither the clip region nor the compositing mode matters. */
++        whole = CreateRectRgn(0, 0, graphics->temp_hbitmap_width, graphics->temp_hbitmap_height);
++        mode = graphics->compmode;
++        graphics->compmode = CompositingModeSourceOver;
++        alpha_blend_pixels_hrgn(graphics, 0, 0, graphics->temp_bits,
+             graphics->temp_hbitmap_width, graphics->temp_hbitmap_height,
+-            graphics->temp_hbitmap_width * 4, PixelFormat32bppARGB);
++            graphics->temp_hbitmap_width * 4, whole, PixelFormat32bppARGB, INK_NORMAL);
++        graphics->compmode = mode;
++        DeleteObject(whole);
+ 
+         /* Clean up. */
+         DeleteObject(graphics->temp_hbitmap);

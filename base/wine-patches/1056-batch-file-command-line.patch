@@ -1,0 +1,45 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase：CreateProcess 直接开批处理时交给 cmd 的命令行照真机写
+
+答案在 tools/nt-answers/twenty/launchline.c。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/kernelbase/process.c
++++ b/dlls/kernelbase/process.c
+@@ -420,7 +420,7 @@
+                                     SECURITY_ATTRIBUTES *tsa, DWORD flags,
+                                     RTL_USER_PROCESS_PARAMETERS *params,
+                                     RTL_USER_PROCESS_INFORMATION *info, PROCESS_PRIORITY_CLASS *priority,
+-                                    BOOL default_errors )
++                                    BOOL default_errors, const WCHAR *line )
+ {
+     WCHAR comspec[MAX_PATH];
+     WCHAR *newcmdline;
+@@ -430,11 +430,12 @@
+     if (!GetEnvironmentVariableW( L"COMSPEC", comspec, ARRAY_SIZE( comspec )))
+         lstrcpyW( comspec, L"C:\\windows\\system32\\cmd.exe" );
+ 
+-    len = lstrlenW(comspec) + 7 + lstrlenW(params->CommandLine.Buffer) + 2;
++    len = lstrlenW(comspec) + 5 + lstrlenW(line) + 2;
+     if (!(newcmdline = RtlAllocateHeap( GetProcessHeap(), 0, len * sizeof(WCHAR) )))
+         return STATUS_NO_MEMORY;
+ 
+-    swprintf( newcmdline, len, L"%s /s/c \"%s\"", comspec, params->CommandLine.Buffer );
++    /* what the batch file finds in %cmdcmdline% (twenty/launchline.c) */
++    swprintf( newcmdline, len, L"%s /c \"%s\"", comspec, line );
+     RtlInitUnicodeString( &params->ImagePathName, comspec );
+     RtlInitUnicodeString( &params->CommandLine, newcmdline );
+     status = create_nt_process( token, debug, psa, tsa, flags, params, info, 0, 0, NULL, NULL,
+@@ -988,8 +989,10 @@
+         else if (!wcsicmp( p, L".bat" ) || !wcsicmp( p, L".cmd" ))
+         {
+             TRACE( "starting %s as batch binary\n", debugstr_w(app_name) );
++            /* a program name alone stands there without its own quotes */
+             status = create_cmd_process( token, debug, process_attr, thread_attr,
+-                                         nt_flags, params, &rtl_info, &priority, default_errors );
++                                         nt_flags, params, &rtl_info, &priority, default_errors,
++                                         cmd_line && cmd_line[0] ? params->CommandLine.Buffer : app_name );
+         }
+         break;
+     }

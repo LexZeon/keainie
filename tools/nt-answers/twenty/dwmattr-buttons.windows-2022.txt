@@ -1,0 +1,14 @@
+  message 31f 1
+  message 31f 1
+  message 31f 1
+  message 31f 1
+style 00cf0000: 00000000 167,0-313,30 of 320,240
+  message 31f 1
+style 00c00000: 00000000 318,0-318,25 of 320,240
+  message 31f 1
+style 00c80000: 00000000 269,0-318,25 of 320,240
+  message 31f 1
+style 00ca0000: 00000000 172,0-318,25 of 320,240
+style 80000000: 00000000 0,0-0,0 of 320,240
+  message 31f 1
+style 80cc0000: 00000000 264,0-313,30 of 320,240

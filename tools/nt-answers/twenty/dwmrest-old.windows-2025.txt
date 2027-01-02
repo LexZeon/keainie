@@ -1,0 +1,35 @@
+DwmGetColorizationColor(&c, &b): 00000000
+blend 1 alpha some
+DwmGetColorizationColor(0, &b): 80070057
+DwmGetColorizationColor(&c, 0): 80070057
+DwmIsCompositionEnabled(&b): 00000000
+on 1
+DwmIsCompositionEnabled(0): 80070057
+0: DwmEnableComposition(i): 00000000
+1: DwmEnableComposition(i): 00000000
+2: DwmEnableComposition(i): 00000000
+3: DwmEnableComposition(i): 00000000
+DwmEnableMMCSS(TRUE): 00000000
+DwmEnableMMCSS(FALSE): 00000000
+DwmFlush(): 00000000
+DwmGetTransportAttributes(&b, &b2, &g): 00000000
+remote 0 connected 1 generation 1
+DwmGetGraphicsStreamClient(0, &u): 80263001
+DwmGetGraphicsStreamClient(0, 0): 80263001
+DwmGetGraphicsStreamTransformHint(0, m): 80263001
+DwmGetGraphicsStreamTransformHint(0, 0): 80263001
+DwmAttachMilContent(w): 80263001
+DwmDetachMilContent(w): 80263001
+DwmAttachMilContent(0): 80263001
+size 0: DwmGetCompositionTimingInfo(0, big): 88980090
+size 100: DwmGetCompositionTimingInfo(0, big): 88980090
+size 292: DwmGetCompositionTimingInfo(0, big): 00000000
+size 300: DwmGetCompositionTimingInfo(0, big): 88980090
+DwmGetCompositionTimingInfo(w, big): 80070057
+DwmGetCompositionTimingInfo(0, 0): 80070057
+DwmSetPresentParameters(w, big): 80004001
+DwmSetPresentParameters(w, 0): 80004001
+DwmSetDxFrameDuration(w, 1): 80004001
+DwmSetDxFrameDuration(0, 1): 80004001
+DwmModifyPreviousDxFrameDuration(w, 1, FALSE): 80004001
+DwmModifyPreviousDxFrameDuration(0, 1, FALSE): 80004001

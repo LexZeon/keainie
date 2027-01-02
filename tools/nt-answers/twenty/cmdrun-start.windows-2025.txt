@@ -1,0 +1,17 @@
+LINE/start /wait prog.exe 1 [prog.exe ] title=[<d>\prog.exe] flags=0 show=1 cwd=<d>
+LINE/start /wait prog 1 [prog ] title=[<d>\prog.exe] flags=0 show=1 cwd=<d>
+LINE/start "" /wait prog.exe a  b  1 [prog.exe  a  b ] title=[] flags=0 show=1 cwd=<d>
+LINE/start "" /wait "prog.exe" 1 ["prog.exe" ] title=[] flags=0 show=1 cwd=<d>
+LINE/start "" /wait "pro g.exe" a 1 ["pro g.exe"  a] title=[] flags=0 show=1 cwd=<d>
+LINE/start "" /wait "%~dp0pro g.exe" 1 ["<d>\pro g.exe" ] title=[] flags=0 show=1 cwd=<d>
+LINE/start "" /wait %~dp0prog.exe a 1 [<d>\prog.exe  a] title=[] flags=0 show=1 cwd=<d>
+LINE/start "T t" /wait prog.exe a 1 [prog.exe  a] title=[T t] flags=0 show=1 cwd=<d>
+LINE/start /b /wait prog.exe a 1 [prog.exe  a] title=[<d>\prog.exe] flags=0 show=1 cwd=<d>
+LINE/start /min /wait prog.exe 1 [prog.exe ] title=[<d>\prog.exe] flags=1 show=7 cwd=<d>
+LINE/start /max /wait prog.exe 1 [prog.exe ] title=[<d>\prog.exe] flags=1 show=3 cwd=<d>
+LINE/start /d "%~dp0" /wait prog.exe 1 [prog.exe ] title=[<d>\prog.exe] flags=0 show=1 cwd=<d>
+LINE/start "" /wait .\prog.exe 1 [.\prog.exe ] title=[] flags=0 show=1 cwd=<d>
+LINE/start "" /wait one.lnk 1 ["<d>\prog.exe" from link] title=[<d>\one.lnk] flags=801 show=1 cwd=<d>
+LINE/start "" /wait run2.bat 1 ["<d>\prog.exe"  bat [run2.bat] [] <s>\system32\cmd.exe  /K run2.bat] title=["<d>\prog.exe"  bat [run2.bat] [] <s>\system32\cmd.exe  /K run2.bat] flags=0 show=1 cwd=<d>
+LINE/start "" /wait run2.bat a b 1 ["<d>\prog.exe"  bat [run2.bat] [a b] <s>\system32\cmd.exe  /K run2.bat  a b] title=["<d>\prog.exe"  bat [run2.bat] [a b] <s>\system32\cmd.exe  /K run2.bat  a b] flags=0 show=1 cwd=<d>
+LINE/start "" /wait cmd /c prog.exe a 1 [prog.exe  a] title=[prog.exe  a] flags=0 show=1 cwd=<d>

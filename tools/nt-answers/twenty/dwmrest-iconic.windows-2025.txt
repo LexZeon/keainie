@@ -1,0 +1,38 @@
+-- plain
+DwmInvalidateIconicBitmaps(w): 00000000
+DwmSetIconicThumbnail(w, m, 0): 80070057
+DwmSetIconicThumbnail(w, m, 1): 80070057
+DwmSetIconicThumbnail(w, m, 2): 80070057
+DwmSetIconicThumbnail(w, m24, 0): 80070057
+DwmSetIconicThumbnail(w, mono, 0): 80070057
+DwmSetIconicThumbnail(w, screen, 0): 80070057
+DwmSetIconicThumbnail(w, 0, 0): 80070057
+DwmSetIconicLivePreviewBitmap(w, m, 0, 0): 80070032
+DwmSetIconicLivePreviewBitmap(w, m, &p, 1): 80070032
+DwmSetIconicLivePreviewBitmap(w, m, 0, 2): 80070032
+DwmSetIconicLivePreviewBitmap(w, m24, 0, 0): 80070057
+DwmSetIconicLivePreviewBitmap(w, 0, 0, 0): 80070057
+-- told iconic
+DwmSetWindowAttribute(w, 7, &on, 4): 00000000
+DwmSetWindowAttribute(w, 10, &on, 4): 00000000
+DwmInvalidateIconicBitmaps(w): 00000000
+DwmSetIconicThumbnail(w, m, 0): 00000000
+DwmSetIconicThumbnail(w, m, 1): 00000000
+DwmSetIconicThumbnail(w, m, 2): 00000000
+DwmSetIconicThumbnail(w, m24, 0): 80070057
+DwmSetIconicThumbnail(w, mono, 0): 80070057
+DwmSetIconicThumbnail(w, screen, 0): 80070057
+DwmSetIconicThumbnail(w, 0, 0): 80070057
+DwmSetIconicLivePreviewBitmap(w, m, 0, 0): 80070032
+DwmSetIconicLivePreviewBitmap(w, m, &p, 1): 80070032
+DwmSetIconicLivePreviewBitmap(w, m, 0, 2): 80070032
+DwmSetIconicLivePreviewBitmap(w, m24, 0, 0): 80070057
+DwmSetIconicLivePreviewBitmap(w, 0, 0, 0): 80070057
+DwmInvalidateIconicBitmaps(0): 80070057
+DwmInvalidateIconicBitmaps(gone): 80070057
+DwmInvalidateIconicBitmaps(kid): 00000000
+DwmSetIconicThumbnail(0, m, 0): 80070057
+DwmSetIconicThumbnail(gone, m, 0): 80070057
+DwmSetIconicThumbnail(kid, m, 0): 80070057
+DwmSetIconicLivePreviewBitmap(0, m, 0, 0): 80070057
+DwmSetIconicLivePreviewBitmap(kid, m, 0, 0): 80070032

@@ -33,6 +33,12 @@ bool keainie_watch_appearance(Tell tell) {
     return dark(app);
 }
 
+// Apple「NSWindow」「NSAppearanceCustomization」：给窗口自己的 appearance，标题栏跟着变；nil 是跟着 App。
+void keainie_window_dark(NSWindow *window, int how) {
+    void *name = how < 0 ? NULL : dlsym(RTLD_DEFAULT,how ? "NSAppearanceNameDarkAqua" : "NSAppearanceNameAqua");
+    window.appearance = name ? [K(NSAppearance) appearanceNamed:*(NSString *__unsafe_unretained *)name] : nil;
+}
+
 bool keainie_open_link(NSString *text) {
     NSURL *url = [K(NSURL) URLWithString:text];
     NSString *scheme = url.scheme.lowercaseString;

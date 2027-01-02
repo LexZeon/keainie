@@ -98,7 +98,7 @@ mod tests {
         let a = add(1)?;
         let b = add(2)?;
         add(1)?;
-        hooks.forget_keyboard_hooks(1);
+        hooks.forget_owner(1);
         assert_eq!(objects.count(false), 1);
         assert!(hooks.remove(a).is_err());
         assert!(hooks.remove(b).is_ok());

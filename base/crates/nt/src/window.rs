@@ -105,6 +105,20 @@ pub fn default_place(
     ((x, y, cx, cy), used)
 }
 
+/// 建窗口时给了 WS_VISIBLE 的，建好以后照哪条 ShowWindow 命令显示（文档「CreateWindowExW」：重叠窗口的 x 给 `CW_USEDEFAULT`，
+/// y 就是显示方式）。真 Windows 2022、2025 和 32 位的 twenty/defshow.c：只看 y 的低 16 位，大于 10 的都不显示，
+/// y 也没给的照 SW_SHOW。WinUI 3 的窗口靠 y 给 0 先藏着，等程序叫 Activate 才亮、才收激活
+pub fn show_at_creation(style: u32, x: i32, y: i32) -> u32 {
+    let default = |v: i32| v == USE_DEFAULT || v == 0x8000;
+    if style & (WS_POPUP | WS_CHILD) != 0 || !default(x) || default(y) {
+        return SW_SHOW;
+    }
+    match y as u32 & 0xffff {
+        way @ 0..=SW_SHOWDEFAULT => way,
+        _ => SW_HIDE,
+    }
+}
+
 /// 建窗口时窗口记下的样式、扩展样式（ADR 0280，真 Windows 2022、2025 的 `Window/long_style`、`full_popup`，
 /// tools/nt-answers/chromium/deskparent.c 的 style_*）：
 /// - 不是子窗口的加 WS_CLIPSIBLINGS（重叠窗口 04CF0000，弹出窗口 84000000，子窗口 40000000 照给的；WS_CHILD、WS_POPUP 都给的
@@ -589,6 +603,8 @@ pub struct Window {
     pub layer: crate::layered::Layer,
     /// 哪里是玻璃（DwmExtendFrameIntoClientArea、DwmEnableBlurBehindWindow）
     pub glass: crate::layered::Glass,
+    /// DwmSetWindowAttribute 说的那几样
+    pub frame: crate::frame::Frame,
     /// 没有自己的底图（[`bare`]）：建的时候定，以后改样式不变
     pub bare: bool,
     /// 窗口的形状（文档「SetWindowRgn」）：从窗口左上角算，不跟着窗口变大变小；没设的是 None，外面的画不到、点不到。
@@ -772,7 +788,8 @@ impl Window {
     pub fn look(&self) -> crate::layered::Look {
         let shape = self.shape.clone().filter(|_| self.parent == 0);
         let bare = self.unpainted();
-        crate::layered::Look::of(self.layer, self.glass.bared(bare), self.style).shaped(shape)
+        let look = crate::layered::Look::of(self.layer, self.glass.bared(bare), self.style).shaped(shape);
+        look.cloaked(self.parent == 0 && self.frame.cloaked)
     }
 
     /// GDI 画在它上面的哪里也看不见：没有底图，或者带 WS_EX_LAYERED 还没说过怎么透明。它和它里头的可见区域都是空的，
@@ -1213,6 +1230,8 @@ impl Slot {
             message: w.message,
             ansi: w.shown_ansi,
             mixed_host: w.mixed_host,
+            cloaked: w.frame.cloaked,
+            unframed: w.frame.unframed,
         }
     }
 }
@@ -2425,6 +2444,7 @@ impl Windows {
             let r = w.viewed(scale).window;
             w.desktop == desktop
                 && !w.message
+                && !w.cloaked
                 && w.style & WS_VISIBLE != 0
                 && x >= r.left
                 && x < r.right
@@ -2537,7 +2557,7 @@ impl Windows {
                 .level(parent)
                 .filter_map(|(slot, w)| {
                     let usable = parent == 0 || w.style & WS_DISABLED == 0;
-                    let there = w.style & WS_VISIBLE != 0 && usable;
+                    let there = w.style & WS_VISIBLE != 0 && usable && !w.frame.cloaked;
                     // 文档「WindowFromPoint」：先在输入坐标里比较半开区间，不能把右边缘的半点先舍入。
                     let hit = there
                         && inside(&area(w).in_scale(w.scale(), scale))
@@ -3863,6 +3883,7 @@ mod tests {
             shape: None,
             parts: 0,
             affinity: 0,
+            frame: Default::default(),
             scroll: None,
             dpi_context: 0,
             follows_process: false,
@@ -5021,5 +5042,32 @@ mod tests {
         assert_eq!(within(&info, 1, 5000), (136, 1100));
         assert_eq!(within(&[0; 10], 200, 150), (0, 0));
         assert_eq!(within(&[0, 0, 0, 0, 0, 0, 300, -5, 200, -9], 250, 250), (300, 0));
+    }
+
+    /// 真 Windows 的 twenty/defshow.c
+    #[test]
+    fn y_says_how_to_show() {
+        const OVERLAPPED: u32 = 0x10cf_0000;
+        let way = |x, y| show_at_creation(OVERLAPPED, x, y);
+        for (y, command) in [
+            (0, 0),
+            (3, 3),
+            (7, 7),
+            (9, 9),
+            (10, 10),
+            (11, 0),
+            (50, 0),
+            (-1, 0),
+            (0x10005, 5),
+            (USE_DEFAULT, 5),
+            (0x8000, 5),
+        ] {
+            assert_eq!(way(USE_DEFAULT, y), command, "{y}");
+            assert_eq!(way(0x8000, y), command, "{y}");
+            assert_eq!(way(10, y), SW_SHOW, "{y}");
+        }
+        for kind in [WS_POPUP, WS_CHILD] {
+            assert_eq!(show_at_creation(kind | WS_VISIBLE, USE_DEFAULT, 0), SW_SHOW);
+        }
     }
 }

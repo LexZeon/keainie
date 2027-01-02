@@ -123,6 +123,12 @@ impl Startup {
         Startup { title: image.to_string(), desktop: r"winsta0\default".to_string(), ..Startup::default() }
     }
 
+    /// 标志里说了显示方式照给的（STARTF_USESHOWWINDOW，文档「STARTUPINFOW structure」）
+    pub fn told_show(&self) -> Option<u32> {
+        const STARTF_USESHOWWINDOW: u32 = 1;
+        (self.numbers[7] & STARTF_USESHOWWINDOW != 0).then_some(self.numbers[8] & 0xffff)
+    }
+
     /// 标志里说了三个标准句柄照给的（STARTF_USESTDHANDLES，文档「STARTUPINFOW structure」）
     pub fn told_standard_handles(&self) -> bool {
         const STARTF_USESTDHANDLES: u32 = 0x100;
@@ -270,12 +276,14 @@ pub fn windows_path_in(path: &str, drive_c: Option<&str>) -> Option<String> {
 /// 规则见文档「Parsing C command-line arguments」「CommandLineToArgvW」：有空白或者是空的要加引号；
 /// 反斜杠只有后面紧跟引号时才要写成两个。第一个（程序自己的名字）拆的时候不认反斜杠，所以只加引号；
 /// 它里面不能有引号，Windows 的文件名本来也不许。
+///
+/// 和用户双击一样写（真机的 twenty/launchline.c）：程序自己的名字不管有没有空格都加引号，没有参数的后面也有一个空格。
+/// 有的程序拿自己路径的长度加 2 去找参数从哪开始，没有引号就越界。
 pub fn command_line(program: &str, arguments: &[String]) -> String {
-    let mut line = match program {
-        "" => "\"\"".to_string(),
-        p if p.contains([' ', '\t']) => format!("\"{p}\""),
-        p => p.to_string(),
-    };
+    let mut line = format!("\"{program}\"");
+    if arguments.is_empty() {
+        line.push(' ');
+    }
     for argument in arguments {
         line.push(' ');
         if !argument.is_empty() && !argument.contains([' ', '\t', '\n', '\u{b}', '"']) {

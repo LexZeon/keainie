@@ -1,0 +1,16 @@
+From: Keainie contributors
+Subject: [PATCH] dcomp：说清是哪个对象没有程序要的接口
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dcomp/winrt.c
++++ b/dlls/dcomp/winrt.c
+@@ -158,7 +158,7 @@
+     if (!out) return E_POINTER;
+     if (!(*out = find(o,id)))
+     {
+-        WARN("object %p has no %s.\n",o,debugstr_guid(id));
++        WARN("%s has no %s.\n",debugstr_w(o->name),debugstr_guid(id));
+         return E_NOINTERFACE;
+     }
+     retain(o);

@@ -731,6 +731,17 @@ impl Shared {
         let byte = (1i64 << 42) + (i64::from(vk) << 4) + i64::from(modifiers & 15);
         ofd(self.raw(), byte, if take { libc::F_WRLCK } else { libc::F_UNLCK }, false).is_ok()
     }
+    /// 别的进程登记着这组键（自己登记的不算）
+    pub(crate) fn hotkey_elsewhere(&self, vk: u32, modifiers: u32) -> bool {
+        let byte = (1i64 << 42) + (i64::from(vk) << 4) + i64::from(modifiers & 15);
+        // 安全：flock 是自己的内存，全填 0 再设要的几项；fd 是打开的
+        unsafe {
+            let mut range: libc::flock = std::mem::zeroed();
+            (range.l_type, range.l_whence) = (libc::F_WRLCK, libc::SEEK_SET as libc::c_short);
+            (range.l_start, range.l_len) = (byte, 1);
+            libc::fcntl(self.raw(), libc::F_OFD_GETLK, &mut range) == 0 && range.l_type != libc::F_UNLCK
+        }
+    }
 
     fn word(&self, at: usize) -> &AtomicU64 {
         debug_assert!(at.is_multiple_of(8) && at + 8 <= SIZE);

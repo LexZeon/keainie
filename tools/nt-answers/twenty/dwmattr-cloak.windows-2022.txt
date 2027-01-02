@@ -1,0 +1,22 @@
+  message 31f 1
+  message 31f 1
+  message 31f 1
+plain: get 00000000 cloaked 0 visible 1 at point something active it foreground it listed 1
+set 00000000
+at once: get 00000000 cloaked 1 visible 1 at point other active it foreground it listed 1
+cloaked: get 00000000 cloaked 1 visible 1 at point other active it foreground it listed 1
+left: get 00000000 cloaked 1 visible 1 at point other active other foreground other listed 1
+activated: get 00000000 cloaked 1 visible 1 at point other active it foreground it listed 1
+child get 00000000 5
+hidden: get 00000000 cloaked 1 visible 0 at point other active other foreground other listed 1
+shown: get 00000000 cloaked 1 visible 1 at point other active it foreground it listed 1
+minimized: get 00000000 cloaked 1 visible 1 at point something active other foreground other listed 1
+restored: get 00000000 cloaked 1 visible 1 at point other active it foreground it listed 1
+set 00000000
+uncloaked: get 00000000 cloaked 0 visible 1 at point something active it foreground it listed 1
+hidden window cloaked: get 00000000 cloaked 1 visible 0 at point something active none foreground someone listed 1
+  shown: get 00000000 cloaked 1 visible 1 at point something active it foreground it listed 1
+  message 31f 1
+owner cloaked: get 00000000 cloaked 1 visible 1 at point other active none foreground someone listed 1
+  the owned: get 00000000 cloaked 1 visible 1 at point other active it foreground it listed 1
+its own pixels 1ec80a

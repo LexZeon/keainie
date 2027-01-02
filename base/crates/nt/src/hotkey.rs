@@ -110,19 +110,27 @@ impl Hotkeys {
         if self.0.is_empty() {
             return Hit::None;
         }
-        // 键自己是修饰键的也算进去：Ctrl 单按，对上的是登记成 MOD_CONTROL 加 VK_CONTROL 的（`Window/hk_modifier`）
-        let on = |which: u8, bit: u32| if down(which) { bit } else { 0 };
-        let modifiers = on(VK_MENU, MOD_ALT)
-            | on(VK_CONTROL, MOD_CONTROL)
-            | on(VK_SHIFT, MOD_SHIFT)
-            | on(VK_LWIN, MOD_WIN)
-            | on(VK_RWIN, MOD_WIN);
-        match self.0.iter().find(|h| h.vk == u32::from(vk) && h.keys() == modifiers) {
+        self.registered(vk.into(), modifiers_held(down), held)
+    }
+
+    /// `vk` 和修饰键 `modifiers` 这一组登记着没有
+    pub fn registered(&self, vk: u32, modifiers: u32, held: bool) -> Hit {
+        match self.0.iter().find(|h| h.vk == vk && h.keys() == modifiers) {
             None => Hit::None,
             Some(h) if held && h.modifiers & MOD_NOREPEAT != 0 => Hit::Quiet,
             Some(h) => Hit::Fire(*h),
         }
     }
+}
+
+/// 此刻按着哪些修饰键。键自己是修饰键的也算进去：Ctrl 单按，对上的是登记成 MOD_CONTROL 加 VK_CONTROL 的（`Window/hk_modifier`）
+pub fn modifiers_held(down: impl Fn(u8) -> bool) -> u32 {
+    let on = |which: u8, bit: u32| if down(which) { bit } else { 0 };
+    on(VK_MENU, MOD_ALT)
+        | on(VK_CONTROL, MOD_CONTROL)
+        | on(VK_SHIFT, MOD_SHIFT)
+        | on(VK_LWIN, MOD_WIN)
+        | on(VK_RWIN, MOD_WIN)
 }
 
 #[cfg(test)]

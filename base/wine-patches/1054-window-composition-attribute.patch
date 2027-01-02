@@ -1,0 +1,188 @@
+From: Keainie contributors
+Subject: [PATCH] user32：SetWindowCompositionAttribute、GetWindowCompositionAttribute 照真机答
+
+以前一直答「没做」，WinUI 3 的云母底因此设不上。它和 DwmSetWindowAttribute 记的是同一份东西、只是号不同，
+答案在 tools/nt-answers/twenty/wca.c。底色花样（背后模糊）只答成、还没画。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/user32/user32.spec
++++ b/dlls/user32/user32.spec
+@@ -697,7 +697,7 @@
+ # @ stub GetWinStationInfo
+ @ stdcall GetWindow(long long)
+ @ stdcall GetWindowBand(long ptr)
+-# @ stub GetWindowCompositionAttribute
++@ stdcall GetWindowCompositionAttribute(ptr ptr)
+ # @ stub GetWindowCompositionInfo
+ @ stdcall GetWindowContextHelpId(long) NtUserGetWindowContextHelpId
+ @ stdcall GetWindowDC(long) NtUserGetWindowDC
+--- a/dlls/user32/win.c
++++ b/dlls/user32/win.c
+@@ -1635,14 +1635,164 @@
+     return NtUserCallHwndParam( hwnd, affinity, NtUserCallHwndParam_SetDisplayAffinity );
+ }
+ 
++/* The window remembers the same things whether they are told here or by DwmSetWindowAttribute, only the numbers
++ * differ. Which numbers there are, how much data they take and what is an error is what Windows Server 2022 answers
++ * (the 27th and later are of Windows 11). */
++struct composition_attribute
++{
++    DWORD id;
++    void *data;
++    SIZE_T size;
++};
++
++static const struct composition_rule
++{
++    BYTE size;    /* at least */
++    BYTE set;     /* 0: not for setting, 1: fine, or an error */
++    BYTE get;     /* 1: can be asked for */
++    BYTE frame;   /* the attribute of DwmSetWindowAttribute, or a number of our own with the high bit set */
++} composition_rules[] =
++{
++    [1]  = { 4, 0, 1, 1 },                      /* is the frame drawn by the system */
++    [2]  = { 4, 1, 0, 2 },                      /* who draws the frame */
++    [3]  = { 4, 1 }, [4] = { 4, 1 },
++    [5]  = { 16, 0, 1, 5 },                     /* where the buttons of the caption are */
++    [6]  = { 4, 1 }, [7] = { 4, 1 },
++    [8]  = { 16, ERROR_ACCESS_DENIED, 1, 9 },   /* the visible frame */
++    [9]  = { 4, 1, 0, 10 },                     /* has a thumbnail of its own */
++    [10] = { 4, 1 }, [11] = { 4, 1 },
++    [12] = { 20, 0, 1 },
++    [13] = { 4, 1 }, [14] = { 4, 0 }, [15] = { 4, 1 }, [16] = { 4, 1 },
++    [17] = { 4, 1, 0, 13 },                     /* cloak */
++    [18] = { 4, 0, 1, 14 },                     /* is it cloaked */
++    [19] = { 16, 1 },                           /* accent: what is behind the window */
++    [20] = { 4, 1, 1, 15 },                     /* keep the thumbnail as it is */
++    [21] = { 4, 0, 1 },                         /* has it ever been on the screen */
++    [22] = { 8, 1 },
++    [23] = { 4, ERROR_ACCESS_DENIED, 1 },
++    [24] = { 4, 1, 1, 0x80 }, [25] = { 4, 1, 1, 0x81 },
++    [26] = { 4, 1, 1, 20 },                     /* dark caption */
++};
++
++static const struct composition_rule *composition_rule(HWND hwnd, const struct composition_attribute *what,
++                                                       struct composition_attribute *copy)
++{
++    HWND top = NtUserGetAncestor(hwnd, GA_ROOT);
++
++    if (!top || top != hwnd || hwnd == GetDesktopWindow())
++    {
++        SetLastError(ERROR_INVALID_HANDLE);
++        return NULL;
++    }
++    __TRY
++    {
++        *copy = *what;
++    }
++    __EXCEPT_PAGE_FAULT
++    {
++        SetLastError(ERROR_NOACCESS);
++        return NULL;
++    }
++    __ENDTRY
++    if (copy->id >= ARRAY_SIZE(composition_rules) || !composition_rules[copy->id].size)
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return NULL;
++    }
++    if (copy->size < composition_rules[copy->id].size)
++    {
++        SetLastError(ERROR_INSUFFICIENT_BUFFER);
++        return NULL;
++    }
++    return &composition_rules[copy->id];
++}
++
+ /**********************************************************************
+  *              SetWindowCompositionAttribute (USER32.@)
+  */
+ BOOL WINAPI SetWindowCompositionAttribute(HWND hwnd, void *data)
+ {
+-    FIXME("(%p, %p): stub\n", hwnd, data);
+-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
++    const struct composition_rule *rule;
++    struct composition_attribute what;
++    DWORD value, error;
++
++    TRACE("(%p, %p)\n", hwnd, data);
++
++    if (!(rule = composition_rule(hwnd, data, &what))) return FALSE;
++    if (rule->set != 1)
++    {
++        SetLastError(rule->set ? rule->set : ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    __TRY
++    {
++        value = *(const volatile DWORD *)what.data;
++    }
++    __EXCEPT_PAGE_FAULT
++    {
++        SetLastError(ERROR_NOACCESS);
++        return FALSE;
++    }
++    __ENDTRY
++    if (what.id == 19 && value) FIXME("accent %lu: what is behind the window is not drawn\n", value);
++    if (!rule->frame) return TRUE;
++    /* who draws the frame is a number, everything else is yes or no */
++    value = what.id == 2 ? min(value, 0xff) : !!value;
++    if (!(error = NtUserCallHwndParam(hwnd, rule->frame | value << 8, NtUserCallHwndParam_SetFrame))) return TRUE;
++    SetLastError(error);
+     return FALSE;
++}
++
++/***********************************************************************
++ *              GetWindowCompositionAttribute (USER32.@)
++ */
++BOOL WINAPI GetWindowCompositionAttribute(HWND hwnd, void *data)
++{
++    static HRESULT (WINAPI *ask)(HWND, DWORD, void *, DWORD);
++    const struct composition_rule *rule;
++    struct composition_attribute what;
++    DWORD answer[5] = {0};
++    HMODULE dwmapi;
++
++    TRACE("(%p, %p)\n", hwnd, data);
++
++    if (!(rule = composition_rule(hwnd, data, &what))) return FALSE;
++    if (!rule->get)
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    switch (what.id)
++    {
++    case 5:
++    case 8:
++        if (!ask && (dwmapi = LoadLibraryW(L"dwmapi.dll"))) ask = (void *)GetProcAddress(dwmapi, "DwmGetWindowAttribute");
++        if (!ask || ask(hwnd, rule->frame, answer, sizeof(RECT)))
++        {
++            SetLastError(ERROR_INVALID_PARAMETER);
++            return FALSE;
++        }
++        break;
++    case 21:
++        answer[0] = 1;
++        break;
++    default:
++        if (rule->frame) answer[0] = NtUserCallHwndParam(hwnd, rule->frame, NtUserCallHwndParam_GetFrame);
++        break;
++    }
++    __TRY
++    {
++        /* the first number of the 12th is for the program to fill in */
++        if (what.id == 12) memcpy((DWORD *)what.data + 1, answer + 1, rule->size - sizeof(DWORD));
++        else memcpy(what.data, answer, rule->size);
++    }
++    __EXCEPT_PAGE_FAULT
++    {
++        SetLastError(ERROR_NOACCESS);
++        return FALSE;
++    }
++    __ENDTRY
++    return TRUE;
+ }
+ 
+ /**********************************************************************

@@ -1,0 +1,17 @@
+open 0
+many 1 in order 1
+Segoe UI: [Segoe UI (TrueType)]
+Arial: [Arial (TrueType)]
+Times New Roman: [Times New Roman (TrueType)]
+Courier New: [Courier New (TrueType)]
+Tahoma: [Tahoma (TrueType)]
+Verdana: [Verdana (TrueType)]
+Calibri: [Calibri (TrueType)]
+Consolas: [Consolas (TrueType)]
+Microsoft YaHei: [Microsoft YaHei & Microsoft YaHei UI (TrueType)]
+Georgia: [Georgia (TrueType)]
+Trebuchet MS: [Trebuchet MS (TrueType)]
+Cambria: [Cambria & Cambria Math (TrueType)]
+Comic Sans MS: [Comic Sans MS (TrueType)]
+Lucida Console: [Lucida Console (TrueType)]
+Microsoft Sans Serif: [Microsoft Sans Serif (TrueType)]

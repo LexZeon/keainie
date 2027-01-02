@@ -1,0 +1,26 @@
+LINE/start /d "%~dp0" /wait prog.exe a 1 [prog.exe  a] title=[<d>\prog.exe] flags=0 show=1 cwd=<d>
+LINE/start /d "%~dp0." /wait prog.exe 1 [prog.exe ] title=[<d>\prog.exe] flags=0 show=1 cwd=<d>
+LINE/start /d"%~dp0" /wait prog.exe 1 [prog.exe ] title=[<d>\prog.exe] flags=0 show=1 cwd=<d>
+LINE/start /D %~dp0 /wait prog.exe 1 [prog.exe ] title=[<d>\prog.exe] flags=0 show=1 cwd=<d>
+LINE/start "t" /d "%~dp0sub" /wait ..\prog.exe 1 ["<d>\prog.exe" ] title=[t] flags=1 show=1 cwd=<d>\sub
+LINE/start "" /d "%~dp0sub dir\" /wait "%~dp0pro g.exe" /x "y z\" 1 ["<d>\pro g.exe"  /x "y z\"] title=[] flags=0 show=1 cwd=<d>\sub dir
+LINE/start "" /wait/b prog.exe a 1 [prog.exe  a] title=[] flags=0 show=1 cwd=<d>
+LINE/start "a"/wait prog.exe 1 [prog.exe ] title=[a] flags=0 show=1 cwd=<d>
+LINE/start /wait "" prog.exe a 1 [prog.exe  a] title=[] flags=0 show=1 cwd=<d>
+LINE/start /wait "prog.exe" a 1 
+LINE/start "" /wait prog.exe/x 1 
+LINE/start "" /wait prog.exe "a\" b 1 [prog.exe  "a\" b] title=[] flags=0 show=1 cwd=<d>
+LINE/start "" /wait /min "pro g.exe" "a b" 1 ["pro g.exe"  "a b"] title=[] flags=1 show=7 cwd=<d>
+LINE/start "" /wait /b /low prog.exe 1 [prog.exe ] title=[] flags=0 show=1 cwd=<d>
+LINE/start "" /wait prog.exe a>nul 1 [prog.exe  a] title=[] flags=0 show=1 cwd=<d>
+LINE/start "" /wait prog.exe ^&x 1 [prog.exe  &x] title=[] flags=0 show=1 cwd=<d>
+LINE/start "" /wait /d %~dp0 prog a 1 [prog  a] title=[] flags=0 show=1 cwd=<d>
+LINE/start "one two" /wait /max "%~dp0pro g" 1 2 1 ["<d>\pro g"  1 2] title=[one two] flags=1 show=3 cwd=<d>
+LINE/start "" /i /wait prog.exe 1 [prog.exe ] title=[] flags=0 show=1 cwd=<d>
+LINE/start "" /wait /belownormal prog.exe z 1 [prog.exe  z] title=[] flags=0 show=1 cwd=<d>
+LINE/start "" "/wait" prog.exe q 1 
+The system cannot execute the specified program.
+LINE/start "" /wait /d "" prog.exe 1 
+The current directory is invalid.
+LINE/start "" /wait /d nosuchdir prog.exe 1 
+LINE/start "" /wait %~dp0sub\..\prog.exe k 1 [<d>\sub\..\prog.exe  k] title=[] flags=0 show=1 cwd=<d>

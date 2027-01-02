@@ -2638,3 +2638,90 @@ twenty/msgbuf.c	twenty/msgbuf-caption.windows-2025.txt	50	-luser32	caption
 twenty/msgbuf.c	twenty/msgbuf-caption.windows-2025.txt	50	-m32 -luser32	caption
 twenty/msgbuf.c	twenty/msgbuf-data.windows-2025.txt	50	-luser32	data
 twenty/msgbuf.c	twenty/msgbuf-data.windows-2025.txt	50	-m32 -luser32	data
+twenty/defshow.c	twenty/defshow-ways.windows-2022.txt	125	-luser32	ways
+twenty/defshow.c	twenty/defshow-ways.windows-2022.txt	125	-m32 -luser32	ways
+twenty/defshow.c	twenty/defshow-first.windows-2022.txt	100	-luser32	first
+twenty/defshow.c	twenty/defshow-first.windows-2022.txt	100	-m32 -luser32	first
+twenty/defshow.c	twenty/defshow-asked.windows-2022.txt	195	-luser32	asked
+twenty/defshow.c	twenty/defshow-asked.windows-2022.txt	195	-m32 -luser32	asked
+twenty/dwmrest.c	twenty/dwmrest-contact.windows-2025.txt	37	-luser32 -lgdi32	contact
+twenty/dwmrest.c	twenty/dwmrest-contact.windows-2025.txt	37	-m32 -luser32 -lgdi32	contact
+twenty/dwmrest.c	twenty/dwmrest-owned.windows-2025.txt	26	-luser32 -lgdi32	owned
+twenty/dwmrest.c	twenty/dwmrest-owned.windows-2025.txt	26	-m32 -luser32 -lgdi32	owned
+twenty/dwmrest.c	twenty/dwmrest-old.windows-2025.txt	35	-luser32 -lgdi32	old
+twenty/dwmrest.c	twenty/dwmrest-old.windows-2025.txt	35	-m32 -luser32 -lgdi32	old
+twenty/dwmrest.c	twenty/dwmrest-iconic.windows-2025.txt	38	-luser32 -lgdi32	iconic
+twenty/dwmrest.c	twenty/dwmrest-iconic.windows-2025.txt	38	-m32 -luser32 -lgdi32	iconic
+twenty/dwmattr.c	twenty/dwmattr-sizes.windows-2022.txt	42	-luser32 -lgdi32	sizes
+twenty/dwmattr.c	twenty/dwmattr-sizes.windows-2022.txt	42	-m32 -luser32 -lgdi32	sizes
+twenty/dwmattr.c	twenty/dwmattr-gets.windows-2022.txt	41	-luser32 -lgdi32	gets
+twenty/dwmattr.c	twenty/dwmattr-gets.windows-2022.txt	41	-m32 -luser32 -lgdi32	gets
+twenty/dwmattr.c	twenty/dwmattr-values.windows-2022.txt	16	-luser32 -lgdi32	values
+twenty/dwmattr.c	twenty/dwmattr-values.windows-2022.txt	16	-m32 -luser32 -lgdi32	values
+twenty/dwmattr.c	twenty/dwmattr-windows.windows-2022.txt	13	-luser32 -lgdi32	windows
+twenty/dwmattr.c	twenty/dwmattr-windows.windows-2022.txt	13	-m32 -luser32 -lgdi32	windows
+twenty/dwmattr.c	twenty/dwmattr-buttons.windows-2022.txt	6	-luser32 -lgdi32	buttons
+twenty/dwmattr.c	twenty/dwmattr-buttons.windows-2022.txt	6	-m32 -luser32 -lgdi32	buttons
+twenty/dwmattr.c	twenty/dwmattr-cloak.windows-2022.txt	18	-luser32 -lgdi32	cloak
+twenty/dwmattr.c	twenty/dwmattr-cloak.windows-2022.txt	18	-m32 -luser32 -lgdi32	cloak
+twenty/dwmattr.c	twenty/dwmattr-cloak2.windows-2022.txt	21	-luser32 -lgdi32	cloak2
+twenty/dwmattr.c	twenty/dwmattr-cloak2.windows-2022.txt	21	-m32 -luser32 -lgdi32	cloak2
+twenty/dwmattr.c	twenty/dwmattr-iconic2.windows-2022.txt	4	-luser32 -lgdi32	iconic2
+twenty/dwmattr.c	twenty/dwmattr-iconic2.windows-2022.txt	4	-m32 -luser32 -lgdi32	iconic2
+twenty/wca.c	twenty/wca-set.windows-2022.txt	33	-luser32	set
+twenty/wca.c	twenty/wca-set.windows-2022.txt	33	-m32 -luser32	set
+twenty/wca.c	twenty/wca-get.windows-2022.txt	33	-luser32	get
+twenty/wca.c	twenty/wca-get.windows-2022.txt	33	-m32 -luser32	get
+twenty/wca.c	twenty/wca-accent.windows-2022.txt	14	-luser32	accent
+twenty/wca.c	twenty/wca-accent.windows-2022.txt	14	-m32 -luser32	accent
+twenty/wca.c	twenty/wca-windows.windows-2022.txt	8	-luser32	windows
+twenty/wca.c	twenty/wca-windows.windows-2022.txt	8	-m32 -luser32	windows
+twenty/wca.c	twenty/wca-cross.windows-2022.txt	22	-luser32	cross
+twenty/wca.c	twenty/wca-cross.windows-2022.txt	22	-m32 -luser32	cross
+twenty/hookowner.c	twenty/hookowner-a.windows-2025.txt	7	-luser32	a
+twenty/hookowner.c	twenty/hookowner-a.windows-2025.txt	7	-m32 -luser32	a
+twenty/createshow.c	twenty/createshow-create.windows-2025.txt	523	-luser32	create
+twenty/createshow.c	twenty/createshow-create.windows-2025.txt	523	-m32 -luser32	create
+twenty/createshow.c	twenty/createshow-hidden.windows-2025.txt	46	-luser32	hidden
+twenty/createshow.c	twenty/createshow-hidden.windows-2025.txt	46	-m32 -luser32	hidden
+twenty/createshow.c	twenty/createshow-focus.windows-2025.txt	115	-luser32	focus
+twenty/createshow.c	twenty/createshow-focus.windows-2025.txt	115	-m32 -luser32	focus
+twenty/bmpdc.cpp	twenty/bmpdc-see.windows-2025.txt	36	-lgdiplus -lgdi32 -luser32	see
+twenty/bmpdc.cpp	twenty/bmpdc-see.windows-2025.txt	36	-m32 -lgdiplus -lgdi32 -luser32	see
+twenty/bmpdc.cpp	twenty/bmpdc-draw.windows-2025.txt	32	-lgdiplus -lgdi32 -luser32	draw
+twenty/bmpdc.cpp	twenty/bmpdc-draw.windows-2025.txt	32	-m32 -lgdiplus -lgdi32 -luser32	draw
+twenty/bmpdc.cpp	twenty/bmpdc-clip.windows-2025.txt	32	-lgdiplus -lgdi32 -luser32	clip
+twenty/bmpdc.cpp	twenty/bmpdc-clip.windows-2025.txt	32	-m32 -lgdiplus -lgdi32 -luser32	clip
+twenty/bmpdc.cpp	twenty/bmpdc-textn.windows-2025.txt	32	-lgdiplus -lgdi32 -luser32	textn
+twenty/bmpdc.cpp	twenty/bmpdc-textn.windows-2025.txt	32	-m32 -lgdiplus -lgdi32 -luser32	textn
+twenty/bmpdc.cpp	twenty/bmpdc-textc.windows-2025.txt	34	-lgdiplus -lgdi32 -luser32	textc
+twenty/bmpdc.cpp	twenty/bmpdc-textc.windows-2025.txt	34	-m32 -lgdiplus -lgdi32 -luser32	textc
+twenty/shstr.c	twenty/shstr-have.windows-2025.txt	102	-luser32	have
+twenty/shstr.c	twenty/shstr-have.windows-2025.txt	102	-m32 -luser32	have
+twenty/col.c	twenty/col-a.windows-2022.txt	66	-luser32 -ladvapi32	a
+twenty/col.c	twenty/col-a.windows-2022.txt	66	-m32 -luser32 -ladvapi32	a
+twenty/launchline.c	twenty/launchline-a.windows-2025.txt	29	-lole32 -lshell32 -luuid -luser32	a
+twenty/launchline.c	twenty/launchline-a.windows-2025.txt	29	-m32 -lole32 -lshell32 -luuid -luser32	a
+twenty/cmdrun.c	twenty/cmdrun-typed.windows-2025.txt	46	-lole32 -lshell32 -luuid -luser32	typed
+twenty/cmdrun.c	twenty/cmdrun-start.windows-2025.txt	17	-lole32 -lshell32 -luuid -luser32	start
+twenty/cmdstart.c	twenty/cmdstart-start.windows-2025.txt	24	-lole32 -lshell32 -luuid -luser32	start
+twenty/cmdstart.c	twenty/cmdstart-std.windows-2025.txt	16	-lole32 -lshell32 -luuid -luser32	std
+twenty/atsign.c	twenty/atsign-a.windows-2025.txt	41	-luser32	a
+twenty/fontfirst.c	twenty/fontfirst-a.windows-2025.txt	15	-ladvapi32 -luser32	a
+twenty/fontfirst.c	twenty/fontfirst-a.windows-2025.txt	15	-m32 -ladvapi32 -luser32	a
+twenty/onehan.cpp	twenty/onehan-a.windows-2025.txt	120	-lgdiplus -lgdi32 -luser32	a
+twenty/onehan.cpp	twenty/onehan-a.windows-2025.txt	120	-m32 -lgdiplus -lgdi32 -luser32	a
+twenty/usualkeys.c	twenty/usualkeys-keys.windows-2025.txt	158	-ladvapi32	keys
+twenty/usualkeys.c	small32/usualkeys-keys.windows-2025.txt	151	-m32 -ladvapi32	keys
+twenty/usualkeys.c	twenty/usualkeys-values.windows-2025.txt	243	-ladvapi32	values
+twenty/usualkeys.c	small32/usualkeys-values.windows-2025.txt	233	-m32 -ladvapi32	values
+two/fore.c	two/fore-hot1.windows-2025.txt	8	-luser32	hot1
+two/fore.c	two/fore-hot2.windows-2025.txt	4	-luser32	hot2
+two/fore.c	two/fore-hot3.windows-2025.txt	5	-luser32	hot3
+two/fore.c	two/fore-hot4.windows-2025.txt	6	-luser32	hot4
+two/fore.c	two/fore-hot5.windows-2025.txt	5	-luser32	hot5
+two/fore.c	two/fore-hot6.windows-2025.txt	6	-luser32	hot6
+two/fore.c	two/fore-hot7.windows-2025.txt	6	-luser32	hot7
+two/fore.c	two/fore-hot8.windows-2025.txt	5	-luser32	hot8
+two/fore.c	two/fore-hot9.windows-2025.txt	11	-luser32	hot9
+two/fore.c	two/fore-hot10.windows-2025.txt	5	-luser32	hot10

@@ -515,7 +515,8 @@ static NSString *marked(NSString *agent,unsigned slot) {
 }
 - (void)applyScheme {
     NSAppearanceName name=self.jar.scheme==2?NSAppearanceNameDarkAqua:self.jar.scheme==1?NSAppearanceNameAqua:nil;
-    self.page.appearance=name?[NSAppearance appearanceNamed:name]:nil;
+    // 没说过的跟着系统，不跟着窗口的标题栏（程序能单独说标题栏用深色）
+    self.page.appearance=name?[NSAppearance appearanceNamed:name]:NSApp.effectiveAppearance;
 }
 - (void)ask:(unsigned)op value:(unsigned)value url:(NSString *)url decide:(Decision)block {
     unsigned t=++_serial;
@@ -1269,7 +1270,8 @@ static NSData *movePolicy(NSData *body,NSMutableArray<NSArray<NSString *> *> *he
     reply(nil,@"denied");
 }
 - (void)observeValueForKeyPath:(NSString *)path ofObject:(id)obj change:(NSDictionary *)change context:(void *)ctx {
-    if (obj==self.page && [path isEqual:@"title"])
+    if (obj==NSApp) [self applyScheme];
+    else if (obj==self.page && [path isEqual:@"title"])
         [self push:Titled tag:0 value:0 fields:@[self.page.title ?: @""]];
 }
 - (void)cancelRequests {
@@ -1291,6 +1293,7 @@ static NSData *movePolicy(NSData *body,NSMutableArray<NSArray<NSString *> *> *he
 }
 - (void)close {
     [self.page removeObserver:self forKeyPath:@"title"];
+    [NSApp removeObserver:self forKeyPath:@"effectiveAppearance"];
     self.closed=YES;
     [self cancelRequests];
     [self.events removeAllObjects];
@@ -1466,6 +1469,7 @@ static KWeb *openView(NSView *parent,NSString *folder,uint64_t tid,int scale,uns
     stores[key]=s.jar;
     // WKWebView.title 支持 KVO，文档加载完了还会改。关闭前先撤观察。
     [s.page addObserver:s forKeyPath:@"title" options:0 context:NULL];
+    [NSApp addObserver:s forKeyPath:@"effectiveAppearance" options:0 context:NULL];
     s.page.inspectable=YES;
     s.page.navigationDelegate=s; s.page.UIDelegate=s;
     s.page.autoresizingMask=NSViewMinYMargin;

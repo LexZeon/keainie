@@ -19,7 +19,7 @@ use std::sync::PoisonError;
 /// 给那边的线程放一件换前台的事：不是真有的系统调用，程序按号叫不到
 pub(crate) const NAME: &str = "KeainieFrontEvent";
 /// 哪一件：[`COMES`]、[`GOES`] 的后面是那边的窗口、另一条线程，[`STAYS`] 的只有窗口；[`TYPED`] 的是消息、wParam、lParam、哪个键，
-/// [`TOUCHED`] 的没有
+/// [`TOUCHED`] 的没有，[`HOTKEY`] 的是键、修饰键、本来就按着没有、哪个进程按的
 pub(super) const SHAPE: &[Kind] = &[Kind::Value; 5];
 const GOES: u64 = 0;
 const COMES: u64 = 1;
@@ -28,6 +28,8 @@ const TYPED: u64 = 2;
 const STAYS: u64 = 3;
 /// 用户按了一下键，马上交过来：停环境时答应过的要重新问（ADR 0320）
 const TOUCHED: u64 = 4;
+/// 这边按了一组键，是那边登记的快捷键：登记着的答 1
+const HOTKEY: u64 = 5;
 
 fn parcel(values: [u64; 5]) -> Parcel {
     Parcel { arguments: values.map(Argument::Value).to_vec(), ..Parcel::default() }
@@ -155,6 +157,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// 这边按了 `vk` 和 `modifiers`，别的进程登记着这组快捷键：交给它，交到了答 true
+    pub(super) fn hotkey_abroad(&self, vk: u8, modifiers: u32, held: bool) -> bool {
+        let taken = crate::shared::already_open().is_some_and(|t| t.hotkey_elsewhere(vk.into(), modifiers));
+        let Some(elsewhere) = self.elsewhere.get().filter(|_| taken) else { return false };
+        let me = base_nt::process::this_id();
+        let asked = parcel([HOTKEY, vk.into(), modifiers.into(), held.into(), me.into()]);
+        let told =
+            |process: u32| matches!(elsewhere.tell(process, NAME, &asked), Ok(Some(told)) if told.status == Status(1));
+        crate::peer::everyone().into_iter().skip(1).any(told)
+    }
+
     /// [`NAME`]：别的进程换了前台，和这边的一个窗口有关；或者在那边按了键，前台在这边
     pub(super) fn front_event(&self, a: &Arguments) -> Status {
         if !abroad::is_for_another() {
@@ -167,6 +180,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if a.get(0) == TOUCHED {
             self.touched.store(counter(), Ordering::Release);
             return Status(1);
+        }
+        if a.get(0) == HOTKEY {
+            return Status(self.hotkey_asked(a.get(1) as u32, a.get(2) as u32, a.get(3) != 0, a.get(4) as u32).into());
         }
         let (comes, hwnd, other) = (a.get(0) == COMES, a.get(1) as u32, a.get(2));
         let Some(thread) = self.windows.with(hwnd.into(), |w| w.thread) else { return Status(0) };

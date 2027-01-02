@@ -43,6 +43,8 @@ pub(super) extern "C" fn magnify(_: Id, _: Id, event: Id) {
 }
 
 unsafe extern "C" {
+    /// 标题栏用不用深色：1 用、0 不用、-1 跟着系统
+    pub(super) fn keainie_window_dark(window: super::Id, dark: i32);
     fn keainie_watch_appearance(tell: extern "C" fn(bool)) -> bool;
     fn keainie_open_link(text: Id) -> bool;
 }

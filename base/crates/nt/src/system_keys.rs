@@ -11,6 +11,7 @@
 use crate::info::Machine;
 use crate::registrar::{Data, Root, Step, REG_BINARY, REG_DWORD, REG_SZ};
 use crate::registry::view;
+use crate::usual_keys;
 use crate::zone::{Rule, Zone};
 
 /// 我们报的版本：和运行时的 ntdll 不看登记项时自己报的一样（10.0.19045，它有登记项就照登记项）
@@ -390,8 +391,11 @@ pub fn steps(facts: &Facts) -> Vec<Step> {
     let mut steps = Vec::new();
     for (root, under, table) in [
         (Root::LocalMachine, "", MACHINE),
+        (Root::LocalMachine, "", usual_keys::MACHINE_VALUES),
         (Root::LocalMachine, r"SOFTWARE\Classes\", crate::file_types::CLASSES),
+        (Root::LocalMachine, r"SOFTWARE\Classes\", usual_keys::CLASS_VALUES),
         (Root::CurrentUser, "", PERSON),
+        (Root::CurrentUser, "", usual_keys::PERSON_VALUES),
         (Root::LocalMachine, "", if facts.mono { crate::dotnet::KEYS } else { &[] }),
     ] {
         for (path, cells) in table {
@@ -412,6 +416,17 @@ pub fn steps(facts: &Facts) -> Vec<Step> {
                 steps.push(Step::Value { root, path: path.clone(), name: (*name).into(), data });
             }
         }
+    }
+    for (root, under, paths) in [
+        (Root::LocalMachine, "", usual_keys::MACHINE),
+        (Root::LocalMachine, r"SOFTWARE\Microsoft\Windows\CurrentVersion\", usual_keys::WINDOWS),
+        (Root::LocalMachine, r"SOFTWARE\Classes\", usual_keys::CLASSES),
+        (Root::CurrentUser, "", usual_keys::PERSON),
+        (Root::CurrentUser, r"Software\Microsoft\Windows\CurrentVersion\", usual_keys::PERSON_WINDOWS),
+    ] {
+        let key =
+            |path: &&str| Step::Key { root, path: parts(&format!("{under}{path}")), replace: false, default: None };
+        steps.extend(paths.iter().map(key));
     }
     // 一个逻辑处理器一把键（libuv 照数字一个个打开，数不够就出错）；`Identifier` 是环境变量里的那句去掉厂商
     let identifier = known.iter().find(|(name, _)| name == "{PROCESSOR_IDENTIFIER}").map_or("", |(_, value)| value);
@@ -597,7 +612,7 @@ pub const COUNTER_NAMES: [&str; 2] = [
 
 /// [`steps`] 这一版摆出来什么的记号：存着的种子按它（和 [`Facts`]）认是不是这一版做的，开门时不用把几千步摆一遍再算
 /// （1.7 毫秒）。表、转向的规矩改了，下面的 `the_print_is_the_one_of_this_version` 会说新的是多少
-pub const PRINT: u64 = 0x01d2_9d61_9071_9008;
+pub const PRINT: u64 = 0x38e4_26c7_bcbc_6fef;
 
 /// 存着的种子是照什么摆的：这台机器的（[`Facts`]）和这一版的（[`PRINT`]），哪样变了都不认
 pub fn print(facts: &Facts) -> String {

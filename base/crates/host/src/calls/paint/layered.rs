@@ -308,7 +308,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             alpha: f64::from(look.whole_alpha()) / 255.0,
             // WS_EX_TRANSPARENT 只有分层的窗口才点不到（`Glass/click_through`）
             // 还没说怎么透明的，有合成内容的地方点得到；别处是透明的像素，AppKit 自己让过去
-            passes: !layer.is_plain() && (ex_style & WS_EX_TRANSPARENT != 0 || layer.content_alpha() == 0),
+            passes: look.is_cloaked()
+                || !layer.is_plain() && (ex_style & WS_EX_TRANSPARENT != 0 || layer.content_alpha() == 0),
             solid: look.solid(),
             content: look.sees_through(),
         })

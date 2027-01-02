@@ -1,0 +1,509 @@
+From: Keainie contributors
+Subject: [PATCH] cmd：开程序的命令行、start、行首的 @ 照真机重写
+
+程序名原样交过去、没带参数时后面留一个空格；start 的标题、显示方式、/wait 的退出码；批处理里 @ 管到哪一条。
+答案在 tools/nt-answers/twenty/cmdrun.c、cmdstart.c、atsign.c。找不到程序时在控制台说一句，不弹框。
+
+License: LGPL-2.1-or-later
+---
+--- a/programs/cmd/builtins.c
++++ b/programs/cmd/builtins.c
+@@ -3349,6 +3349,8 @@
+     WCHAR *cmdline, *cmdline_params;
+     STARTUPINFOW st;
+     PROCESS_INFORMATION pi;
++
++    if (WCMD_start_program(args, &return_code)) return return_code;
+ 
+     GetSystemDirectoryW( file, MAX_PATH );
+     lstrcatW(file, L"\\start.exe");
+--- a/programs/cmd/wcmd.h
++++ b/programs/cmd/wcmd.h
+@@ -238,6 +238,7 @@
+ 
+ RETURN_CODE WCMD_call_batch(const WCHAR *, WCHAR *);
+ RETURN_CODE WCMD_call_command(WCHAR *command);
++BOOL WCMD_start_program(const WCHAR *args, RETURN_CODE *return_code);
+ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd);
+ 
+ BOOL WCMD_find_label(HANDLE h, const WCHAR*, LARGE_INTEGER *pos);
+--- a/programs/cmd/wcmdmain.c
++++ b/programs/cmd/wcmdmain.c
+@@ -1034,6 +1034,11 @@
+             len = GetCurrentDirectoryW(ARRAY_SIZE(thisVarContents), thisVarContents);
+         else if (CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE | SORT_STRINGSORT, thisVar, -1, L"RANDOM", -1) == CSTR_EQUAL)
+             len = wsprintfW(thisVarContents, L"%d", rand() % 32768);
++        else if (CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE | SORT_STRINGSORT, thisVar, -1, L"CMDCMDLINE", -1) == CSTR_EQUAL)
++        {
++            lstrcpynW(thisVarContents, GetCommandLineW(), ARRAY_SIZE(thisVarContents));
++            len = wcslen(thisVarContents);
++        }
+     }
+     /* Restore complex bit */
+     if (colonpos) colonpos[0] = L':';
+@@ -1790,12 +1795,44 @@
+         }
+ #undef WX_OPEN
+     }
++}
++
++/* End of the word that names the program, quotes included. A '/' ends it too when cut is set. */
++static const WCHAR *end_of_program_word(const WCHAR *p, const WCHAR *delims, BOOL cut)
++{
++    BOOL quoted = FALSE;
++
++    for (; *p && (quoted || (!wcschr(delims, *p) && !(cut && *p == L'/'))); p++)
++        if (*p == L'"') quoted = !quoted;
++    return p;
+ }
+ 
++/* What a program finds in its command line: the word that names it as it was typed, a blank,
++ * and everything behind that word as it was typed, blanks included.
++ */
++static WCHAR *child_command_line(const WCHAR *command, BOOL cut, const WCHAR **rest)
++{
++    const WCHAR *end;
++    WCHAR *line;
++    size_t len;
++
++    while (*command && wcschr(L" \t,;=", *command)) command++;
++    end = end_of_program_word(command, L" \t,;=(", cut);
++    len = end - command;
++    line = xalloc((wcslen(command) + 2) * sizeof(WCHAR));
++    memcpy(line, command, len * sizeof(WCHAR));
++    if (*end) line[len++] = L' ';
++    wcscpy(line + len, end);
++    *rest = end;
++    return line;
++}
++
+ /* Attempt to open a file at a known path. */
+-static RETURN_CODE spawn_external_full_path(const WCHAR *file, WCHAR *full_cmdline, HANDLE *handle, BOOL *cui_subsystem)
++static RETURN_CODE spawn_external_full_path(const WCHAR *file, const WCHAR *full_cmdline, BOOL cut, HANDLE *handle, BOOL *cui_subsystem)
+ {
+     STARTUPINFOW si = {.cb = sizeof(si)};
++    const WCHAR *args;
++    WCHAR *line;
+     DWORD console;
+     WCHAR exe_path[MAX_PATH];
+     PROCESS_INFORMATION pi;
+@@ -1809,9 +1846,13 @@
+     else
+         console = SHGetFileInfoW(exe_path, 0, &psfi, sizeof(psfi), SHGFI_EXETYPE);
+ 
++    line = child_command_line(full_cmdline, cut, &args);
+     init_msvcrt_io_block(&si);
+-    ret = CreateProcessW(file, full_cmdline, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
++    si.lpTitle = line;
++    si.wShowWindow = SW_SHOWNORMAL;
++    ret = CreateProcessW(file, line, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
+     free(si.lpReserved2);
++    free(line);
+ 
+     if (ret)
+     {
+@@ -1821,9 +1862,8 @@
+     else
+     {
+         SHELLEXECUTEINFOW sei = {.cbSize = sizeof(sei)};
+-        WCHAR *args;
+ 
+-        WCMD_parameter(full_cmdline, 1, &args, FALSE, TRUE);
++        while (*args && wcschr(L" \t,;=", *args)) args++;
+         /* FIXME: when the file extension is not registered,
+          * native cmd does popup a dialog box to register an app for this extension.
+          * Also, ShellExecuteW returns before the dialog box is closed.
+@@ -1851,13 +1891,13 @@
+     return NO_ERROR;
+ }
+ 
+-static RETURN_CODE run_external_full_path(const WCHAR *file, WCHAR *full_cmdline)
++static RETURN_CODE run_external_full_path(const WCHAR *file, const WCHAR *full_cmdline, BOOL cut)
+ {
+     HANDLE handle;
+     BOOL waitable;
+     DWORD exit_code;
+ 
+-    if (spawn_external_full_path(file, full_cmdline, &handle, &waitable) == NO_ERROR)
++    if (spawn_external_full_path(file, full_cmdline, cut, &handle, &waitable) == NO_ERROR)
+     {
+         if (context || waitable)
+             WaitForSingleObject(handle, INFINITE);
+@@ -1888,6 +1928,7 @@
+     BOOL has_path; /* if input has path part (ie cannot be a builtin command) */
+     BOOL has_extension; /* if extension was given to input */
+     BOOL is_command_file; /* when has_path is set, tells whether its a command file, or an external executable */
++    BOOL cut; /* the name found ends at a '/' that starts the arguments */
+     int cmd_index; /* potential index to builtin command */
+ };
+ 
+@@ -1900,7 +1941,7 @@
+     } *cached_pathext;
+     static WCHAR *cached_data;
+     static unsigned cached_count;
+-    WCHAR pathext[MAX_PATH];
++    WCHAR pathext[MAX_PATH], extension[MAX_PATH];
+     WIN32_FIND_DATAW find;
+     WCHAR *pos;
+     HANDLE h;
+@@ -1958,18 +1999,21 @@
+             for (i = 0; i < efound; i++)
+                 if (!wcsnicmp(last, cached_data + cached_pathext[i].offset, cached_pathext[i].length) &&
+                     !last[cached_pathext[i].length])
++                {
+                     efound = i;
++                    wcscpy(extension, last);
++                }
+         } while (FindNextFileW(h, &find));
+         CloseHandle(h);
+     }
+     if (efound == cached_count) return FALSE;
+ 
+-    memcpy(pos, cached_data + cached_pathext[efound].offset, cached_pathext[efound].length * sizeof(WCHAR));
+-    pos[cached_pathext[efound].length] = L'\0';
++    /* the way the file itself writes it */
++    wcscpy(pos, extension);
+     return TRUE;
+ }
+ 
+-static RETURN_CODE search_command(WCHAR *command, struct search_command *sc, BOOL fast)
++static RETURN_CODE search_whole_word(WCHAR *command, struct search_command *sc, BOOL fast)
+ {
+     WCHAR  temp[MAX_PATH];
+     WCHAR  pathtosearch[MAXSTRING];
+@@ -2133,6 +2177,35 @@
+     return RETURN_CODE_CANT_LAUNCH;
+ }
+ 
++static RETURN_CODE search_command(WCHAR *command, struct search_command *sc, BOOL fast)
++{
++    RETURN_CODE return_code = search_whole_word(command, sc, fast);
++    const WCHAR *start = command, *slash;
++
++    sc->cut = FALSE;
++    if (return_code != RETURN_CODE_CANT_LAUNCH || sc->cmd_index <= WCMD_EXIT) return return_code;
++
++    /* prog/x is prog with the argument /x */
++    while (*start && wcschr(L" \t,;=", *start)) start++;
++    slash = end_of_program_word(start, L" \t,;=(", TRUE);
++    if (*slash == L'/' && slash > start)
++    {
++        struct search_command found;
++        WCHAR *word = xalloc((slash - start + 1) * sizeof(WCHAR));
++
++        memcpy(word, start, (slash - start) * sizeof(WCHAR));
++        word[slash - start] = 0;
++        if (search_whole_word(word, &found, FALSE) == NO_ERROR && found.path[0])
++        {
++            *sc = found;
++            sc->cut = TRUE;
++            return_code = NO_ERROR;
++        }
++        free(word);
++    }
++    return return_code;
++}
++
+ static DWORD std_index[3] = {STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
+ 
+ static void pop_std_redirections(HANDLE saved[3])
+@@ -2390,6 +2463,18 @@
+         break;
+     }
+     return return_code;
++}
++
++/* put a blank before the '/' that ends the name of a command file */
++static void separate_arguments(WCHAR *command)
++{
++    WCHAR *slash = (WCHAR *)end_of_program_word(command, L"", TRUE);
++
++    if (*slash && wcslen(command) + 1 < MAXSTRING)
++    {
++        memmove(slash + 1, slash, (wcslen(slash) + 1) * sizeof(WCHAR));
++        *slash = L' ';
++    }
+ }
+ 
+ /*****************************************************************************
+@@ -2434,6 +2519,7 @@
+         {
+             if (sc.is_command_file)
+             {
++                if (sc.cut) separate_arguments(cmd);
+                 return_code = run_command_file(sc.path, cmd);
+                 if (context)
+                 {
+@@ -2453,14 +2539,209 @@
+                 }
+             }
+             else
+-                return_code = run_external_full_path(sc.path, cmd);
++                return_code = run_external_full_path(sc.path, cmd, sc.cut);
+         }
+ 
+     }
+     free(cmd);
+     return return_code;
++}
++
++struct start_options
++{
++    WCHAR *title;
++    WCHAR *directory;
++    DWORD flags;
++    int show;
++    BOOL wait;
++};
++
++/* Copies the word at p up to one of delims, without its quotes. */
++static WCHAR *start_word(const WCHAR **p, const WCHAR *delims, BOOL cut)
++{
++    const WCHAR *end = end_of_program_word(*p, delims, cut), *from;
++    WCHAR *word = xalloc((end - *p + 1) * sizeof(WCHAR)), *to = word;
++
++    for (from = *p; from < end; from++) if (*from != L'"') *to++ = *from;
++    *to = 0;
++    *p = end;
++    return word;
+ }
+ 
++/* Reads the options of START, leaves *p at the word that names the program.
++ * FALSE when there is one that start.exe has to look at.
++ */
++static BOOL start_read_options(const WCHAR **p, struct start_options *options)
++{
++    static const struct { const WCHAR *name; DWORD flag; } classes[] =
++    {
++        { L"low", IDLE_PRIORITY_CLASS }, { L"normal", NORMAL_PRIORITY_CLASS }, { L"high", HIGH_PRIORITY_CLASS },
++        { L"realtime", REALTIME_PRIORITY_CLASS }, { L"abovenormal", ABOVE_NORMAL_PRIORITY_CLASS },
++        { L"belownormal", BELOW_NORMAL_PRIORITY_CLASS }, { L"separate", CREATE_SEPARATE_WOW_VDM },
++        { L"shared", CREATE_SHARED_WOW_VDM },
++    };
++    unsigned i;
++
++    for (;;)
++    {
++        WCHAR *name;
++        BOOL known = TRUE;
++
++        while (**p == L' ' || **p == L'\t') (*p)++;
++        if (**p == L'"' && !options->title)
++        {
++            options->title = start_word(p, L" \t", TRUE);
++            continue;
++        }
++        if (**p != L'/') return TRUE;
++        (*p)++;
++        if (**p == L'd' || **p == L'D')
++        {
++            (*p)++;
++            while (**p == L' ' || **p == L'\t') (*p)++;
++            free(options->directory);
++            options->directory = start_word(p, L" \t", FALSE);
++            continue;
++        }
++        name = start_word(p, L" \t", TRUE);
++        if (!wcsicmp(name, L"b")) options->flags = (options->flags & ~CREATE_NEW_CONSOLE) | CREATE_NEW_PROCESS_GROUP;
++        else if (!wcsicmp(name, L"min")) options->show = SW_SHOWMINNOACTIVE;
++        else if (!wcsicmp(name, L"max")) { if (!options->show) options->show = SW_SHOWMAXIMIZED; }
++        else if (!wcsicmp(name, L"w") || !wcsicmp(name, L"wait")) options->wait = TRUE;
++        else if (!wcsicmp(name, L"i")) TRACE("/i is ignored\n"); /* FIXME */
++        else if (!wcsicmp(name, L"node") || !wcsicmp(name, L"affinity"))
++        {
++            FIXME("/%s is ignored\n", debugstr_w(name));
++            while (**p == L' ' || **p == L'\t') (*p)++;
++            free(start_word(p, L" \t", FALSE));
++        }
++        else
++        {
++            for (i = 0; i < ARRAY_SIZE(classes) && wcsicmp(name, classes[i].name); i++) {}
++            if (i < ARRAY_SIZE(classes)) options->flags |= classes[i].flag;
++            else known = FALSE;
++        }
++        free(name);
++        if (!known) return FALSE;
++    }
++}
++
++static BOOL start_shell(const WCHAR *file, const WCHAR *args, const struct start_options *options, HANDLE *process)
++{
++    SHELLEXECUTEINFOW sei = {.cbSize = sizeof(sei)};
++
++    /* see spawn_external_full_path() about dialog boxes */
++    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
++    if (!(options->flags & CREATE_NEW_CONSOLE)) sei.fMask |= SEE_MASK_NO_CONSOLE;
++    if (options->title && options->title[0])
++    {
++        sei.fMask |= 0x00020000; /* lpClass is a title, see SHELL_HAS_TITLE in shell32 */
++        sei.lpClass = options->title;
++    }
++    sei.lpFile = file;
++    sei.lpParameters = args;
++    sei.lpDirectory = options->directory;
++    sei.nShow = options->show ? options->show : SW_SHOWNORMAL;
++    if (!ShellExecuteExW(&sei) || (INT_PTR)sei.hInstApp < 32) return FALSE;
++    *process = sei.hProcess;
++    return TRUE;
++}
++
++/* START: the word that names the program and everything behind it reach the program as they were typed.
++ * FALSE when start.exe has to do it: its own options, and its help.
++ */
++BOOL WCMD_start_program(const WCHAR *args, RETURN_CODE *return_code)
++{
++    struct start_options options = {.flags = CREATE_NEW_CONSOLE};
++    WCHAR comspec[MAX_PATH], *word = NULL, *line = NULL, *quoted;
++    const WCHAR *p = args, *program;
++    struct search_command sc;
++    HANDLE process = NULL;
++    BOOL ret, command;
++    DWORD type;
++
++    if (!(ret = start_read_options(&p, &options))) goto done;
++    *return_code = NO_ERROR;
++    if (!GetEnvironmentVariableW(L"COMSPEC", comspec, ARRAY_SIZE(comspec)) &&
++        !GetModuleFileNameW(NULL, comspec, ARRAY_SIZE(comspec)))
++        wcscpy(comspec, L"cmd.exe");
++
++    program = p;
++    word = start_word(&p, L" \t", FALSE);
++    line = xalloc((wcslen(comspec) + wcslen(program) + 8) * sizeof(WCHAR));
++    if (!*word) /* a command prompt of its own */
++    {
++        wcscpy(sc.path, comspec);
++        wcscpy(line, comspec);
++        command = FALSE;
++    }
++    else
++    {
++        quoted = xalloc((wcslen(word) + 3) * sizeof(WCHAR));
++        swprintf(quoted, wcslen(word) + 3, L"\"%s\"", word);
++        if (search_whole_word(quoted, &sc, FALSE) != NO_ERROR) sc.path[0] = 0;
++        free(quoted);
++        command = sc.path[0] ? sc.is_command_file : sc.cmd_index < WCMD_CHGDRIVE || sc.cmd_index == WCMD_EXIT;
++        if (command) swprintf(line, wcslen(comspec) + 6, L"%s  /K ", comspec);
++        else line[0] = 0;
++        wcsncat(line, program, p - program);
++        if (*p || !command) wcscat(line, L" ");
++        wcscat(line, p);
++    }
++    if (options.directory && !options.directory[0])
++    {
++        SetLastError(ERROR_DIRECTORY);
++        WCMD_print_error();
++        errorlevel = 9020;
++        *return_code = ERROR_INVALID_FUNCTION;
++        goto done;
++    }
++    if (command || (sc.path[0] && GetBinaryTypeW(sc.path, &type)))
++    {
++        STARTUPINFOW si = {.cb = sizeof(si)};
++        PROCESS_INFORMATION pi;
++        const WCHAR *file = command ? comspec : sc.path;
++
++        si.lpTitle = options.title ? options.title : (WCHAR *)file;
++        si.wShowWindow = options.show ? options.show : SW_SHOWNORMAL;
++        if (options.show) si.dwFlags = STARTF_USESHOWWINDOW;
++        if (!CreateProcessW(file, line, NULL, NULL, TRUE, options.flags, NULL, options.directory, &si, &pi))
++        {
++            errorlevel = GetLastError() == ERROR_DIRECTORY ? 9084 : 9059;
++            WCMD_print_error();
++            *return_code = ERROR_INVALID_FUNCTION;
++            goto done;
++        }
++        CloseHandle(pi.hThread);
++        process = pi.hProcess;
++    }
++    else if (!start_shell(sc.path[0] ? sc.path : word, p, &options, &process))
++    {
++        errorlevel = 9059;
++        WCMD_print_error();
++        *return_code = ERROR_INVALID_FUNCTION;
++        goto done;
++    }
++    if (process)
++    {
++        if (options.wait)
++        {
++            DWORD exit_code;
++
++            WaitForSingleObject(process, INFINITE);
++            GetExitCodeProcess(process, &exit_code);
++            errorlevel = exit_code; /* START itself went well: && still goes on */
++        }
++        CloseHandle(process);
++    }
++done:
++    free(options.title);
++    free(options.directory);
++    free(word);
++    free(line);
++    return ret;
++}
++
+ RETURN_CODE WCMD_call_command(WCHAR *command)
+ {
+   struct search_command sc;
+@@ -2481,7 +2762,7 @@
+               errorlevel = return_code;
+       }
+       else
+-          return_code = run_external_full_path(sc.path, command);
++          return_code = run_external_full_path(sc.path, command, sc.cut);
+       return return_code;
+   }
+ 
+@@ -3075,7 +3356,8 @@
+     if (builder->opened_parenthesis)
+     {
+         TRACE("Brackets do not match, error out without executing.\n");
+-        WCMD_output_stderr(WCMD_LoadMessage(WCMD_BADPAREN));
++        /* a batch file that ends before they are closed is left without a word (twenty/atsign.c) */
++        if (!WCMD_is_in_context(NULL)) WCMD_output_stderr(WCMD_LoadMessage(WCMD_BADPAREN));
+     }
+     else
+     {
+@@ -4771,7 +5053,7 @@
+                     return ERROR_INVALID_FUNCTION;
+                 }
+ 
+-                return_code = spawn_external_full_path(sc.path, node->command, child, NULL);
++                return_code = spawn_external_full_path(sc.path, node->command, sc.cut, child, NULL);
+                 pop_std_redirections(saved);
+                 return return_code;
+             }
+@@ -4807,7 +5089,7 @@
+     if (rebuild_insert(&rb, 0, L" /S /D /C \"") &&
+         rebuild_insert(&rb, 0, comspec) &&
+         rebuild_append(&rb, L"\""))
+-        return_code = spawn_external_full_path(comspec, rb.buffer, child, NULL);
++        return_code = spawn_external_full_path(comspec, rb.buffer, FALSE, child, NULL);
+     else
+         return_code = ERROR_INVALID_FUNCTION;
+ 
+@@ -4861,6 +5143,15 @@
+     return errorlevel = return_code;
+ }
+ 
++/* an @ in front of a line silences all of it, whatever &, |, && and || tie to its first command */
++static BOOL line_shall_echo(const CMD_NODE *node)
++{
++    while (node->do_echo && node->left &&
++           (node->op == CMD_PIPE || node->op == CMD_CONCAT || node->op == CMD_ONFAILURE || node->op == CMD_ONSUCCESS))
++        node = node->left;
++    return node->do_echo;
++}
++
+ static RETURN_CODE node_execute_with_echo(CMD_NODE *node, BOOL with_echo)
+ {
+     HANDLE saved[3];
+@@ -4868,7 +5159,7 @@
+     int test;
+ 
+     if (!node) return NO_ERROR;
+-    if (with_echo && node->do_echo && (node->op != CMD_SINGLE || node->command[0] != L':'))
++    if (with_echo && line_shall_echo(node) && (node->op != CMD_SINGLE || node->command[0] != L':'))
+     {
+         WCHAR buffer[MAXSTRING];
+         struct command_rebuild rb = {buffer, ARRAY_SIZE(buffer), 0};

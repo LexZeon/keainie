@@ -17,6 +17,7 @@
  *     o 全对，q「你」变成问号、别的对，n 字对、答的个数不对，x 字错，! 写到缓冲外面。
  *     W 版的函数用 A 版登记的（OwnW.*_WA、MdiW_A、DlgW_A），建时的短字被当成宽字读，读到哪停看后面那块内存剩着什么，
  *     哪一种错每次编都可能不同，真 Windows 也一样，所以 n、! 都写成 x。
+ *     列表框用 A 版问来、W 版装的也是这样：项已经读错了，来回一趟又碰巧对上的 o 也写成 x。
  * Class/…：SetClassLongPtr 换类的过程（以后建的窗口就都套上了），装和问是同一次。
  * Fn/…：DefWindowProc、DefDlgProc、DefMDIChildProc、DefFrameProc 当函数直接叫、交给 CallWindowProcA、W 叫：给哪一版的字才对。
  * Put/…：把 GetClassInfoA、W 问来的自带的地址装到窗口上（自己的、同一种的、别的控件的），再用 A、W 两版问给什么、IsWindowUnicode、字。
@@ -115,6 +116,7 @@ static void ways(const Kind *k)
             install(h, mine, inst); install(h, old, !inst); u[3] = '0' + IsWindowUnicode(h); DestroyWindow(h); strcpy(text[way], line);
         }
         if (loose(k->label)) for (way = 0; way < 4; way++) { char *t; for (t = strncmp(text[way], "没", 3) ? text[way] : ""; *t; t++) if (*t == 'n' || *t == '!') *t = 'x'; }
+        if (!q && !strncmp(k->label, "ListBox", 7)) for (way = 1; way < 4; way += 2) if (strchr(text[way], 'x')) for (char *t = text[way]; *t; t++) if (*t == 'o') *t = 'x';
         printf("%s/%c_%s%c\t%c %s %s\n", k->label, "AW"[made], asks[how], "AW"[q], what, uni[0], uni[1]);
         for (way = 0; way < 4; way++) printf("%s/%c_%s%c_%c%c\t%s\n", k->label, "AW"[made], asks[how], "AW"[q], "AW"[way & 1], "AW"[way > 1 ? !(way & 1) : way & 1], text[way]);
         fflush(stdout);

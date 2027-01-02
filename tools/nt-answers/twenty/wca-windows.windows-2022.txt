@@ -1,0 +1,8 @@
+there 1 1
+top: accent 1 dark 1
+child: accent 0/6 dark 0/6
+gone: accent 0/6 dark 0/6
+null: accent 0/6 dark 0/6
+desktop: accent 0/6 dark 0/6
+theirs: accent 1 dark 1
+ no data 0/998 nothing 0/998

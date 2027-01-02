@@ -43,9 +43,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.has_hooks.store(!hooks.is_empty(), Ordering::Relaxed);
     }
 
-    pub(in crate::calls) fn forget_keyboard_hooks(&self, owner: u64) {
+    pub(in crate::calls) fn forget_hooks_of(&self, owner: u64) {
         let mut hooks = self.hooks.lock().unwrap_or_else(PoisonError::into_inner);
-        hooks.forget_keyboard_hooks(owner);
+        hooks.forget_owner(owner);
         self.has_hooks.store(!hooks.is_empty(), Ordering::Relaxed);
     }
 }

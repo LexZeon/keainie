@@ -19,7 +19,7 @@ use base_nt::names::{Name, OBJ_CASE_INSENSITIVE, OBJ_OPENIF};
 use base_nt::process::{mac_exit_code, Process, ThisProcess};
 use base_nt::section::SECTION_ALL_ACCESS;
 use base_nt::space;
-use base_nt::start::{command_line, fill_peb, Start};
+use base_nt::start::{fill_peb, Start};
 use base_nt::thread::Thread as WindowsThread;
 use base_nt::{Host, Memory, Object, Status};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
@@ -1546,7 +1546,7 @@ fn start_data_looks_like_real_windows() {
     let start = Start {
         image: r"C:\keainie-start\start.exe",
         directory: r"C:\keainie-start\",
-        command_line: &command_line("start.exe", &["child".into(), "two words".into()]),
+        command_line: r#"start.exe child "two words""#,
         environment: &environment,
         input: 0x1234,
         output: 0x1238,
@@ -1563,8 +1563,7 @@ fn start_data_looks_like_real_windows() {
     fill_peb(&mut peb, 0x1_4000_0000, block.as_ptr() as u64, 8);
 
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let (directory, image, command) =
-        (wide(start.directory), wide(start.image), wide(r#"start.exe child "two words""#));
+    let (directory, image, command) = (wide(start.directory), wide(start.image), wide(start.command_line));
     let all = wide(&(environment.join("\0") + "\0"));
     let facts = StartFacts {
         standard: [start.input, start.output, start.error],

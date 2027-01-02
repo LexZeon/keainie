@@ -1144,6 +1144,15 @@ impl Window {
         });
     }
 
+    /// 标题栏用不用深色（DwmSetWindowAttribute 的 20 号）；没说过的跟着系统
+    pub fn set_dark(&self, dark: Option<bool>) {
+        let window = self.window;
+        on_main(move |_| {
+            // 安全：在主线程上；窗口我们持有
+            unsafe { macfeel::keainie_window_dark(window as Id, dark.map_or(-1, i32::from)) }
+        });
+    }
+
     /// 让不让别的程序截到这扇窗口（SetWindowDisplayAffinity）。AppKit 文档「NSWindow」的 `sharingType`：NSWindowSharingNone 是 0、
     /// NSWindowSharingReadOnly 是 1（新窗口就是）。截图的程序认不认由系统定
     pub fn set_shared(&self, shared: bool) {

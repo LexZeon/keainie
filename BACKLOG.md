@@ -131,6 +131,11 @@
 | B326 | 底座：Mono 的 `NetworkInterface.GetIPStatistics` 没做（LibreHardwareMonitor 一开就要），要先会自己重编 Mono 的类库 | 1 | 3 | — | 待做 |
 | B327 | 底座：程序给画布让控件画时，状态栏、标签页、日期框、列表框、滑块、多行编辑框和真机还有差（givendc.c 有答案） | 1 | 2 | — | 待做 |
 | B328 | 底座：送输入时附的话（dwExtraInfo）交到别的进程的窗口就丢了，那边 GetMessageExtraInfo 答 0 | 1 | 1 | — | 待做 |
+| B329 | 底座：网页控件的「画进合成画面」那种开法（CreateCoreWebView2CompositionController）没有，WinUI 3、WPF 合成版网页控件全走它 | 3 | 3 | — | 待做 |
+| B330 | 底座：实时缩略图（DwmRegisterThumbnail）答没做；任务切换、悬停预览一类软件要 | 1 | 3 | — | 待做 |
+| B331 | 底座：底色花样（SetWindowCompositionAttribute 的 19 号，模糊和云母）只答成，背后没画出来 | 1 | 2 | — | 待做 |
+| B332 | 底座：从 U 盘（ExFAT）上直接开软件，列文件夹会看到 Mac 留下的 `._` 文件，有的软件当成自己的读 | 1 | 1 | — | 待做 |
+| B333 | 默认的 Mono：弹框底色是米黄（它自己的出厂值），没换成系统的颜色（ContextMenuManager 看得到） | 1 | 1 | — | 待做 |
 | B251 | [合树后无头验收](docs/research/verifypack.md)。四组入口已接，待在有配套 rt、SDK 的 Mac 上跑全，核对超时、真显卡和网页截图。 | — | — | — | 待外验 |
 | B252 | [底座 0.1.1 发版准备](docs/research/release011.md)。离线续装和同盘换版测试已过。v5-116 那笔的整包从头验完（App 五十项、二十五款过二十二），等用户点头公开。公开后再登记下载摘要，保留 0.1.0。 | — | — | — | 未发布 |
 | B253 | [App 和命令行失败提示](docs/research/appux.md)，[ADR 0395](docs/adr/0395-appux.md)。30 种语言的恢复提示和短诊断已接。待外验启动器弹窗、安装更新、真实故障，补后台附件通知和旧错误明细翻译。 | — | — | — | 待外验 |

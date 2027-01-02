@@ -1,0 +1,29 @@
+LINE/plain 1 ["<d>\prog.exe" ] title=[<d>\prog.exe] flags=1 show=1 cwd=<d>
+LINE/open 1 ["<d>\prog.exe" ] title=[<d>\prog.exe] flags=1 show=1 cwd=<d>
+LINE/empty 1 ["<d>\prog.exe" ] title=[<d>\prog.exe] flags=1 show=1 cwd=<d>
+LINE/args 1 ["<d>\prog.exe" one "two three"] title=[<d>\prog.exe] flags=1 show=1 cwd=<d>
+LINE/lead 1 ["<d>\prog.exe"   one ] title=[<d>\prog.exe] flags=1 show=1 cwd=<d>
+LINE/space 1 ["<d>\pro g.exe" ] title=[<d>\pro g.exe] flags=1 show=1 cwd=<d>
+LINE/space-args 1 ["<d>\pro g.exe" one] title=[<d>\pro g.exe] flags=1 show=1 cwd=<d>
+LINE/relative 1 ["<d>\prog.exe" ] title=[<d>\prog.exe] flags=1 show=1 cwd=<d>
+LINE/relative-args 1 ["<d>\prog.exe" x] title=[<d>\prog.exe] flags=1 show=1 cwd=<d>
+LINE/no-suffix 1 ["<d>\prog.exe" ] title=[<d>\prog.exe] flags=1 show=1 cwd=<d>
+LINE/quoted 1 ["<d>\pro g.exe" ] title=[<d>\pro g.exe] flags=1 show=1 cwd=<d>
+LINE/slash 1 ["<d>\prog.exe" x] title=[<d>\prog.exe] flags=1 show=1 cwd=<d>
+LINE/bat 1 ["<d>\prog.exe"  bat ["<d>\run.bat"] []] title=["<d>\prog.exe"  bat ["<d>\run.bat"] []] flags=0 show=1 cwd=<d>
+LINE/bat-args 1 ["<d>\prog.exe"  bat ["<d>\run.bat"] [one two]] title=["<d>\prog.exe"  bat ["<d>\run.bat"] [one two]] flags=0 show=1 cwd=<d>
+LINE/bat-line 1 ["<d>\prog.exe"  <s>\system32\cmd.exe /c ""<d>\cmdline.bat" "] title=["<d>\prog.exe"  <s>\system32\cmd.exe /c ""<d>\cmdline.bat" "] flags=0 show=1 cwd=<d>
+LINE/bat-line-args 1 ["<d>\prog.exe"  <s>\system32\cmd.exe /c ""<d>\cmdline.bat" one two"] title=["<d>\prog.exe"  <s>\system32\cmd.exe /c ""<d>\cmdline.bat" one two"] flags=0 show=1 cwd=<d>
+LINE/bat-created 1 ["<d>\prog.exe"  <s>\system32\cmd.exe /c "<d>\cmdline.bat"] title=["<d>\prog.exe"  <s>\system32\cmd.exe /c "<d>\cmdline.bat"] flags=0 show=1 cwd=<d>
+LINE/bat-created-args 1 ["<d>\prog.exe"  <s>\system32\cmd.exe /c ""<d>\cmdline.bat" one"] title=["<d>\prog.exe"  <s>\system32\cmd.exe /c ""<d>\cmdline.bat" one"] flags=0 show=1 cwd=<d>
+LINE/link 1 ["<d>\prog.exe" ] title=[<d>\a.lnk] flags=801 show=1 cwd=<d>
+LINE/link-args 1 ["<d>\pro g.exe" from link] title=[<d>\b.lnk] flags=801 show=1 cwd=<d>
+LINE/link-more 1 ["<d>\pro g.exe" from link more] title=[<d>\b.lnk] flags=801 show=1 cwd=<d>
+LINE/created 1 ["<d>\prog.exe"] title=[<d>\prog.exe] flags=0 show=0 cwd=<d>
+LINE/created-space 1 ["<d>\pro g.exe"] title=[<d>\pro g.exe] flags=0 show=0 cwd=<d>
+LINE/created-line 1 [<d>\prog.exe one] title=[<d>\prog.exe] flags=0 show=0 cwd=<d>
+LINE/cmd 1 [<d>\prog.exe  one] title=[<d>\prog.exe  one] flags=0 show=1 cwd=<d>
+LINE/start 1 ["<d>\pro g.exe" ] title=[] flags=0 show=1 cwd=<d>
+LINE/start-args 1 [<d>\prog.exe  one] title=[] flags=0 show=1 cwd=<d>
+LINE/start-name 1 [prog.exe ] title=[] flags=0 show=1 cwd=<d>
+LINE/winexec 33 [<d>\prog.exe] title=[<d>\prog.exe] flags=1 show=1 cwd=<d>

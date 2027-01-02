@@ -1,0 +1,8 @@
+FG/hot6.0 ready 1 fg=p1 act=p1 foc=p1 cap=0
+FG/hot6.1 new c1 1 e=0 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=0 foc=0 cap=0 | p | c
+FG/hot6.2 na c1 0 e=0 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=0 foc=0 cap=0 | p | c c1:show1,0
+FG/hot6.3 register 1 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=0 foc=0 cap=0 | p | c
+FG/hot6.4 key 2 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=0 foc=0 cap=0 | p | c
+FG/hot6.5 chord 1 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=0 foc=0 cap=0 | p | c c1:hot1
+FG/hot6.6 front p2 1 e=0 | P fg=p2 act=p2 foc=p2 cap=0 | C fg=p2 act=0 foc=0 cap=0 | p p1:nc0 p1:act0(p2) p2:nc1 p2:act1(p1) p1:blur(p2) p2:focus(p1) | c
+FG/hot6.7 front c1 1 e=0 | P fg=c1 act=0 foc=0 cap=0 | C fg=c1 act=c1 foc=c1 cap=0 | p p2:nc0 p2:act0(0) p2:app0(C) p1:app0(C) p2:blur(0) | c c1:app1(P) c1:nc1 c1:act1(0) c1:focus(0)

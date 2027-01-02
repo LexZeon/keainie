@@ -1,0 +1,158 @@
+MSOFTWARE\Microsoft\Windows\Shell 2
+MSOFTWARE\Microsoft\Windows NT\CurrentVersion\Accessibility 0
+MSOFTWARE\Microsoft\Windows NT\CurrentVersion\ICM 0
+MSOFTWARE\Microsoft\Windows NT\CurrentVersion\IniFileMapping 0
+MSOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia 2
+MSOFTWARE\Microsoft\Windows NT\CurrentVersion\OpenGLDrivers 0
+MSOFTWARE\Microsoft\Windows NT\CurrentVersion\Terminal Server 0
+MSOFTWARE\Microsoft\Windows NT\CurrentVersion\Tracing 0
+MSYSTEM\CurrentControlSet\Control\Class 0
+MSYSTEM\CurrentControlSet\Control\Cryptography 0
+MSYSTEM\CurrentControlSet\Control\DeviceClasses 0
+MSYSTEM\CurrentControlSet\Control\International 0
+MSYSTEM\CurrentControlSet\Control\Keyboard Layout 0
+MSYSTEM\CurrentControlSet\Control\MediaInterfaces 0
+MSYSTEM\CurrentControlSet\Control\MediaProperties 0
+MSYSTEM\CurrentControlSet\Control\MUI 0
+MSYSTEM\CurrentControlSet\Control\NetworkProvider 0
+MSYSTEM\CurrentControlSet\Control\StillImage 0
+MSYSTEM\CurrentControlSet\Control\Video 0
+MSYSTEM\CurrentControlSet\Control\WMI 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Applets 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Authentication 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Controls Folder 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\DateTime 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Device Installer 2
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Ext 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ApplicationDestinations 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\AutoComplete 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers\CancelAutoplay 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers\DeviceClasses 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers\DeviceGroups 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers\DeviceHandlers 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers\EventHandlers 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers\Handlers 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Browser Helper Objects 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\CD Burning 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\CommandStore\shell 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\CommonPlaces\NameSpace 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ControlPanel\NameSpace 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FindExtensions\Static 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FolderTypes 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FontsFolder 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\NetworkNeighborhood\NameSpace 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\PrintersAndFaxes\NameSpace 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\RemoteComputer\NameSpace 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Search\Preferences 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SearchFolder 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellExecuteHooks 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellIconOverlayIdentifiers 2
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved 2
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Streams 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\UsersFiles\NameSpace 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\UsersLibraries\NameSpace 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\ImmersiveShell 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Lock Screen 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Notifications 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\OEMInformation 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Parental Controls 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Ext 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Shell 2
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\SMI 2
+MSOFTWARE\Microsoft\Windows\CurrentVersion\Store 0
+MSOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT 0
+MSOFTWARE\Classes\*\OpenWithList 0
+MSOFTWARE\Classes\*\shell 0
+MSOFTWARE\Classes\*\shellex\ContextMenuHandlers 0
+MSOFTWARE\Classes\*\shellex\PropertySheetHandlers 0
+MSOFTWARE\Classes\AllFilesystemObjects\shell 0
+MSOFTWARE\Classes\AllFilesystemObjects\shellex\ContextMenuHandlers 0
+MSOFTWARE\Classes\AllFilesystemObjects\shellex\PropertySheetHandlers 0
+MSOFTWARE\Classes\batfile\ShellEx\PropertySheetHandlers 0
+MSOFTWARE\Classes\CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\shell 0
+MSOFTWARE\Classes\CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\shellex\PropertySheetHandlers 0
+MSOFTWARE\Classes\DesktopBackground\Shell 0
+MSOFTWARE\Classes\DesktopBackground\shellex\ContextMenuHandlers 0
+MSOFTWARE\Classes\Directory\background\shell 0
+MSOFTWARE\Classes\Directory\background\shellex\ContextMenuHandlers 0
+MSOFTWARE\Classes\Directory\shellex\ContextMenuHandlers 0
+MSOFTWARE\Classes\Directory\shellex\CopyHookHandlers 0
+MSOFTWARE\Classes\Directory\shellex\DragDropHandlers 0
+MSOFTWARE\Classes\Directory\shellex\PropertySheetHandlers 0
+MSOFTWARE\Classes\Drive\shellex\ContextMenuHandlers 0
+MSOFTWARE\Classes\Drive\shellex\DragDropHandlers 0
+MSOFTWARE\Classes\Drive\shellex\FolderExtensions 0
+MSOFTWARE\Classes\exefile\ShellEx\PropertySheetHandlers 0
+MSOFTWARE\Classes\Folder\shell 0
+MSOFTWARE\Classes\Folder\ShellEx\ContextMenuHandlers 0
+MSOFTWARE\Classes\Folder\ShellEx\DragDropHandlers 0
+MSOFTWARE\Classes\Folder\ShellEx\PropertySheetHandlers 0
+MSOFTWARE\Classes\LibraryFolder\background\shellex\ContextMenuHandlers 0
+MSOFTWARE\Classes\LibraryFolder\ShellEx\ContextMenuHandlers 0
+MSOFTWARE\Classes\LibraryFolder\ShellEx\PropertySheetHandlers 0
+MSOFTWARE\Classes\lnkfile\shellex\ContextMenuHandlers 0
+MSOFTWARE\Classes\lnkfile\shellex\PropertySheetHandlers 0
+MSOFTWARE\Classes\SystemFileAssociations\audio\shell 0
+MSOFTWARE\Classes\SystemFileAssociations\audio\shellex 0
+MSOFTWARE\Classes\SystemFileAssociations\Directory.Audio 0
+MSOFTWARE\Classes\SystemFileAssociations\Directory.Image 0
+MSOFTWARE\Classes\SystemFileAssociations\Directory.Video 0
+MSOFTWARE\Classes\SystemFileAssociations\image\shell 0
+MSOFTWARE\Classes\SystemFileAssociations\image\shellex\ContextMenuHandlers 0
+MSOFTWARE\Classes\SystemFileAssociations\text\shell 0
+MSOFTWARE\Classes\UserLibraryFolder\shellex\ContextMenuHandlers 0
+UAppEvents\EventLabels 0
+UAppEvents\Schemes\Apps\.Default 0
+UControl Panel\Appearance\New Schemes 0
+UControl Panel\Bluetooth 0
+UControl Panel\Input Method\Hot Keys 0
+UControl Panel\Personalization\Desktop Slideshow 0
+UEUDC 0
+UNetwork 0
+UPrinters 0
+USoftware\Microsoft\Avalon.Graphics 0
+USoftware\Microsoft\CTF 0
+USoftware\Microsoft\IME 0
+USoftware\Microsoft\Keyboard 0
+USoftware\Microsoft\MediaPlayer 0
+USoftware\Microsoft\Multimedia 0
+USoftware\Microsoft\Speech 0
+USoftware\Microsoft\Windows\Shell 0
+USoftware\Microsoft\Windows\Windows Error Reporting 0
+USoftware\Microsoft\Windows NT\CurrentVersion\Devices 0
+USoftware\Microsoft\Windows NT\CurrentVersion\ICM 0
+USoftware\Microsoft\Windows NT\CurrentVersion\Network 0
+USoftware\Microsoft\Windows NT\CurrentVersion\PrinterPorts 0
+USystem 0
+USOFTWARE\Microsoft\Windows\CurrentVersion\Applets 0
+USOFTWARE\Microsoft\Windows\CurrentVersion\Authentication 0
+USOFTWARE\Microsoft\Windows\CurrentVersion\Ext 0
+USOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy 0
+USOFTWARE\Microsoft\Windows\CurrentVersion\Notifications 0
+USOFTWARE\Microsoft\Windows\CurrentVersion\Policies 0
+USOFTWARE\Microsoft\Windows\CurrentVersion\Screensavers 0
+USOFTWARE\Microsoft\Windows\CurrentVersion\Telephony 0
+USOFTWARE\Microsoft\Windows\CurrentVersion\WinTrust 0
+USOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume 0
+USOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\CLSID 0
+USOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Discardable\PostSetup 0
+USOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FileExts 0
+USOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\LowRegistry 0
+USOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MenuOrder\Favorites 0
+USOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Modules 0
+USOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MountPoints2\CPC 0
+USOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SessionInfo 0
+USOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Streams 0
+USOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\UserAssist 0
+USOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops 0
+USOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects\FontSmoothing 0

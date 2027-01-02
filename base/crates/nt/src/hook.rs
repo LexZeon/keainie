@@ -134,9 +134,10 @@ impl Hooks {
         self.list.iter().find(|h| h.id == WH_KEYBOARD_LL && h.handle == handle && h.owner == owner).cloned()
     }
 
-    pub fn forget_keyboard_hooks(&mut self, owner: u64) {
+    /// 线程 `owner` 退了：它装的都跟着没，装在别的线程上的也一样，再卸答错误 1404（真 Windows 的 twenty/hookowner.c）
+    pub fn forget_owner(&mut self, owner: u64) {
         let old = self.list.len();
-        self.list.retain(|h| h.id != WH_KEYBOARD_LL || h.owner != owner);
+        self.list.retain(|h| h.owner != owner);
         for _ in self.list.len()..old {
             self.objects.remove();
         }

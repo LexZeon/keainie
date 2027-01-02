@@ -1,0 +1,42 @@
+LINE/start /b /wait prog.exe a > std.txt 1 [prog.exe  a ] title=[<d>\prog.exe] flags=0 show=1 cwd=<d> in=3,0 out=1,0 err=3,0 priority=4000 with=10
+LINE/start "" /wait prog.exe a > std.txt 1 [prog.exe  a ] title=[] flags=0 show=1 cwd=<d> in=2,1 out=2,1 err=2,1 priority=4000 with=1
+LINE/start /b /wait prog.exe 1 [prog.exe ] title=[<d>\prog.exe] flags=0 show=1 cwd=<d> in=3,0 out=3,0 err=3,0 priority=4000 with=10
+LINE/start /wait prog.exe 1 [prog.exe ] title=[<d>\prog.exe] flags=0 show=1 cwd=<d> in=2,1 out=2,1 err=2,1 priority=4000 with=1
+LINE/start /b prog.exe > std.txt 1 [prog.exe  ] title=[<d>\prog.exe] flags=0 show=1 cwd=<d> in=3,0 out=1,0 err=3,0 priority=4000 with=9
+LINE/start prog.exe > std.txt 1 [prog.exe  ] title=[<d>\prog.exe] flags=0 show=1 cwd=<d> in=2,1 out=2,1 err=2,1 priority=4000 with=1
+LINE/start /wait prog.exe 2> std.txt 1 [prog.exe  ] title=[<d>\prog.exe] flags=0 show=1 cwd=<d> in=2,1 out=2,1 err=2,1 priority=4000 with=1
+LINE/start /b /wait prog.exe < t.bat 1 [prog.exe  ] title=[<d>\prog.exe] flags=0 show=1 cwd=<d> in=1,0 out=3,0 err=3,0 priority=4000 with=10
+LINE/start /wait prog.exe < t.bat 1 [prog.exe  ] title=[<d>\prog.exe] flags=0 show=1 cwd=<d> in=2,1 out=2,1 err=2,1 priority=4000 with=1
+LINE/echo x| start /b /wait prog.exe 1 [prog.exe ] title=[<d>\prog.exe] flags=0 show=1 cwd=<d> in=3,0 out=3,0 err=3,0 priority=4000 with=11
+LINE/start /b /wait prog.exe | findstr x 1 [prog.exe  ] title=[<d>\prog.exe] flags=0 show=1 cwd=<d> in=3,0 out=3,0 err=3,0 priority=4000 with=11
+LINE/prog.exe > std.txt 1 [prog.exe  ] title=[prog.exe  ] flags=0 show=1 cwd=<d> in=3,0 out=1,0 err=3,0 priority=4000 with=10
+LINE/start /low /wait prog.exe 1 [prog.exe ] title=[<d>\prog.exe] flags=0 show=1 cwd=<d> in=2,1 out=2,1 err=2,1 priority=40 with=1
+LINE/start /normal /wait prog.exe 1 [prog.exe ] title=[<d>\prog.exe] flags=0 show=1 cwd=<d> in=2,1 out=2,1 err=2,1 priority=20 with=1
+LINE/start /high /wait prog.exe 1 [prog.exe ] title=[<d>\prog.exe] flags=0 show=1 cwd=<d> in=2,1 out=2,1 err=2,1 priority=80 with=1
+LINE/start /abovenormal /wait prog.exe 1 [prog.exe ] title=[<d>\prog.exe] flags=0 show=1 cwd=<d> in=2,1 out=2,1 err=2,1 priority=8000 with=1
+LINE/start /belownormal /wait prog.exe 1 [prog.exe ] title=[<d>\prog.exe] flags=0 show=1 cwd=<d> in=2,1 out=2,1 err=2,1 priority=4000 with=1
+level 7
+LINE/start /b /wait prog.exe seven~~@echo level %errorlevel% 1 [prog.exe  seven] title=[<d>\prog.exe] flags=0 show=1 cwd=<d> in=3,0 out=3,0 err=3,0 priority=4000 with=10
+level 0
+LINE/start /b prog.exe seven~~@echo level %errorlevel% 1 [prog.exe  seven] title=[<d>\prog.exe] flags=0 show=1 cwd=<d> in=3,0 out=3,0 err=3,0 priority=4000 with=9
+level 3
+LINE/cmd /c exit 3~~@start /b prog.exe~~@echo level %errorlevel% 1 [prog.exe ] title=[<d>\prog.exe] flags=0 show=1 cwd=<d> in=3,0 out=3,0 err=3,0 priority=4000 with=9
+level 5
+LINE/start /wait run3.bat~~@echo level %errorlevel% 1 ["<d>\prog.exe"  bat <s>\system32\cmd.exe  /K run3.bat] title=["<d>\prog.exe"  bat <s>\system32\cmd.exe  /K run3.bat] flags=0 show=1 cwd=<d> in=2,1 out=2,1 err=2,1 priority=4000 with=2
+level 5
+LINE/start /b /wait run3.bat~~@echo level %errorlevel% 1 ["<d>\prog.exe"  bat <s>\system32\cmd.exe  /K run3.bat] title=["<d>\prog.exe"  bat <s>\system32\cmd.exe  /K run3.bat] flags=0 show=1 cwd=<d> in=3,0 out=3,0 err=3,0 priority=4000 with=11
+The current directory is invalid.
+level 9084
+LINE/start /d nosuchdir prog.exe~~@echo level %errorlevel% 1 
+The system cannot execute the specified program.
+level 9020
+LINE/start /d "" prog.exe~~@echo level %errorlevel% 1 
+level 7
+LINE/start /wait one.lnk seven~~@echo level %errorlevel% 1 ["<d>\prog.exe" from link  seven] title=[<d>\one.lnk] flags=801 show=1 cwd=<d> in=2,1 out=2,1 err=2,1 priority=4000 with=1
+LINE/start /b /wait one.lnk 1 ["<d>\prog.exe" from link] title=[<d>\one.lnk] flags=801 show=1 cwd=<d> in=3,0 out=3,0 err=3,0 priority=4000 with=10
+LINE/start /b /wait /min prog.exe 1 [prog.exe ] title=[<d>\prog.exe] flags=1 show=7 cwd=<d> in=3,0 out=3,0 err=3,0 priority=4000 with=10
+LINE/start /min /max /wait prog.exe 1 [prog.exe ] title=[<d>\prog.exe] flags=1 show=7 cwd=<d> in=2,1 out=2,1 err=2,1 priority=4000 with=1
+LINE/start /w prog.exe 1 [prog.exe ] title=[<d>\prog.exe] flags=0 show=1 cwd=<d> in=2,1 out=2,1 err=2,1 priority=4000 with=1
+Invalid switch - "/wai".
+LINE/start /wai prog.exe z 1 
+LINE/start /B/WAIT prog.exe 1 [prog.exe ] title=[<d>\prog.exe] flags=0 show=1 cwd=<d> in=3,0 out=3,0 err=3,0 priority=4000 with=10

@@ -481,6 +481,10 @@ pub const CALL_HWND_PARAM_MONITOR_FROM_WINDOW: u32 = 22;
 /// 这两个 Wine 没有，是 base/wine-patches/0012 加给 dwmapi 用的：参数是 MARGINS 的地址；要不要模糊背后
 pub const CALL_HWND_PARAM_SET_GLASS_MARGINS: u32 = 0x1000;
 pub const CALL_HWND_PARAM_SET_GLASS_BLUR: u32 = 0x1001;
+/// 也没有，是 base/wine-patches/1053 加给 dwmapi 用的（[`base_nt::frame`]）：参数低 8 位是 DWMWINDOWATTRIBUTE 的号，上面是要设的数；
+/// 设的答错误码，问的答数、问不到的是 u32::MAX
+pub const CALL_HWND_PARAM_SET_FRAME: u32 = 0x1008;
+pub const CALL_HWND_PARAM_GET_FRAME: u32 = 0x1009;
 /// 这三个也没有，是 base/wine-patches/0023、0024 加给 user32 用的：AllowSetForegroundWindow（窗口是 0，参数是进程号）、
 /// LockSetForegroundWindow（窗口是 0，参数是 LSFW_LOCK、LSFW_UNLOCK）、SetWindowDisplayAffinity
 pub const CALL_HWND_PARAM_ALLOW_FOREGROUND: u32 = 0x1002;

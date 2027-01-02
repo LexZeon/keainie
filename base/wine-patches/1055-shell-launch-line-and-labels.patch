@@ -1,0 +1,484 @@
+From: Keainie contributors
+Subject: [PATCH] shell32：双击开程序的命令行和标题照真机写，补上程序借来当按钮的标签
+
+命令行里程序路径一律带引号、后面有一个空格；快捷方式开的程序标题是快捷方式的路径（tools/nt-answers/twenty/launchline.c）。
+程序拿 "@shell32.dll,-编号" 当按钮、菜单的字，真机有、这里没有的 91 个编号补上自己写的短标签（twenty/shstr.c）。
+
+License: LGPL-2.1-or-later
+---
+--- /dev/null
++++ b/dlls/shell32/labels.rc
+@@ -0,0 +1,117 @@
++/*
++ * Labels that programs borrow by number ("@shell32.dll,-9752", SHLoadIndirectString)
++ *
++ * Which numbers there are and what each of them is for is what Windows Server 2022 answers
++ * (tools/nt-answers/twenty/shstr.c); the words are our own.
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
++
++STRINGTABLE
++BEGIN
++    1033    "Open file locat&ion"
++    4131    "Folder"
++    4161    "Control Panel"
++    5376    "Open wit&h"
++    5383    "Look for a program that opens this file"
++    5386    "Pin to tas&kbar"
++    8506    "Open command &window here"
++    8768    "Read-only"
++    8769    "Hidden"
++    8770    "System"
++    8976    "Name"
++    8978    "Size"
++    8980    "Date Modified"
++    9007    "Pictures#*.jpg;*.jpeg;*.gif;*.png;*.tif;*.tiff;*.bmp;*.ico#All files#*.*#"
++    9014    "Programs#*.exe;*.pif;*.com;*.bat;*.cmd#All files#*.*#"
++    9047    "Only the link goes away, the files in the folder stay."
++    9216    "This PC"
++    9217    "Network"
++    9227    "My Documents"
++    9309    "Removable Disk"
++    9319    "Network Drive"
++    9750    "Download later"
++    9751    "Cancel"
++    9752    "OK"
++    9753    "Can't open this file"
++    9754    "Start %1!s! first, then try again."
++    9808    "None"
++    9839    "Normal window"
++    9840    "Minimized"
++    10210   "&Install"
++    10564   "Empty Recycle &Bin"
++    12560   "Burn to Disc"
++    12690   "Videos and films are kept here."
++    12715   "Window Switcher"
++    12850   "Open"
++    12852   "Execute"
++    16769   "The copy will not be encrypted. Move the file anyway?"
++    16817   "Something in this folder is in use."
++    21769   "Desktop"
++    21798   "Downloads"
++    21813   "Users"
++    21815   "Files waiting to be burned"
++    22022   "Command Prompt"
++    22026   "Disk Cleanup"
++    24389   "See the network connections"
++    30304   "Copy To &folder..."
++    30305   "Mo&ve To folder..."
++    30312   "Se&nd to"
++    30315   "Ne&w"
++    30318   "&Shortcut"
++    30328   "Copy &as path"
++    30329   "Copy path"
++    30336   "Put the paths of what is selected on the clipboard."
++    30479   "Show in the list of all programs"
++    30480   "Computer"
++    30481   "Network"
++    30485   "Documents"
++    30486   "Pictures"
++    30487   "Music"
++    30497   "Personal folder"
++    30500   "Show hidden files, folders, and drives"
++    30504   "Full path in the title bar"
++    30608   "Pin to Start list"
++    31236   "New folder"
++    31276   "Select all"
++    31287   "Slide show"
++    31288   "Show the pictures and videos one after another."
++    31368   "Open the folder this item is in"
++    31433   "Details"
++    31494   "Sync"
++    32788   "Expand Folders"
++    32789   "Collapse Folders"
++    33281   "Restart"
++    33553   "Delete"
++    33555   "Properties"
++    33562   "Paste"
++    33578   "Small Icons"
++    34575   "Documents"
++    34577   "Folder for documents"
++    34608   "Change icon"
++    34618   "Show in navigation pane"
++    34830   "Day"
++    37394   "Permanently delete"
++    37444   "Open command prompt as &administrator"
++    37448   "Open PowerShell as &administrator"
++    37449   "Open a window for typing PowerShell commands."
++    37514   "Extract all"
++    38192   "%s items"
++    50690   "Arrange by:"
++    51201   "&Pin to Start"
++    51377   "Pin to Quick access"
++END
+--- a/dlls/shell32/shell32.rc
++++ b/dlls/shell32/shell32.rc
+@@ -1351,4 +1351,7 @@
+ #define WINE_FILEVERSION 10,0,19041,5796
+ #define WINE_EXTRAVALUES VALUE "OLESelfRegister",""
+ 
++/* in here because a block of sixteen strings cannot come from two files */
++#include "labels.rc"
++
+ #include "wine/wine_common_ver.rc"
+--- a/dlls/shell32/shell32_main.h
++++ b/dlls/shell32/shell32_main.h
+@@ -123,6 +123,14 @@
+ HRESULT WINAPI ShellWindows_Constructor(IUnknown *outer, REFIID iid, void **out);
+ 
+ HRESULT IShellLink_ConstructFromFile(IUnknown * pUnkOuter, REFIID riid, LPCITEMIDLIST pidl, IUnknown **ppv);
++/* SHELLEXECUTEINFOW.fMask, when it has none of SEE_MASK_CLASSALL: what lpClass holds */
++#define SHELL_HAS_LINK_NAME 0x00010000
++#define SHELL_HAS_TITLE     0x00020000
++/* STARTUPINFOW.dwFlags */
++#ifndef STARTF_TITLEISLINKNAME
++#define STARTF_TITLEISLINKNAME 0x00000800
++#endif
++
+ HRESULT shelllink_invoke_command(IContextMenu *menu, LPCMINVOKECOMMANDINFO ici, ULONG mask, HANDLE *process);
+ 
+ LPEXTRACTICONA	IExtractIconA_Constructor(LPCITEMIDLIST);
+--- a/dlls/shell32/shelllink.c
++++ b/dlls/shell32/shelllink.c
+@@ -2658,6 +2658,11 @@
+     sei.lpDirectory = This->sWorkDir;
+     sei.lpParameters = args;
+     sei.lpVerb = L"Open";
++    if (This->filepath)
++    {
++        sei.fMask |= SHELL_HAS_LINK_NAME;
++        sei.lpClass = This->filepath;
++    }
+ 
+     if( ShellExecuteExW( &sei ) )
+         r = S_OK;
+--- a/dlls/shell32/shlexec.c
++++ b/dlls/shell32/shlexec.c
+@@ -354,6 +354,12 @@
+     startup.cb = sizeof(STARTUPINFOW);
+     startup.dwFlags = STARTF_USESHOWWINDOW;
+     startup.wShowWindow = psei->nShow;
++    /* STARTUPINFOW: the title of a program opened by a shortcut is the shortcut's path */
++    if (psei->lpClass && !(psei->fMask & SEE_MASK_CLASSALL) && (psei->fMask & (SHELL_HAS_LINK_NAME | SHELL_HAS_TITLE)))
++    {
++        startup.lpTitle = (WCHAR *)psei->lpClass;
++        if (psei->fMask & SHELL_HAS_LINK_NAME) startup.dwFlags |= STARTF_TITLEISLINKNAME;
++    }
+     dwCreationFlags = CREATE_UNICODE_ENVIRONMENT;
+     if (!(psei->fMask & SEE_MASK_NO_CONSOLE))
+         dwCreationFlags |= CREATE_NEW_CONSOLE;
+@@ -1674,24 +1680,17 @@
+     DWORD len;
+     WCHAR *wszQuotedCmd;
+ 
+-    /* Length of quotes plus length of command plus NULL terminator */
+-    len = 2 + lstrlenW(wcmd) + 1;
+-    if (wszParameters[0])
+-    {
+-        /* Length of space plus length of parameters */
+-        len += 1 + lstrlenW(wszParameters);
+-    }
++    /* Quotes, command, blank, parameters, NULL terminator. The blank is there without parameters too:
++     * programs look for their arguments right after it (twenty/launchline.c). */
++    len = 2 + lstrlenW(wcmd) + 1 + lstrlenW(wszParameters) + 1;
+     wszQuotedCmd = malloc(len * sizeof(WCHAR));
+     /* Must quote to handle case where cmd contains spaces,
+      * else security hole if malicious user creates executable file "C:\\Program"
+      */
+     lstrcpyW(wszQuotedCmd, L"\"");
+     lstrcatW(wszQuotedCmd, wcmd);
+-    lstrcatW(wszQuotedCmd, L"\"");
+-    if (wszParameters[0]) {
+-        lstrcatW(wszQuotedCmd, L" ");
+-        lstrcatW(wszQuotedCmd, wszParameters);
+-    }
++    lstrcatW(wszQuotedCmd, L"\" ");
++    lstrcatW(wszQuotedCmd, wszParameters);
+     TRACE("app %s verb %s => cmd %s key %s\n", debugstr_w(wszApplicationName), debugstr_w(psei->lpVerb), debugstr_w(wszQuotedCmd), debugstr_w(wszKeyname));
+     if (*wszKeyname)
+         retval = execute_from_key(wszKeyname, wszApplicationName, env, psei->lpParameters, wcmd, execfunc, psei, psei_out);
+--- a/po/zh_CN.po
++++ b/po/zh_CN.po
+@@ -32609,3 +32609,267 @@
+ #: dlls/kernelbase/winerror.mc
+ msgid "The media output could not be created.\n"
+ msgstr "建不了媒体的输出。\n"
++
++#: dlls/shell32/labels.rc
++msgid "Open file locat&ion"
++msgstr "打开文件所在的位置(&I)"
++
++#: dlls/shell32/labels.rc
++msgid "Open wit&h"
++msgstr "打开方式(&H)"
++
++#: dlls/shell32/labels.rc
++msgid "Look for a program that opens this file"
++msgstr "找一个能打开这种文件的软件"
++
++#: dlls/shell32/labels.rc
++msgid "Pin to tas&kbar"
++msgstr "固定到任务栏(&K)"
++
++#: dlls/shell32/labels.rc
++msgid "Open command &window here"
++msgstr "在此处打开命令窗口(&W)"
++
++#: dlls/shell32/labels.rc
++msgid "Read-only"
++msgstr "只读"
++
++#: dlls/shell32/labels.rc
++msgid "Hidden"
++msgstr "隐藏"
++
++#: dlls/shell32/labels.rc
++msgid "System"
++msgstr "系统"
++
++#: dlls/shell32/labels.rc
++msgid "Date Modified"
++msgstr "修改日期"
++
++#: dlls/shell32/labels.rc
++msgid "Pictures#*.jpg;*.jpeg;*.gif;*.png;*.tif;*.tiff;*.bmp;*.ico#All files#*.*#"
++msgstr "图片#*.jpg;*.jpeg;*.gif;*.png;*.tif;*.tiff;*.bmp;*.ico#所有文件#*.*#"
++
++#: dlls/shell32/labels.rc
++msgid "Programs#*.exe;*.pif;*.com;*.bat;*.cmd#All files#*.*#"
++msgstr "程序#*.exe;*.pif;*.com;*.bat;*.cmd#所有文件#*.*#"
++
++#: dlls/shell32/labels.rc
++msgid "Only the link goes away, the files in the folder stay."
++msgstr "只去掉这个链接，文件夹里的文件还在。"
++
++#: dlls/shell32/labels.rc
++msgid "Network"
++msgstr "网络"
++
++#: dlls/shell32/labels.rc
++msgid "My Documents"
++msgstr "我的文档"
++
++#: dlls/shell32/labels.rc
++msgid "Removable Disk"
++msgstr "可移动磁盘"
++
++#: dlls/shell32/labels.rc
++msgid "Network Drive"
++msgstr "网络驱动器"
++
++#: dlls/shell32/labels.rc
++msgid "Download later"
++msgstr "以后再下载"
++
++#: dlls/shell32/labels.rc
++msgid "Can't open this file"
++msgstr "打不开这个文件"
++
++#: dlls/shell32/labels.rc
++msgid "Start %1!s! first, then try again."
++msgstr "请先打开 %1!s!，再试一次。"
++
++#: dlls/shell32/labels.rc
++msgid "Normal window"
++msgstr "常规窗口"
++
++#: dlls/shell32/labels.rc
++msgid "Minimized"
++msgstr "最小化"
++
++#: dlls/shell32/labels.rc
++msgid "Empty Recycle &Bin"
++msgstr "清空回收站(&B)"
++
++#: dlls/shell32/labels.rc
++msgid "Burn to Disc"
++msgstr "刻录到光盘"
++
++#: dlls/shell32/labels.rc
++msgid "Videos and films are kept here."
++msgstr "这里放视频和电影。"
++
++#: dlls/shell32/labels.rc
++msgid "Window Switcher"
++msgstr "窗口切换"
++
++#: dlls/shell32/labels.rc
++msgid "Execute"
++msgstr "执行"
++
++#: dlls/shell32/labels.rc
++msgid "The copy will not be encrypted. Move the file anyway?"
++msgstr "搬过去以后不再加密，还要移动吗？"
++
++#: dlls/shell32/labels.rc
++msgid "Something in this folder is in use."
++msgstr "文件夹里有东西正在用。"
++
++#: dlls/shell32/labels.rc
++msgid "Files waiting to be burned"
++msgstr "等着刻录的文件"
++
++#: dlls/shell32/labels.rc
++msgid "Command Prompt"
++msgstr "命令提示符"
++
++#: dlls/shell32/labels.rc
++msgid "Disk Cleanup"
++msgstr "磁盘清理"
++
++#: dlls/shell32/labels.rc
++msgid "See the network connections"
++msgstr "查看网络连接"
++
++#: dlls/shell32/labels.rc
++msgid "Copy To &folder..."
++msgstr "复制到文件夹(&F)..."
++
++#: dlls/shell32/labels.rc
++msgid "Mo&ve To folder..."
++msgstr "移动到文件夹(&V)..."
++
++#: dlls/shell32/labels.rc
++msgid "Se&nd to"
++msgstr "发送到(&N)"
++
++#: dlls/shell32/labels.rc
++msgid "&Shortcut"
++msgstr "快捷方式(&S)"
++
++#: dlls/shell32/labels.rc
++msgid "Copy &as path"
++msgstr "复制为路径(&A)"
++
++#: dlls/shell32/labels.rc
++msgid "Copy path"
++msgstr "复制路径"
++
++#: dlls/shell32/labels.rc
++msgid "Put the paths of what is selected on the clipboard."
++msgstr "把选中项的路径放进剪贴板。"
++
++#: dlls/shell32/labels.rc
++msgid "Show in the list of all programs"
++msgstr "在所有程序的列表里显示"
++
++#: dlls/shell32/labels.rc
++msgid "Computer"
++msgstr "计算机"
++
++#: dlls/shell32/labels.rc
++msgid "Personal folder"
++msgstr "个人文件夹"
++
++#: dlls/shell32/labels.rc
++msgid "Show hidden files, folders, and drives"
++msgstr "显示隐藏的文件、文件夹和驱动器"
++
++#: dlls/shell32/labels.rc
++msgid "Full path in the title bar"
++msgstr "标题栏里显示完整路径"
++
++#: dlls/shell32/labels.rc
++msgid "Pin to Start list"
++msgstr "固定到“开始”列表"
++
++#: dlls/shell32/labels.rc
++msgid "New folder"
++msgstr "新建文件夹"
++
++#: dlls/shell32/labels.rc
++msgid "Select all"
++msgstr "全选"
++
++#: dlls/shell32/labels.rc
++msgid "Slide show"
++msgstr "幻灯片放映"
++
++#: dlls/shell32/labels.rc
++msgid "Show the pictures and videos one after another."
++msgstr "一张接一张地放图片和视频。"
++
++#: dlls/shell32/labels.rc
++msgid "Open the folder this item is in"
++msgstr "打开这一项所在的文件夹"
++
++#: dlls/shell32/labels.rc
++msgid "Expand Folders"
++msgstr "展开文件夹"
++
++#: dlls/shell32/labels.rc
++msgid "Collapse Folders"
++msgstr "折叠文件夹"
++
++#: dlls/shell32/labels.rc
++msgid "Small Icons"
++msgstr "小图标"
++
++#: dlls/shell32/labels.rc
++msgid "Folder for documents"
++msgstr "放文档的文件夹"
++
++#: dlls/shell32/labels.rc
++msgid "Change icon"
++msgstr "更改图标"
++
++#: dlls/shell32/labels.rc
++msgid "Show in navigation pane"
++msgstr "在导航窗格中显示"
++
++#: dlls/shell32/labels.rc
++msgid "Day"
++msgstr "天"
++
++#: dlls/shell32/labels.rc
++msgid "Permanently delete"
++msgstr "永久删除"
++
++#: dlls/shell32/labels.rc
++msgid "Open command prompt as &administrator"
++msgstr "以管理员身份打开命令提示符(&A)"
++
++#: dlls/shell32/labels.rc
++msgid "Open PowerShell as &administrator"
++msgstr "以管理员身份打开 PowerShell(&A)"
++
++#: dlls/shell32/labels.rc
++msgid "Open a window for typing PowerShell commands."
++msgstr "打开一个可以输入 PowerShell 命令的窗口。"
++
++#: dlls/shell32/labels.rc
++msgid "Extract all"
++msgstr "全部解压缩"
++
++#: dlls/shell32/labels.rc
++msgid "%s items"
++msgstr "%s 个项目"
++
++#: dlls/shell32/labels.rc
++msgid "Arrange by:"
++msgstr "排列方式:"
++
++#: dlls/shell32/labels.rc
++msgid "&Pin to Start"
++msgstr "固定到“开始”屏幕(&P)"
++
++#: dlls/shell32/labels.rc
++msgid "Pin to Quick access"
++msgstr "固定到快速访问"
