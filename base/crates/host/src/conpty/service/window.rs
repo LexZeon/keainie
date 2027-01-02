@@ -177,7 +177,7 @@ impl Screen {
         match event[0] {
             1 if event[4] != 0 && event[14..16] == [3, 0] && mode & 1 != 0 => self.character('\x03', false),
             1 | 2 if (event[0] == 1 || mode & 0x50 == 0x10) && self.events.len() < keys::MAX_EVENTS => {
-                self.events.push_back(event)
+                self.take_in(&event)
             }
             _ => {}
         }
@@ -345,10 +345,10 @@ mod tests {
         assert_eq!(number(&view, 64)?, 0x1000000 | '好' as u32);
         assert_eq!(number(&view, 44)?, 0xcccccc);
         s.input("echo 你好\r".as_bytes());
-        s.cook(0);
+        s.cook(0, console::READ_CONSOLE, 1 << 12);
         let command = s.lines.pop_front();
         s.input(b"\x1b[A\r");
-        s.cook(0);
+        s.cook(0, console::READ_CONSOLE, 1 << 12);
         assert_eq!(command, s.lines.pop_front());
         assert_eq!(command, Some("echo 你好\r\n".encode_utf16().collect()));
         Ok(())

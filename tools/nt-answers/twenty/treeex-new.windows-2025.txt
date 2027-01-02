@@ -1,0 +1,46 @@
+start 0 style 84000000
+bit 0 answer 0 now 1 style 84000000 ex 0
+bit 1 answer 0 now 2 style 84000000 ex 0
+bit 2 answer 0 now 4 style 84000000 ex 0
+bit 3 answer 0 now 8 style 84000000 ex 0
+bit 4 answer 0 now 10 style 84000000 ex 0
+bit 5 answer 0 now 20 style 84000000 ex 0
+bit 6 answer 0 now 40 style 84000000 ex 0
+bit 7 answer 0 now 80 style 84000000 ex 0
+bit 8 answer 0 now 100 style 84000000 ex 0
+bit 9 answer 0 now 200 style 84000000 ex 0
+bit 10 answer 0 now 400 style 84000000 ex 0
+bit 11 answer 0 now 800 style 84000000 ex 0
+bit 12 answer 0 now 1000 style 84000000 ex 0
+bit 13 answer 0 now 2000 style 84000000 ex 0
+bit 14 answer 0 now 4000 style 84000000 ex 0
+bit 15 answer 0 now 8000 style 84000000 ex 0
+bit 16 answer 0 now 10000 style 84000000 ex 0
+bit 17 answer 0 now 20000 style 84000000 ex 0
+bit 18 answer 0 now 40000 style 84000000 ex 0
+bit 19 answer 0 now 80000 style 84000000 ex 0
+bit 20 answer 0 now 100000 style 84000000 ex 0
+bit 21 answer 0 now 200000 style 84000000 ex 0
+bit 22 answer 0 now 400000 style 84000000 ex 0
+bit 23 answer 0 now 800000 style 84000000 ex 0
+bit 24 answer 0 now 1000000 style 84000000 ex 0
+bit 25 answer 0 now 2000000 style 84000000 ex 0
+bit 26 answer 0 now 4000000 style 84000000 ex 0
+bit 27 answer 0 now 8000000 style 84000000 ex 0
+bit 28 answer 0 now 10000000 style 84000000 ex 0
+bit 29 answer 0 now 20000000 style 84000000 ex 0
+bit 30 answer 0 now 40000000 style 84000000 ex 0
+bit 31 answer 0 now 80000000 style 84000000 ex 0
+mask 0 value 4 answer 0 now 4
+mask 4 value 0 answer 4 now 0
+mask 0 value ffffffff answer 0 now ffffffff
+mask ffffffff value 0 answer ffffffff now 0
+mask 4 value 4 answer 0 now 4
+mask 4 value 40 answer 4 now 0
+mask 44 value 40 answer 0 now 40
+mask 0 value 2 answer 40 now 2
+mask 80 value 80 answer 2 now 82
+mask 2 value 2 answer 82 now 82
+mask 2 value 0 answer 82 now 80
+mask ffff0000 value ffff0000 answer 80 now ffff0080
+done

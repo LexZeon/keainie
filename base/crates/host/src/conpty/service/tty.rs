@@ -119,7 +119,7 @@ impl Terminal {
             }
             return self.screen.control(End::Input, code, room, &[]).map(Some);
         }
-        self.screen.cook(wake);
+        self.screen.cook(wake, code, room);
         Ok(self.screen.take_line(code, room))
     }
 }

@@ -438,7 +438,11 @@ impl Port {
         ) {
             return Err(Status::INVALID_HANDLE);
         }
-        let bytes = self.ask(End::Input, console::READ_FILE, len as usize, &[])?;
+        let mut bytes = self.ask(End::Input, console::READ_FILE, len as usize, &[])?;
+        // 文档「ReadFile」：控制台里读到 Ctrl+Z 当读完（ReadConsoleA 照给）。看的是这一次的头一个字节，跟着它的一起扔掉
+        if bytes.first() == Some(&0x1a) {
+            bytes.clear();
+        }
         if bytes.len() > len as usize || !ProgramMemory::new().write(into, &bytes) {
             return Err(Status::ACCESS_VIOLATION);
         }

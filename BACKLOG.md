@@ -122,13 +122,14 @@
 | B316 | 底座：Direct3D 11 的视频解码（ID3D11VideoDevice 一类）和 DXVA2 没做，看片、串流软件退回处理器解 | 3 | 3 | — | 待做 |
 | B317 | 底座：真机有而我们没有的系统文件：regedt32、system.ini、lmhosts.sam、wbemdisp.tlb、提示音、几个 OLE DB 库（考题 sysfiles.c） | 1 | 1 | — | 待做 |
 | B318 | 底座：地址栏是带编辑框的下拉框时，先放字后变宽，头一个字滚在外面（Explorer++）；编辑框自己已和真机一样，差在下拉框的次序 | 1 | 1 | — | 待做 |
-| B319 | 底座：把盘当设备打开（`\\.\C:`、`\\.\PhysicalDrive0`）：打开、三十来个控制码、设备属性都答不了，量盘、认固态盘的软件会用；FindFirstVolume 也列不出卷。真 Windows 2022、2025、32 位已问全（283 行）。不读裸盘内容 | 2 | 2 | — | 待做 |
 | B320 | 底座：Playnite 要 Windows PowerShell 的 `System.Management.Automation`；照公开文档写一份装得上类型、真跑脚本时说不支持的 | 1 | 2 | — | 待做 |
 | B321 | 底座：WMI 还没有的类（Win32_Battery、Win32_PerfFormattedData_*、Win32_StartupCommand、Win32_UserAccount、Win32_Share、MSFT_Disk 等）和各类的方法，问起来给空的 | 2 | 2 | — | 待做 |
 | B322 | 底座：TCP、UDP、IP、ICMP 的统计（`GetTcpStatisticsEx` 一家）答不支持；查系统的第 18、21 类没有，第 2 类只填四格 | 1 | 1 | — | 待做 |
 | B323 | 底座：灰度平滑的字竖直方向没对齐网格，一倍屏上比真机糊；ClearType 量出的字框少算彩边一列（gbox.c 照真机有答案） | 2 | 2 | — | 待做 |
 | B324 | 底座：程序自己用一条 `fxsave`、`xsave` 写到没碰过的页，Rosetta 会让整个进程中止（补丁 1043 只管了系统库里那处） | 1 | 2 | — | 待查 |
 | B325 | 底座：拖进来的文件路径经过符号链接时整批不收 | 1 | 1 | — | 待做 |
+| B326 | 底座：Mono 的 `NetworkInterface.GetIPStatistics` 没做（LibreHardwareMonitor 一开就要），要先会自己重编 Mono 的类库 | 1 | 3 | — | 待做 |
+| B327 | 底座：程序给画布让控件画时，状态栏、标签页、日期框、列表框、滑块、多行编辑框和真机还有差（givendc.c 有答案） | 1 | 2 | — | 待做 |
 | B251 | [合树后无头验收](docs/research/verifypack.md)。四组入口已接，待在有配套 rt、SDK 的 Mac 上跑全，核对超时、真显卡和网页截图。 | — | — | — | 待外验 |
 | B252 | [底座 0.1.1 发版准备](docs/research/release011.md)。离线续装和同盘换版测试已过。v5-116 那笔的整包从头验完（App 五十项、二十五款过二十二），等用户点头公开。公开后再登记下载摘要，保留 0.1.0。 | — | — | — | 未发布 |
 | B253 | [App 和命令行失败提示](docs/research/appux.md)，[ADR 0395](docs/adr/0395-appux.md)。30 种语言的恢复提示和短诊断已接。待外验启动器弹窗、安装更新、真实故障，补后台附件通知和旧错误明细翻译。 | — | — | — | 待外验 |

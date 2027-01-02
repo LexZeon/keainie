@@ -1,0 +1,634 @@
+0 (30): 0
+0 shift(29): )
+0 ctrl(0): 0
+0 alt(30): <1b> 0
+0 ctrl-shift(0): )
+0 ctrl-alt(0): <1b> 0
+0 alt-shift(29): <1b> )
+0 all(0): <1b> )
+0 altgr(0): 0
+0 rctrl(0): 0
+0 ralt(30): 0
+1 (31): 1
+1 shift(21): !
+1 ctrl(0): 1
+1 alt(31): <1b> 1
+1 ctrl-shift(0): !
+1 ctrl-alt(0): <1b> 1
+1 alt-shift(21): <1b> !
+1 all(0): <1b> !
+1 altgr(0): 1
+1 rctrl(0): 1
+1 ralt(31): 1
+4 (34): 4
+4 shift(24): $
+4 ctrl(0): <1c>
+4 alt(34): <1b> 4
+4 ctrl-shift(0): <1c>
+4 ctrl-alt(0): <1b> <1c>
+4 alt-shift(24): <1b> $
+4 all(0): <1b> <1c>
+4 altgr(0): <1c>
+4 rctrl(0): <1c>
+4 ralt(34): 4
+5 (35): 5
+5 shift(25): %
+5 ctrl(0): <1d>
+5 alt(35): <1b> 5
+5 ctrl-shift(0): <1d>
+5 ctrl-alt(0): <1b> <1d>
+5 alt-shift(25): <1b> %
+5 all(0): <1b> <1d>
+5 altgr(0): <1d>
+5 rctrl(0): <1d>
+5 ralt(35): 5
+7 (37): 7
+7 shift(26): &
+7 ctrl(0): <1f>
+7 alt(37): <1b> 7
+7 ctrl-shift(0): <1f>
+7 ctrl-alt(0): <1b> <1f>
+7 alt-shift(26): <1b> &
+7 all(0): <1b> <1f>
+7 altgr(0): <1f>
+7 rctrl(0): <1f>
+7 ralt(37): 7
+9 (39): 9
+9 shift(28): (
+9 ctrl(0): 9
+9 alt(39): <1b> 9
+9 ctrl-shift(0): 9
+9 ctrl-alt(0): <1b> 9
+9 alt-shift(28): <1b> (
+9 all(0): <1b> 9
+9 altgr(0): 9
+9 rctrl(0): 9
+9 ralt(39): 9
+grave (60): `
+grave shift(7e): ~
+grave ctrl(0): +32/0/0/18/1
+grave alt(60): <1b> `
+grave ctrl-shift(0): <1e>
+grave ctrl-alt(0): <1b> +32/0/0/18/1
+grave alt-shift(7e): <1b> ~
+grave all(0): <1b> <1e>
+grave altgr(0): +32/0/0/18/1
+grave rctrl(0): +32/0/0/18/1
+grave ralt(60): `
+equal (3d): =
+equal shift(2b): +
+equal ctrl(0): =
+equal alt(3d): <1b> =
+equal ctrl-shift(0): +
+equal ctrl-alt(0): <1b> =
+equal alt-shift(2b): <1b> +
+equal all(0): <1b> +
+equal altgr(0): =
+equal rctrl(0): =
+equal ralt(3d): =
+comma (2c): ,
+comma shift(3c): <
+comma ctrl(0): ,
+comma alt(2c): <1b> ,
+comma ctrl-shift(0): <
+comma ctrl-alt(0): <1b> ,
+comma alt-shift(3c): <1b> <
+comma all(0): <1b> <
+comma altgr(0): ,
+comma rctrl(0): ,
+comma ralt(2c): ,
+period (2e): .
+period shift(3e): >
+period ctrl(0): .
+period alt(2e): <1b> .
+period ctrl-shift(0): >
+period ctrl-alt(0): <1b> .
+period alt-shift(3e): <1b> >
+period all(0): <1b> >
+period altgr(0): .
+period rctrl(0): .
+period ralt(2e): .
+semicolon (3b): ;
+semicolon shift(3a): :
+semicolon ctrl(0): ;
+semicolon alt(3b): <1b> ;
+semicolon ctrl-shift(0): :
+semicolon ctrl-alt(0): <1b> ;
+semicolon alt-shift(3a): <1b> :
+semicolon all(0): <1b> :
+semicolon altgr(0): ;
+semicolon rctrl(0): ;
+semicolon ralt(3b): ;
+quote (27): '
+quote shift(22): "
+quote ctrl(0): '
+quote alt(27): <1b> '
+quote ctrl-shift(0): "
+quote ctrl-alt(0): <1b> '
+quote alt-shift(22): <1b> "
+quote all(0): <1b> "
+quote altgr(0): '
+quote rctrl(0): '
+quote ralt(27): '
+rbracket (5d): ]
+rbracket shift(7d): }
+rbracket ctrl(1d): <1d>
+rbracket alt(5d): <1b> ]
+rbracket ctrl-shift(0): <1d>
+rbracket ctrl-alt(1d): <1d>
+rbracket alt-shift(7d): <1b> }
+rbracket all(0): <1b> <1d>
+rbracket altgr(1d): <1d>
+rbracket rctrl(1d): <1d>
+rbracket ralt(5d): ]
+oem102 (5c): \
+oem102 shift(7c): |
+oem102 ctrl(1c): <1c>
+oem102 alt(5c): <1b> \
+oem102 ctrl-shift(0): <1c>
+oem102 ctrl-alt(1c): <1c>
+oem102 alt-shift(7c): <1b> |
+oem102 all(0): <1b> <1c>
+oem102 altgr(1c): <1c>
+oem102 rctrl(1c): <1c>
+oem102 ralt(5c): \
+pad0 (30): 0
+pad0 shift(0): nothing
+pad0 ctrl(0): 0
+pad0 alt(30): nothing
+pad0 ctrl-shift(0): nothing
+pad0 ctrl-alt(0): <1b> 0
+pad0 alt-shift(0): nothing
+pad0 all(0): nothing
+pad0 altgr(0): 0
+pad0 rctrl(0): 0
+pad0 ralt(30): 0
+pad1 (31): 1
+pad1 shift(0): nothing
+pad1 ctrl(0): 1
+pad1 alt(31): nothing
+pad1 ctrl-shift(0): nothing
+pad1 ctrl-alt(0): <1b> 1
+pad1 alt-shift(0): nothing
+pad1 all(0): nothing
+pad1 altgr(0): 1
+pad1 rctrl(0): 1
+pad1 ralt(31): 1
+pad2 (32): 2
+pad2 shift(0): nothing
+pad2 ctrl(0): +32/0/0/18/1
+pad2 alt(32): nothing
+pad2 ctrl-shift(0): nothing
+pad2 ctrl-alt(0): <1b> +32/0/0/18/1
+pad2 alt-shift(0): nothing
+pad2 all(0): nothing
+pad2 altgr(0): +32/0/0/18/1
+pad2 rctrl(0): +32/0/0/18/1
+pad2 ralt(32): 2
+pad9 (39): 9
+pad9 shift(0): nothing
+pad9 ctrl(0): 9
+pad9 alt(39): nothing
+pad9 ctrl-shift(0): nothing
+pad9 ctrl-alt(0): <1b> 9
+pad9 alt-shift(0): nothing
+pad9 all(0): nothing
+pad9 altgr(0): 9
+pad9 rctrl(0): 9
+pad9 ralt(39): 9
+padpoint (2e): .
+padpoint shift(2e): .
+padpoint ctrl(0): .
+padpoint alt(2e): <1b> .
+padpoint ctrl-shift(0): .
+padpoint ctrl-alt(0): <1b> .
+padpoint alt-shift(2e): <1b> .
+padpoint all(0): <1b> .
+padpoint altgr(0): .
+padpoint rctrl(0): .
+padpoint ralt(2e): .
+padmul (2a): *
+padmul shift(2a): *
+padmul ctrl(0): *
+padmul alt(2a): <1b> *
+padmul ctrl-shift(0): *
+padmul ctrl-alt(0): <1b> *
+padmul alt-shift(2a): <1b> *
+padmul all(0): <1b> *
+padmul altgr(0): *
+padmul rctrl(0): *
+padmul ralt(2a): *
+padsub (2d): -
+padsub shift(2d): -
+padsub ctrl(0): -
+padsub alt(2d): <1b> -
+padsub ctrl-shift(0): -
+padsub ctrl-alt(0): <1b> -
+padsub alt-shift(2d): <1b> -
+padsub all(0): <1b> -
+padsub altgr(0): -
+padsub rctrl(0): -
+padsub ralt(2d): -
+f7 (0): <1b> [ 1 8 ~
+f7 shift(0): <1b> [ 1 8 ; 2 ~
+f7 ctrl(0): <1b> [ 1 8 ; 5 ~
+f7 alt(0): <1b> [ 1 8 ; 3 ~
+f7 ctrl-shift(0): <1b> [ 1 8 ; 6 ~
+f7 ctrl-alt(0): <1b> [ 1 8 ; 7 ~
+f7 alt-shift(0): <1b> [ 1 8 ; 4 ~
+f7 all(0): <1b> [ 1 8 ; 8 ~
+f7 altgr(0): <1b> [ 1 8 ; 5 ~
+f7 rctrl(0): <1b> [ 1 8 ; 5 ~
+f7 ralt(0): <1b> [ 1 8 ~
+f8 (0): <1b> [ 1 9 ~
+f8 shift(0): <1b> [ 1 9 ; 2 ~
+f8 ctrl(0): <1b> [ 1 9 ; 5 ~
+f8 alt(0): <1b> [ 1 9 ; 3 ~
+f8 ctrl-shift(0): <1b> [ 1 9 ; 6 ~
+f8 ctrl-alt(0): <1b> [ 1 9 ; 7 ~
+f8 alt-shift(0): <1b> [ 1 9 ; 4 ~
+f8 all(0): <1b> [ 1 9 ; 8 ~
+f8 altgr(0): <1b> [ 1 9 ; 5 ~
+f8 rctrl(0): <1b> [ 1 9 ; 5 ~
+f8 ralt(0): <1b> [ 1 9 ~
+f14 (0): <1b> [ 2 6 ~
+f14 shift(0): <1b> [ 2 6 ; 2 ~
+f14 ctrl(0): <1b> [ 2 6 ; 5 ~
+f14 alt(0): <1b> [ 2 6 ; 3 ~
+f14 ctrl-shift(0): <1b> [ 2 6 ; 6 ~
+f14 ctrl-alt(0): <1b> [ 2 6 ; 7 ~
+f14 alt-shift(0): <1b> [ 2 6 ; 4 ~
+f14 all(0): <1b> [ 2 6 ; 8 ~
+f14 altgr(0): <1b> [ 2 6 ; 5 ~
+f14 rctrl(0): <1b> [ 2 6 ; 5 ~
+f14 ralt(0): <1b> [ 2 6 ~
+f15 (0): <1b> [ 2 8 ~
+f15 shift(0): <1b> [ 2 8 ; 2 ~
+f15 ctrl(0): <1b> [ 2 8 ; 5 ~
+f15 alt(0): <1b> [ 2 8 ; 3 ~
+f15 ctrl-shift(0): <1b> [ 2 8 ; 6 ~
+f15 ctrl-alt(0): <1b> [ 2 8 ; 7 ~
+f15 alt-shift(0): <1b> [ 2 8 ; 4 ~
+f15 all(0): <1b> [ 2 8 ; 8 ~
+f15 altgr(0): <1b> [ 2 8 ; 5 ~
+f15 rctrl(0): <1b> [ 2 8 ; 5 ~
+f15 ralt(0): <1b> [ 2 8 ~
+f16 (0): <1b> [ 2 9 ~
+f16 shift(0): <1b> [ 2 9 ; 2 ~
+f16 ctrl(0): <1b> [ 2 9 ; 5 ~
+f16 alt(0): <1b> [ 2 9 ; 3 ~
+f16 ctrl-shift(0): <1b> [ 2 9 ; 6 ~
+f16 ctrl-alt(0): <1b> [ 2 9 ; 7 ~
+f16 alt-shift(0): <1b> [ 2 9 ; 4 ~
+f16 all(0): <1b> [ 2 9 ; 8 ~
+f16 altgr(0): <1b> [ 2 9 ; 5 ~
+f16 rctrl(0): <1b> [ 2 9 ; 5 ~
+f16 ralt(0): <1b> [ 2 9 ~
+f17 (0): <1b> [ 3 1 ~
+f17 shift(0): <1b> [ 3 1 ; 2 ~
+f17 ctrl(0): <1b> [ 3 1 ; 5 ~
+f17 alt(0): <1b> [ 3 1 ; 3 ~
+f17 ctrl-shift(0): <1b> [ 3 1 ; 6 ~
+f17 ctrl-alt(0): <1b> [ 3 1 ; 7 ~
+f17 alt-shift(0): <1b> [ 3 1 ; 4 ~
+f17 all(0): <1b> [ 3 1 ; 8 ~
+f17 altgr(0): <1b> [ 3 1 ; 5 ~
+f17 rctrl(0): <1b> [ 3 1 ; 5 ~
+f17 ralt(0): <1b> [ 3 1 ~
+f18 (0): <1b> [ 3 2 ~
+f18 shift(0): <1b> [ 3 2 ; 2 ~
+f18 ctrl(0): <1b> [ 3 2 ; 5 ~
+f18 alt(0): <1b> [ 3 2 ; 3 ~
+f18 ctrl-shift(0): <1b> [ 3 2 ; 6 ~
+f18 ctrl-alt(0): <1b> [ 3 2 ; 7 ~
+f18 alt-shift(0): <1b> [ 3 2 ; 4 ~
+f18 all(0): <1b> [ 3 2 ; 8 ~
+f18 altgr(0): <1b> [ 3 2 ; 5 ~
+f18 rctrl(0): <1b> [ 3 2 ; 5 ~
+f18 ralt(0): <1b> [ 3 2 ~
+f19 (0): <1b> [ 3 3 ~
+f19 shift(0): <1b> [ 3 3 ; 2 ~
+f19 ctrl(0): <1b> [ 3 3 ; 5 ~
+f19 alt(0): <1b> [ 3 3 ; 3 ~
+f19 ctrl-shift(0): <1b> [ 3 3 ; 6 ~
+f19 ctrl-alt(0): <1b> [ 3 3 ; 7 ~
+f19 alt-shift(0): <1b> [ 3 3 ; 4 ~
+f19 all(0): <1b> [ 3 3 ; 8 ~
+f19 altgr(0): <1b> [ 3 3 ; 5 ~
+f19 rctrl(0): <1b> [ 3 3 ; 5 ~
+f19 ralt(0): <1b> [ 3 3 ~
+f21 (0): nothing
+f21 shift(0): nothing
+f21 ctrl(0): nothing
+f21 alt(0): nothing
+f21 ctrl-shift(0): nothing
+f21 ctrl-alt(0): nothing
+f21 alt-shift(0): nothing
+f21 all(0): nothing
+f21 altgr(0): nothing
+f21 rctrl(0): nothing
+f21 ralt(0): nothing
+f24 (0): nothing
+f24 shift(0): nothing
+f24 ctrl(0): nothing
+f24 alt(0): nothing
+f24 ctrl-shift(0): nothing
+f24 ctrl-alt(0): nothing
+f24 alt-shift(0): nothing
+f24 all(0): nothing
+f24 altgr(0): nothing
+f24 rctrl(0): nothing
+f24 ralt(0): nothing
+break (3): <3>
+break shift(3): <3>
+break ctrl(3): <3>
+break alt(3): <1b> <3>
+break ctrl-shift(0): <3>
+break ctrl-alt(3): <3>
+break alt-shift(3): <1b> <3>
+break all(0): <1b> <3>
+break altgr(3): <3>
+break rctrl(3): <3>
+break ralt(3): <3>
+scroll (0): nothing
+scroll shift(0): nothing
+scroll ctrl(0): nothing
+scroll alt(0): nothing
+scroll ctrl-shift(0): nothing
+scroll ctrl-alt(0): nothing
+scroll alt-shift(0): nothing
+scroll all(0): nothing
+scroll altgr(0): nothing
+scroll rctrl(0): nothing
+scroll ralt(0): nothing
+numlock (0): nothing
+numlock shift(0): nothing
+numlock ctrl(0): nothing
+numlock alt(0): nothing
+numlock ctrl-shift(0): nothing
+numlock ctrl-alt(0): nothing
+numlock alt-shift(0): nothing
+numlock all(0): nothing
+numlock altgr(0): nothing
+numlock rctrl(0): nothing
+numlock ralt(0): nothing
+c (63): c
+c shift(43): C
+c ctrl(3): <3>
+c alt(63): <1b> c
+c ctrl-shift(3): <3>
+c ctrl-alt(3): <3>
+c alt-shift(43): <1b> C
+c all(3): <3>
+c altgr(3): <3>
+c rctrl(3): <3>
+c ralt(63): c
+m (6d): m
+m shift(4d): M
+m ctrl(d): <d>
+m alt(6d): <1b> m
+m ctrl-shift(d): <d>
+m ctrl-alt(d): <d>
+m alt-shift(4d): <1b> M
+m all(d): <d>
+m altgr(d): <d>
+m rctrl(d): <d>
+m ralt(6d): m
+i (69): i
+i shift(49): I
+i ctrl(9): <9>
+i alt(69): <1b> i
+i ctrl-shift(9): <9>
+i ctrl-alt(9): <9>
+i alt-shift(49): <1b> I
+i all(9): <9>
+i altgr(9): <9>
+i rctrl(9): <9>
+i ralt(69): i
+h (68): h
+h shift(48): H
+h ctrl(8): <8>
+h alt(68): <1b> h
+h ctrl-shift(8): <8>
+h ctrl-alt(8): <8>
+h alt-shift(48): <1b> H
+h all(8): <8>
+h altgr(8): <8>
+h rctrl(8): <8>
+h ralt(68): h
+select (0): nothing
+select shift(0): nothing
+select ctrl(0): nothing
+select alt(0): nothing
+select ctrl-shift(0): nothing
+select ctrl-alt(0): nothing
+select alt-shift(0): nothing
+select all(0): nothing
+select altgr(0): nothing
+select rctrl(0): nothing
+select ralt(0): nothing
+help (0): nothing
+help shift(0): nothing
+help ctrl(0): nothing
+help alt(0): nothing
+help ctrl-shift(0): nothing
+help ctrl-alt(0): nothing
+help alt-shift(0): nothing
+help all(0): nothing
+help altgr(0): nothing
+help rctrl(0): nothing
+help ralt(0): nothing
+backkey (0): nothing
+backkey shift(0): nothing
+backkey ctrl(0): nothing
+backkey alt(0): nothing
+backkey ctrl-shift(0): nothing
+backkey ctrl-alt(0): nothing
+backkey alt-shift(0): nothing
+backkey all(0): nothing
+backkey altgr(0): nothing
+backkey rctrl(0): nothing
+backkey ralt(0): nothing
+lshift (0): nothing
+lshift shift(0): nothing
+lshift ctrl(0): nothing
+lshift alt(0): nothing
+lshift ctrl-shift(0): nothing
+lshift ctrl-alt(0): nothing
+lshift alt-shift(0): nothing
+lshift all(0): nothing
+lshift altgr(0): nothing
+lshift rctrl(0): nothing
+lshift ralt(0): nothing
+none (0): +32/0/0/18/1
+none shift(0): +32/0/0/18/1
+none ctrl(0): +32/0/0/18/1
+none alt(0): +32/0/0/18/1
+none ctrl-shift(0): +32/0/0/18/1
+none ctrl-alt(0): +32/0/0/18/1
+none alt-shift(0): +32/0/0/18/1
+none all(0): +32/0/0/18/1
+none altgr(0): +32/0/0/18/1
+none rctrl(0): +32/0/0/18/1
+none ralt(0): +32/0/0/18/1
+cursor
+up (0): <1b> O A
+up shift(0): <1b> [ 1 ; 2 A
+up ctrl(0): <1b> [ 1 ; 5 A
+up alt(0): <1b> [ 1 ; 3 A
+up ctrl-shift(0): <1b> [ 1 ; 6 A
+up ctrl-alt(0): <1b> [ 1 ; 7 A
+up alt-shift(0): <1b> [ 1 ; 4 A
+up all(0): <1b> [ 1 ; 8 A
+up altgr(0): <1b> [ 1 ; 5 A
+up rctrl(0): <1b> [ 1 ; 5 A
+up ralt(0): <1b> O A
+home (0): <1b> O H
+home shift(0): <1b> [ 1 ; 2 H
+home ctrl(0): <1b> [ 1 ; 5 H
+home alt(0): <1b> [ 1 ; 3 H
+home ctrl-shift(0): <1b> [ 1 ; 6 H
+home ctrl-alt(0): <1b> [ 1 ; 7 H
+home alt-shift(0): <1b> [ 1 ; 4 H
+home all(0): <1b> [ 1 ; 8 H
+home altgr(0): <1b> [ 1 ; 5 H
+home rctrl(0): <1b> [ 1 ; 5 H
+home ralt(0): <1b> O H
+f1 (0): <1b> O P
+f1 shift(0): <1b> [ 1 ; 2 P
+f1 ctrl(0): <1b> [ 1 ; 5 P
+f1 alt(0): <1b> [ 1 ; 3 P
+f1 ctrl-shift(0): <1b> [ 1 ; 6 P
+f1 ctrl-alt(0): <1b> [ 1 ; 7 P
+f1 alt-shift(0): <1b> [ 1 ; 4 P
+f1 all(0): <1b> [ 1 ; 8 P
+f1 altgr(0): <1b> [ 1 ; 5 P
+f1 rctrl(0): <1b> [ 1 ; 5 P
+f1 ralt(0): <1b> O P
+keypad
+padup (0): <1b> [ A
+padup shift(0): <1b> [ 1 ; 2 A
+padup ctrl(0): <1b> [ 1 ; 5 A
+padup alt(0): <1b> [ 1 ; 3 A
+padup ctrl-shift(0): <1b> [ 1 ; 6 A
+padup ctrl-alt(0): <1b> [ 1 ; 7 A
+padup alt-shift(0): <1b> [ 1 ; 4 A
+padup all(0): <1b> [ 1 ; 8 A
+padup altgr(0): <1b> [ 1 ; 5 A
+padup rctrl(0): <1b> [ 1 ; 5 A
+padup ralt(0): <1b> [ A
+padhome (0): <1b> [ H
+padhome shift(0): <1b> [ 1 ; 2 H
+padhome ctrl(0): <1b> [ 1 ; 5 H
+padhome alt(0): <1b> [ 1 ; 3 H
+padhome ctrl-shift(0): <1b> [ 1 ; 6 H
+padhome ctrl-alt(0): <1b> [ 1 ; 7 H
+padhome alt-shift(0): <1b> [ 1 ; 4 H
+padhome all(0): <1b> [ 1 ; 8 H
+padhome altgr(0): <1b> [ 1 ; 5 H
+padhome rctrl(0): <1b> [ 1 ; 5 H
+padhome ralt(0): <1b> [ H
+padclear (0): <1b> [ E
+padclear shift(0): <1b> [ 1 ; 2 E
+padclear ctrl(0): <1b> [ 1 ; 5 E
+padclear alt(0): <1b> [ 1 ; 3 E
+padclear ctrl-shift(0): <1b> [ 1 ; 6 E
+padclear ctrl-alt(0): <1b> [ 1 ; 7 E
+padclear alt-shift(0): <1b> [ 1 ; 4 E
+padclear all(0): <1b> [ 1 ; 8 E
+padclear altgr(0): <1b> [ 1 ; 5 E
+padclear rctrl(0): <1b> [ 1 ; 5 E
+padclear ralt(0): <1b> [ E
+padinsert (0): <1b> [ 2 ~
+padinsert shift(0): <1b> [ 2 ; 2 ~
+padinsert ctrl(0): <1b> [ 2 ; 5 ~
+padinsert alt(0): <1b> [ 2 ; 3 ~
+padinsert ctrl-shift(0): <1b> [ 2 ; 6 ~
+padinsert ctrl-alt(0): <1b> [ 2 ; 7 ~
+padinsert alt-shift(0): <1b> [ 2 ; 4 ~
+padinsert all(0): <1b> [ 2 ; 8 ~
+padinsert altgr(0): <1b> [ 2 ; 5 ~
+padinsert rctrl(0): <1b> [ 2 ; 5 ~
+padinsert ralt(0): <1b> [ 2 ~
+pad5 (35): 5
+pad5 shift(0): nothing
+pad5 ctrl(0): <1d>
+pad5 alt(35): nothing
+pad5 ctrl-shift(0): nothing
+pad5 ctrl-alt(0): <1b> <1d>
+pad5 alt-shift(0): nothing
+pad5 all(0): nothing
+pad5 altgr(0): <1d>
+pad5 rctrl(0): <1d>
+pad5 ralt(35): 5
+padadd (2b): +
+padadd shift(2b): +
+padadd ctrl(0): +
+padadd alt(2b): <1b> +
+padadd ctrl-shift(0): +
+padadd ctrl-alt(0): <1b> +
+padadd alt-shift(2b): <1b> +
+padadd all(0): <1b> +
+padadd altgr(0): +
+padadd rctrl(0): +
+padadd ralt(2b): +
+paddivide (2f): /
+paddivide shift(2f): /
+paddivide ctrl(0): <1f>
+paddivide alt(2f): <1b> /
+paddivide ctrl-shift(0): <1f>
+paddivide ctrl-alt(0): <1b> <1f>
+paddivide alt-shift(2f): <1b> /
+paddivide all(0): <1b> <1f>
+paddivide altgr(0): <1f>
+paddivide rctrl(0): <1f>
+paddivide ralt(2f): /
+padenter (d): <d>
+padenter shift(d): <d>
+padenter ctrl(a): <a>
+padenter alt(d): <1b> <d>
+padenter ctrl-shift(0): <a>
+padenter ctrl-alt(a): <1b> <a>
+padenter alt-shift(d): <1b> <d>
+padenter all(0): <1b> <a>
+padenter altgr(a): <a>
+padenter rctrl(a): <a>
+padenter ralt(d): <d>
+backspace
+back (8): <8>
+back shift(8): <8>
+back ctrl(7f): <7f>
+back alt(8): <1b> <8>
+back ctrl-shift(0): <7f>
+back ctrl-alt(7f): <1b> <7f>
+back alt-shift(8): <1b> <8>
+back all(0): <1b> <7f>
+back altgr(7f): <7f>
+back rctrl(7f): <7f>
+back ralt(8): <8>
+soft reset
+up (0): <1b> [ A
+up shift(0): <1b> [ 1 ; 2 A
+up ctrl(0): <1b> [ 1 ; 5 A
+up alt(0): <1b> [ 1 ; 3 A
+up ctrl-shift(0): <1b> [ 1 ; 6 A
+up ctrl-alt(0): <1b> [ 1 ; 7 A
+up alt-shift(0): <1b> [ 1 ; 4 A
+up all(0): <1b> [ 1 ; 8 A
+up altgr(0): <1b> [ 1 ; 5 A
+up rctrl(0): <1b> [ 1 ; 5 A
+up ralt(0): <1b> [ A
+reset
+up (0): <1b> [ A
+up shift(0): <1b> [ 1 ; 2 A
+up ctrl(0): <1b> [ 1 ; 5 A
+up alt(0): <1b> [ 1 ; 3 A
+up ctrl-shift(0): <1b> [ 1 ; 6 A
+up ctrl-alt(0): <1b> [ 1 ; 7 A
+up alt-shift(0): <1b> [ 1 ; 4 A
+up all(0): <1b> [ 1 ; 8 A
+up altgr(0): <1b> [ 1 ; 5 A
+up rctrl(0): <1b> [ 1 ; 5 A
+up ralt(0): <1b> [ A
+char without key: Q q q nothing <1> a <e4> <1b> <e4> <e4> <e4>
+done

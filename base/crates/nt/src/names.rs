@@ -969,7 +969,7 @@ impl<H: Host> Names<H> {
         let Ok(Place { directory, .. }) = place else { return };
         let gone = |name: &[u16]| match name {
             [letter, colon] if *colon == u16::from(b':') => u8::try_from(*letter).is_ok_and(|l| !letters.contains(&l)),
-            _ => false,
+            _ => crate::control::whole::volume_named(name).is_some_and(|l| !letters.contains(&l)),
         };
         // 撤掉的放开锁以后才丢（见 [`lock`]）
         let removed: Vec<_> = {
@@ -985,9 +985,12 @@ impl<H: Host> Names<H> {
     pub fn add_drive(&self, letter: u8) {
         let letter = letter.to_ascii_uppercase();
         let device = format!("\\Device\\HarddiskVolume{}", u32::from(letter - b'A') + DEVICE_NUMBER_OF_A);
-        let path = format!("\\GLOBAL??\\{}:", char::from(letter));
-        // 已经有的照旧
-        let _ = self.keep(&path, Object::Link(Arc::new(Link::new(&device))), u32::MAX);
+        // 卷自己的名字也指着它（volumes.c 的 paths）
+        for name in [format!("{}:", char::from(letter)), crate::control::whole::volume_name(letter)] {
+            // 已经有的照旧
+            let link = Object::Link(Arc::new(Link::new(&device)));
+            let _ = self.keep(&format!("\\GLOBAL??\\{name}"), link, u32::MAX);
+        }
     }
 
     /// 系统自己放、一直在的对象，比如 `\KnownDlls\ntdll.dll`、会话目录里的链接。`path` 从根写起，上一级要已经有了。程序打开它只能要 `allowed` 里的权限。

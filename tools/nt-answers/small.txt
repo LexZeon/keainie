@@ -2527,14 +2527,14 @@ twenty/iconwhere.c	twenty/iconwhere-info.windows-2025.txt	395	-luser32 -lgdi32 -
 twenty/iconwhere.c	twenty/iconwhere-info.windows-2025.txt	395	-m32 -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	info
 twenty/iconwhere.c	twenty/iconwhere-pidl.windows-2025.txt	395	-luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	pidl
 twenty/iconwhere.c	twenty/iconwhere-pidl.windows-2025.txt	395	-m32 -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	pidl
-twenty/iconwhere.c	twenty/iconwhere-attr.windows-2025.txt	27	-luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	attr
-twenty/iconwhere.c	twenty/iconwhere-attr.windows-2025.txt	27	-m32 -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	attr
+twenty/iconwhere.c	twenty/iconwhere-attr.windows-2025.txt	28	-luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	attr
+twenty/iconwhere.c	twenty/iconwhere-attr.windows-2025.txt	28	-m32 -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	attr
 twenty/iconwhere.c	twenty/iconwhere-clsid.windows-2025.txt	6	-luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	clsid
 twenty/iconwhere.c	small32/iconwhere-clsid.windows-2025.txt	6	-m32 -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	clsid
 twenty/iconwhere.c	twenty/iconwhere-folders.windows-2025.txt	1	-luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	folders
 twenty/iconwhere.c	twenty/iconwhere-folders.windows-2025.txt	1	-m32 -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	folders
-twenty/icontypes.c	twenty/icontypes-a.windows-2025.txt	405	-luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	a
-twenty/icontypes.c	twenty/icontypes-a.windows-2025.txt	405	-m32 -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	a
+twenty/icontypes.c	twenty/icontypes-a.windows-2025.txt	415	-luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	a
+twenty/icontypes.c	twenty/icontypes-a.windows-2025.txt	415	-m32 -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -ladvapi32 -lcomctl32 -lshlwapi	a
 twenty/lfweight.c	twenty/lfweight-logfont.windows-2025.txt	88	-ldwrite	logfont
 twenty/lfweight.c	twenty/lfweight-logfont.windows-2025.txt	88	-m32 -ldwrite	logfont
 twenty/lfweight.c	twenty/lfweight-family.windows-2025.txt	69	-ldwrite	family
@@ -2574,3 +2574,49 @@ twenty/wmiprops.c	twenty/wmiprops-classes3.windows-2025.txt	268	-lole32 -loleaut
 twenty/wmiprops.c	twenty/wmiprops-classes3.windows-2025.txt	268	-m32 -lole32 -loleaut32 -lwbemuuid	classes3
 twenty/wmiprops.c	twenty/wmiprops-storage.windows-2025.txt	36	-lole32 -loleaut32 -lwbemuuid	storage
 twenty/wmiprops.c	twenty/wmiprops-storage.windows-2025.txt	36	-m32 -lole32 -loleaut32 -lwbemuuid	storage
+twenty/diskdev.c	twenty/diskdev-opens.windows-2025.txt	16	-lntdll	opens
+twenty/diskdev.c	twenty/diskdev-opens.windows-2025.txt	16	-m32 -lntdll	opens
+twenty/diskdev.c	twenty/diskdev-volume.windows-2025.txt	81	-lntdll	volume
+twenty/diskdev.c	twenty/diskdev-volume.windows-2025.txt	81	-m32 -lntdll	volume
+twenty/diskdev.c	twenty/diskdev-disk.windows-2025.txt	83	-lntdll	disk
+twenty/diskdev.c	twenty/diskdev-disk.windows-2025.txt	83	-m32 -lntdll	disk
+twenty/diskdev.c	twenty/diskdev-folder.windows-2025.txt	39	-lntdll	folder
+twenty/diskdev.c	twenty/diskdev-folder.windows-2025.txt	39	-m32 -lntdll	folder
+twenty/diskdev.c	twenty/diskdev-property.windows-2025.txt	37	-lntdll	property
+twenty/diskdev.c	twenty/diskdev-property.windows-2025.txt	37	-m32 -lntdll	property
+twenty/diskdev.c	twenty/diskdev-file.windows-2025.txt	3	-lntdll	file
+twenty/diskdev.c	twenty/diskdev-file.windows-2025.txt	3	-m32 -lntdll	file
+twenty/volumes.c	twenty/volumes-names.windows-2025.txt	34	-lkernel32	names
+twenty/volumes.c	twenty/volumes-names.windows-2025.txt	34	-m32 -lkernel32	names
+twenty/volumes.c	twenty/volumes-paths.windows-2025.txt	21	-lkernel32	paths
+twenty/volumes.c	twenty/volumes-paths.windows-2025.txt	21	-m32 -lkernel32	paths
+twenty/volumes.c	twenty/volumes-manager.windows-2025.txt	21	-lkernel32	manager
+twenty/volumes.c	twenty/volumes-manager.windows-2025.txt	21	-m32 -lkernel32	manager
+twenty/vtin.c	twenty/vtin-keys.windows-2025.txt	596	-lkernel32	keys
+twenty/vtin.c	twenty/vtin-keys.windows-2025.txt	596	-m32 -lkernel32	keys
+twenty/vtin.c	twenty/vtin-modes.windows-2025.txt	331	-lkernel32	modes
+twenty/vtin.c	twenty/vtin-modes.windows-2025.txt	331	-m32 -lkernel32	modes
+twenty/vtin.c	twenty/vtin-win32.windows-2025.txt	112	-lkernel32	win32
+twenty/vtin.c	twenty/vtin-win32.windows-2025.txt	112	-m32 -lkernel32	win32
+twenty/vtin.c	twenty/vtin-odd.windows-2025.txt	16	-lkernel32	odd
+twenty/vtin.c	twenty/vtin-odd.windows-2025.txt	16	-m32 -lkernel32	odd
+twenty/vtin.c	twenty/vtin-more.windows-2025.txt	634	-lkernel32	more
+twenty/vtin.c	twenty/vtin-more.windows-2025.txt	634	-m32 -lkernel32	more
+twenty/vtin.c	twenty/vtin-reads.windows-2025.txt	811	-lkernel32	reads
+twenty/vtin.c	twenty/vtin-reads.windows-2025.txt	811	-m32 -lkernel32	reads
+twenty/vtin.c	twenty/vtin-lines.windows-2025.txt	759	-lkernel32	lines
+twenty/vtin.c	twenty/vtin-lines.windows-2025.txt	759	-m32 -lkernel32	lines
+twenty/ncdpi.c	twenty/ncdpi-a.windows-2025.txt	116	-luser32	a
+twenty/ncdpi.c	twenty/ncdpi-a.windows-2025.txt	116	-m32 -luser32	a
+twenty/givendc.c	twenty/givendc-new.windows-2025.txt	50	-lcomctl32 -lgdi32 -luser32	new
+twenty/givendc.c	twenty/givendc-new.windows-2025.txt	50	-m32 -lcomctl32 -lgdi32 -luser32	new
+twenty/givendc.c	twenty/givendc-old.windows-2025.txt	48	-lcomctl32 -lgdi32 -luser32	old
+twenty/givendc.c	twenty/givendc-old.windows-2025.txt	48	-m32 -lcomctl32 -lgdi32 -luser32	old
+twenty/treeex.c	twenty/treeex-new.windows-2025.txt	46	-lcomctl32 -luser32 -lgdi32	new
+twenty/treeex.c	twenty/treeex-new.windows-2025.txt	46	-m32 -lcomctl32 -luser32 -lgdi32	new
+twenty/treeex.c	twenty/treeex-old.windows-2025.txt	46	-lcomctl32 -luser32 -lgdi32	old
+twenty/treeex.c	twenty/treeex-old.windows-2025.txt	46	-m32 -lcomctl32 -luser32 -lgdi32	old
+twenty/noicon.c	twenty/noicon-a.windows-2025.txt	10	-lshell32 -lshlwapi -lole32 -ladvapi32 -luser32	a
+twenty/noicon.c	small32/noicon-a.windows-2025.txt	11	-m32 -lshell32 -lshlwapi -lole32 -ladvapi32 -luser32	a
+twenty/typename.c	twenty/typename-a.windows-2025.txt	28	-lshell32 -lshlwapi -lole32 -ladvapi32 -luser32	a
+twenty/typename.c	twenty/typename-a.windows-2025.txt	28	-m32 -lshell32 -lshlwapi -lole32 -ladvapi32 -luser32	a

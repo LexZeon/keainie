@@ -3673,7 +3673,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let options = a.get(5) as u32;
             let file::Create { open: mut how, delete_on_close, .. } =
                 file::create_options(a.get(1) as u32, a.get(4) as u32, options, FILE_OPEN)?;
-            let mut name = self.name_of_a_file(a.get(2))?;
+            let mut name = self.name_to_open(a.get(2))?;
             let stream = name.stream(&mut how)?;
             // 文档「Dynamic-link library search order」的系统组件优先。Wine 的 open_dll_file
             // 用读和执行权限打开映像（loader.c），传全名时不查 KnownDlls。普通读写仍看原文件。
@@ -3710,6 +3710,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// OBJECT_ATTRIBUTES 说的是哪个文件
     fn name_of_a_file(&self, at: u64) -> Result<FileName, Status> {
         self.file_named(Name::read(&self.memory, at)?)
+    }
+
+    /// 打开用的名字：光一个盘符的（`\??\C:`）是把卷当设备打开，别的调用答 C000000D（diskdev.c 的 opens）
+    fn name_to_open(&self, at: u64) -> Result<FileName, Status> {
+        use base_nt::{control::whole::Which, dos::Target};
+        self.name_of_a_file(at).or_else(|status| {
+            let alone = |name: &Name| base_nt::dos::drive_alone(name).filter(|&letter| self.drives.has(letter));
+            match Name::read(&self.memory, at) {
+                Ok(name) if status == Status::INVALID_PARAMETER && name.root == 0 => {
+                    let letter = alone(&name).ok_or(status)?;
+                    Ok(FileName { of: Named::Whole(Target::Whole(Which::Volume(letter))), flags: name.flags })
+                }
+                _ => Err(status),
+            }
+        })
     }
 
     /// 认 RootDirectory 的调用都从这里走。照一个打开着的文件夹写的（规矩见 relopen.c、linkroot.c），说的就是那个文件夹里的，它叫什么、
@@ -3853,6 +3868,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Target::Socket => (crate::files::open_socket()?, file::FILE_OPENED),
             Target::Network => (crate::files::open_network(how)?, file::FILE_OPENED),
             Target::Parked => (crate::files::open_parked(how)?, file::FILE_OPENED),
+            // 也是 0：OPEN_ALWAYS 开它，GetLastError 不说「本来就有」（diskdev.c 的 opens）
+            Target::Whole(which) => (crate::files::open_whole(&self.drives, *which, how)?, 0),
+            Target::MountPoints => (crate::files::open_mount_points(&self.drives, how)?, 0),
             // 打开管道的另一端（NtCreateNamedPipeFile/open_other_end，ADR 0173）。怎么建（disposition）对管道有什么用还没问过，都当打开
             Target::Pipe(name) => (self.open_pipe(name, how)?, file::FILE_OPENED),
             Target::PipeRoot => (crate::files::open_pipe_root(how, PipeRoot::Root)?, file::FILE_OPENED),
@@ -3901,7 +3919,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let options = a.get(8) as u32;
             let mut how = file::create_options(a.get(1) as u32, a.get(6) as u32, options, a.get(7) as u32)?;
             let itself = options & file::FILE_OPEN_REPARSE_POINT != 0;
-            let mut name = self.name_of_a_file(a.get(2))?;
+            let mut name = self.name_to_open(a.get(2))?;
             let stream = name.stream(&mut how.open)?;
             let (file, information) = match name.asked() {
                 None => self.open_device(&name, how.open)?,
@@ -4027,6 +4045,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 | base_nt::dos::Target::Socket
                 | base_nt::dos::Target::Network
                 | base_nt::dos::Target::Parked
+                | base_nt::dos::Target::Whole(_)
+                | base_nt::dos::Target::MountPoints
                 | base_nt::dos::Target::File(_) => return Err(Status::NOT_IMPLEMENTED),
             };
             let flags = HandleFlags::from_attributes(name.flags);
@@ -5215,6 +5235,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             update: base_nt::paint::Update::default(),
             background: class.fields.background,
             need_size: true,
+            being_made: true,
             user_data: 0,
             extra: vec![0; class.fields.window_extra.clamp(0, base_nt::long::MOST_EXTRA as i32) as usize],
             normal: place(&cs),
@@ -5351,7 +5372,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         // 看不见的也报（真 Windows 2025 的 `Events/top` 的 create；WM_CREATE 里做的事报在它前面，`edit`）
         // parts、need_size 都不在别的进程看的牌上（Slot::card）。
-        self.windows.with(u64::from(hwnd), |w| w.off_card().parts = w.has_parts());
+        self.windows.with(u64::from(hwnd), |w| {
+            let parts = w.has_parts();
+            let w = w.off_card();
+            (w.parts, w.being_made) = (parts, false);
+        });
         self.announce_window(base_nt::win_event::EVENT_OBJECT_CREATE, hwnd);
         // 弹出窗口、子窗口建好马上 WM_SIZE、WM_MOVE，看不看得见都发；重叠窗口等第一次显示（真 Windows 2022、2025 的
         // `Window/create_size_*`、`full_popup`、`create`，ADR 0280）
@@ -8249,6 +8274,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.windows.handle_thread(hwnd).filter(|&(_, t)| t == me).map(|(full, _)| full)
             }
             CALL_HWND_GET_WINDOW_INPUT_CONTEXT => Some(self.window_context(hwnd)),
+            // ncdpi.c：窗口还在建、不是子窗口、按显示器认 DPI 的才成；别的答不成、不动错误码
+            CALL_HWND_SCALE_TITLE => match self
+                .windows
+                .with(hwnd, |w| w.being_made && w.is_top() && w.style & WS_CHILD == 0 && w.dpi_context & 15 == 2)
+            {
+                Some(scales) => Some(u32::from(scales)),
+                None => {
+                    if hwnd as u32 != DESKTOP && !there(hwnd) {
+                        self.set_last_error(1400);
+                    }
+                    None
+                }
+            },
             code => {
                 self.not_done("NtUserCallHwnd", code, None);
                 None
@@ -11803,6 +11841,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if file.kind() == file::Kind::Stream(file::Stream::Null) {
             return Some(Ok(r"\Device\Null".into()));
         }
+        if let Some(whole) = file.storage().whole() {
+            return Some(Ok(whole.device_name()));
+        }
         // 命名管道和放它们的设备：设备路径（piperoot.c 的 `*_object`）；没有名字的答 C0000039（`nameless_object`）
         if let Some(root) = file.storage().pipe_root() {
             return Some(Ok(root.name().into()));
@@ -11937,6 +11978,49 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Some(status)
     }
 
+    /// 当设备打开的盘、卷，和挂载点那个设备：`filesystem` 是经 NtFsControlFile 来的（[`control::whole`]）
+    pub(crate) fn whole_control(
+        &self,
+        file: &file::File<crate::files::MacFile>,
+        access: u32,
+        a: &Arguments,
+        filesystem: bool,
+    ) -> Status {
+        // 要得最多的是挂载点的名字
+        const MOST_INPUT: u32 = 0x1000;
+        let answer = || {
+            let request = self.request(file, a)?;
+            let input = self.input((a.get(6), a.u32(7).min(MOST_INPUT)))?;
+            let (code, output, room) = (a.u32(5), a.get(8), a.u32(9) as usize);
+            let (status, answer) = match (file.storage().whole(), file.storage().mount_points()) {
+                (Some(whole), _) if filesystem => whole.filesystem(code, access, room)?,
+                (Some(whole), _) => whole.control(code, access, &input, room, || self.disk_counts(whole.which))?,
+                (_, Some(letters)) => control::whole::mount_points(letters, code, &input, room)?,
+                _ => return Err(Status::INVALID_DEVICE_REQUEST),
+            };
+            if !answer.is_empty() && !self.memory.write(output, &answer) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            Ok(request.finish(status, answer.len() as u64))
+        };
+        answer().unwrap_or_else(|status| status)
+    }
+
+    /// 盘读写了多少。Mac 不分是哪个卷的：盘和系统盘报全部，别的盘符报 0，几个盘符加起来才不会多算
+    fn disk_counts(&self, which: control::whole::Which) -> control::whole::Counts {
+        let mut counts = match which {
+            control::whole::Which::Volume(letter) if letter != b'C' => Default::default(),
+            _ => crate::disk_counts::now(),
+        };
+        counts.now = now();
+        let mut up = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // 安全：只往自己栈上写；开机到现在多久，读不了的是 0
+        unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &raw mut up) };
+        let up = up.tv_sec as u64 * 10_000_000 + up.tv_nsec as u64 / 100;
+        counts.idle = up.saturating_sub(counts.reading + counts.writing);
+        counts
+    }
+
     /// 稀疏、清零、压缩这几个命令（[`control::disk`]）
     fn disk_control(
         &self,
@@ -11995,11 +12079,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// （ADR 0180）。管道的见 [`Calls::pipe_control`]；别的事件、APC 还没做。
     fn fs_control(&self, a: &Arguments) -> Status {
         if let Ok(Opened { object: Object::File(file), access }) = self.handles.get(a.handle(0)) {
+            if file.storage().whole().is_some() {
+                return self.whole_control(&file, access, a, true);
+            }
             if let Some(status) = file.storage().pipe().and_then(|end| self.pipe_control(&file, end, access, a)) {
                 return status;
             }
             if file.storage().pipe_root().is_some() && a.get(5) as u32 == control::FSCTL_PIPE_WAIT {
                 return self.wait_pipe(a);
+            }
+            if let Some(status) = control::whole::filesystem_on_a_file(a.u32(5)).filter(|_| file.is_on_disk()) {
+                return match status {
+                    Status::SUCCESS => {
+                        self.request(&file, a).map_or_else(|status| status, |ours| ours.finish(status, 0))
+                    }
+                    _ => status,
+                };
             }
             if file.is_on_disk() && control::disk::knows(a.u32(5)) {
                 return self.disk_control(&file, access, a).unwrap_or_else(|status| status);
@@ -13171,6 +13266,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if let Some(stream) = file.stream() {
             return Ok(format!("{}{}", self.file_name(stream.base().storage())?, stream.suffix()));
         }
+        file.no_file_facts()?;
         let mac = file.mac_path()?;
         let last = || mac.file_name().map(|name| format!("\\{}", name.to_string_lossy()));
         self.drives.windows_name(&mac).or_else(last).ok_or(Status::NOT_IMPLEMENTED)

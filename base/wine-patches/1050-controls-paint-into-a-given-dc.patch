@@ -1,0 +1,291 @@
+From: Keainie contributors
+Subject: [PATCH] comctl32、user32：程序给画布让控件画时，双缓冲的自己铺底
+
+LVS_EX_DOUBLEBUFFER、TVS_EX_DOUBLEBUFFER 的控件，WM_ERASEBKGND 什么都不画、答擦过了，底在画的时候铺，画布是程序给的也一样。
+以前列表只在自己 BeginPaint 而且说要擦时才铺底，wxWidgets 做的软件改大小后留着旧画面（Cemu）。树控件的扩展样式以前不记，
+现在记下来，双缓冲的先画在位图上。两样都只有第六版有。滚动条控件的 WM_PRINTCLIENT 也转给底座画。
+考题 tools/nt-answers/twenty 的 givendc.c、treeex.c。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/comctl32/listview.c
++++ b/dlls/comctl32/listview.c
+@@ -4617,6 +4617,22 @@
+ 
+     LISTVIEW_DrawBackgroundBitmap(infoPtr, hdc, lprcBox);
+     return TRUE;
++}
++
++/* 文档「Extended List-View Styles」：LVS_EX_DOUBLEBUFFER 是第六版才有的，第五版照平常画 */
++static BOOL is_double_buffered(const LISTVIEW_INFO *infoPtr)
++{
++    return __WINE_COMCTL32_VERSION == 6 && (infoPtr->dwLvExStyle & LVS_EX_DOUBLEBUFFER);
++}
++
++/* 没有底色的：底由父窗口画 */
++static void LISTVIEW_FillParentBkgnd(const LISTVIEW_INFO *infoPtr, HDC hdc, const RECT *rect)
++{
++    if (infoPtr->dwLvExStyle & LVS_EX_TRANSPARENTBKGND)
++        SendMessageW(infoPtr->hwndNotify, WM_PRINTCLIENT, (WPARAM)hdc, PRF_ERASEBKGND);
++    else
++        SendMessageW(infoPtr->hwndNotify, WM_ERASEBKGND, (WPARAM)hdc, 0);
++    LISTVIEW_DrawBackgroundBitmap(infoPtr, hdc, rect);
+ }
+ 
+ /* Draw main item or subitem */
+@@ -5187,19 +5203,18 @@
+  * PARAMETER(S):
+  * [I] infoPtr : valid pointer to the listview structure
+  * [I] hdc : device context handle
+- * [I] prcErase : rect to be erased before refresh (may be NULL)
+  *
+  * RETURN:
+  * NoneX
+  */
+-static void LISTVIEW_Refresh(LISTVIEW_INFO *infoPtr, HDC hdc, const RECT *prcErase)
++static void LISTVIEW_Refresh(LISTVIEW_INFO *infoPtr, HDC hdc)
+ {
+     COLORREF oldTextColor = 0, oldBkColor = 0;
+     NMLVCUSTOMDRAW nmlvcd;
+     HFONT hOldFont = 0;
+     DWORD cdmode;
+     INT oldBkMode = 0;
+-    RECT rcClient;
++    RECT rcClient, area;
+     ITERATOR i;
+     HDC hdcOrig = hdc;
+     HBITMAP hbmp = NULL;
+@@ -5207,16 +5222,19 @@
+ 
+     LISTVIEW_DUMP(infoPtr);
+ 
+-    if (infoPtr->dwLvExStyle & LVS_EX_DOUBLEBUFFER) {
++    if (is_double_buffered(infoPtr)) {
+         TRACE("double buffering\n");
+ 
++        /* 表头以下的整个客户区，rcList 在 LVS_LIST 里会少一条滚动条的高 */
++        GetClientRect(infoPtr->hwndSelf, &area);
++        area.top = infoPtr->rcList.top;
++
+         hdc = CreateCompatibleDC(hdcOrig);
+         if (!hdc) {
+             ERR("Failed to create DC for backbuffer\n");
+             return;
+         }
+-        hbmp = CreateCompatibleBitmap(hdcOrig, infoPtr->rcList.right,
+-                                      infoPtr->rcList.bottom);
++        hbmp = CreateCompatibleBitmap(hdcOrig, max(area.right, 1), max(area.bottom, 1));
+         if (!hbmp) {
+             ERR("Failed to create bitmap for backbuffer\n");
+             DeleteDC(hdc);
+@@ -5239,16 +5257,12 @@
+ 
+     infoPtr->bIsDrawing = TRUE;
+ 
+-    if (prcErase) {
+-        LISTVIEW_FillBkgnd(infoPtr, hdc, prcErase);
+-    } else if (infoPtr->dwLvExStyle & LVS_EX_DOUBLEBUFFER) {
+-        /* If no erasing was done (usually because RedrawWindow was called
+-         * with RDW_INVALIDATE only) we need to copy the old contents into
+-         * the backbuffer before continuing. */
+-        BitBlt(hdc, infoPtr->rcList.left, infoPtr->rcList.top,
+-               infoPtr->rcList.right - infoPtr->rcList.left,
+-               infoPtr->rcList.bottom - infoPtr->rcList.top,
+-               hdcOrig, infoPtr->rcList.left, infoPtr->rcList.top, SRCCOPY);
++    /* 双缓冲的每回都从铺底画起，不管要不要擦、画布是谁给的（WM_ERASEBKGND 那步没画） */
++    if (hbmp)
++    {
++        if (!GetClipBox(hdc, &rcClient)) SetRectEmpty(&rcClient);
++        if (infoPtr->clrBk == CLR_NONE) LISTVIEW_FillParentBkgnd(infoPtr, hdc, &rcClient);
++        else LISTVIEW_FillBkgnd(infoPtr, hdc, &rcClient);
+     }
+ 
+     SetBkMode(hdc, TRANSPARENT);
+@@ -5305,10 +5319,8 @@
+ 	notify_postpaint(infoPtr, &nmlvcd);
+ 
+     if(hbmp) {
+-        BitBlt(hdcOrig, infoPtr->rcList.left, infoPtr->rcList.top,
+-               infoPtr->rcList.right - infoPtr->rcList.left,
+-               infoPtr->rcList.bottom - infoPtr->rcList.top,
+-               hdc, infoPtr->rcList.left, infoPtr->rcList.top, SRCCOPY);
++        BitBlt(hdcOrig, area.left, area.top, area.right - area.left, area.bottom - area.top,
++               hdc, area.left, area.top, SRCCOPY);
+ 
+         DeleteObject(hbmp);
+         DeleteDC(hdc);
+@@ -9770,21 +9782,17 @@
+ 
+     TRACE("(hdc=%p)\n", hdc);
+ 
++    /* 双缓冲的什么都不擦、答擦过了，画的时候自己先铺底 */
++    if (is_double_buffered(infoPtr)) return TRUE;
++
+     if (!GetClipBox(hdc, &rc)) return FALSE;
+ 
+     if (infoPtr->clrBk == CLR_NONE)
+     {
+-        if (infoPtr->dwLvExStyle & LVS_EX_TRANSPARENTBKGND)
+-            SendMessageW(infoPtr->hwndNotify, WM_PRINTCLIENT, (WPARAM)hdc, PRF_ERASEBKGND);
+-        else
+-            SendMessageW(infoPtr->hwndNotify, WM_ERASEBKGND, (WPARAM)hdc, 0);
+-        LISTVIEW_DrawBackgroundBitmap(infoPtr, hdc, &rc);
++        LISTVIEW_FillParentBkgnd(infoPtr, hdc, &rc);
+         return TRUE;
+     }
+ 
+-    /* for double buffered controls we need to do this during refresh */
+-    if (infoPtr->dwLvExStyle & LVS_EX_DOUBLEBUFFER) return FALSE;
+-
+     return LISTVIEW_FillBkgnd(infoPtr, hdc, &rc);
+ }
+ 	
+@@ -10839,14 +10847,15 @@
+     }
+ 
+     if (hdc) 
+-        LISTVIEW_Refresh(infoPtr, hdc, NULL);
++        LISTVIEW_Refresh(infoPtr, hdc);
+     else
+     {
+ 	PAINTSTRUCT ps;
+ 
+ 	hdc = BeginPaint(infoPtr->hwndSelf, &ps);
+ 	if (!hdc) return 1;
+-	LISTVIEW_Refresh(infoPtr, hdc, ps.fErase ? &ps.rcPaint : NULL);
++	if (ps.fErase) LISTVIEW_FillBkgnd(infoPtr, hdc, &ps.rcPaint);
++	LISTVIEW_Refresh(infoPtr, hdc);
+ 	EndPaint(infoPtr->hwndSelf, &ps);
+     }
+ 
+--- a/dlls/comctl32/treeview.c
++++ b/dlls/comctl32/treeview.c
+@@ -65,6 +65,7 @@
+   HWND          hwnd;
+   HWND          hwndNotify;     /* Owner window to send notifications to */
+   DWORD         dwStyle;
++  DWORD         dwExStyle;      /* TVS_EX_*，只有第六版记 */
+   HTREEITEM     root;
+   UINT          uInternalStatus;
+   INT           Timer;
+@@ -2894,6 +2895,9 @@
+     RECT rect;
+ 
+     TRACE("%p\n", infoPtr);
++
++    /* 双缓冲的画的时候自己铺底 */
++    if (infoPtr->dwExStyle & TVS_EX_DOUBLEBUFFER) return 1;
+ 
+     GetClientRect(infoPtr->hwnd, &rect);
+     TREEVIEW_FillBkgnd(infoPtr, hdc, &rect);
+@@ -3086,13 +3090,40 @@
+         TREEVIEW_ITEM *next = child->nextSibling;
+         TREEVIEW_ResetImageStateIndex(infoPtr, child);
+         child = next;
++    }
++}
++
++/* 双缓冲：底和每一项先画在一张位图上，再一次贴过去 */
++static BOOL
++TREEVIEW_PaintBuffered(TREEVIEW_INFO *infoPtr, HDC hdc, const RECT *rc)
++{
++    INT width = rc->right - rc->left, height = rc->bottom - rc->top;
++    HBITMAP bitmap, old;
++    HDC mem;
++
++    if (width <= 0 || height <= 0) return TRUE;
++    if (!(mem = CreateCompatibleDC(hdc))) return FALSE;
++    if (!(bitmap = CreateCompatibleBitmap(hdc, width, height)))
++    {
++        DeleteDC(mem);
++        return FALSE;
+     }
++    old = SelectObject(mem, bitmap);
++    SetViewportOrgEx(mem, -rc->left, -rc->top, NULL);
++    TREEVIEW_FillBkgnd(infoPtr, mem, rc);
++    TREEVIEW_Refresh(infoPtr, mem, rc);
++    BitBlt(hdc, rc->left, rc->top, width, height, mem, rc->left, rc->top, SRCCOPY);
++    SelectObject(mem, old);
++    DeleteObject(bitmap);
++    DeleteDC(mem);
++    return TRUE;
+ }
+ 
+ static LRESULT
+ TREEVIEW_Paint(TREEVIEW_INFO *infoPtr, HDC hdc_ref)
+ {
+     HDC hdc;
++    BOOL buffered;
+     PAINTSTRUCT ps;
+     RECT rc;
+ 
+@@ -3109,21 +3140,24 @@
+         TREEVIEW_Invalidate(infoPtr, NULL);
+     }
+ 
++    buffered = (infoPtr->dwExStyle & TVS_EX_DOUBLEBUFFER) && infoPtr->bRedraw;
++
+     if (hdc_ref)
+     {
+         hdc = hdc_ref;
+         GetClientRect(infoPtr->hwnd, &rc);
+-        TREEVIEW_FillBkgnd(infoPtr, hdc, &rc);
+     }
+     else
+     {
+         hdc = BeginPaint(infoPtr->hwnd, &ps);
+         rc  = ps.rcPaint;
+-        if(ps.fErase)
+-            TREEVIEW_FillBkgnd(infoPtr, hdc, &rc);
+     }
+ 
+-    if(infoPtr->bRedraw) /* WM_SETREDRAW sets bRedraw */
++    if (buffered) buffered = TREEVIEW_PaintBuffered(infoPtr, hdc, &rc);
++    if (!buffered && (hdc_ref || ps.fErase || (infoPtr->dwExStyle & TVS_EX_DOUBLEBUFFER)))
++        TREEVIEW_FillBkgnd(infoPtr, hdc, &rc);
++
++    if (!buffered && infoPtr->bRedraw) /* WM_SETREDRAW sets bRedraw */
+         TREEVIEW_Refresh(infoPtr, hdc, &rc);
+ 
+     if (!hdc_ref)
+@@ -3139,8 +3173,8 @@
+ 
+     FIXME("Partial Stub: (hdc=%p options=%#lx)\n", hdc, options);
+ 
+-    TREEVIEW_EraseBackground(infoPtr, hdc);
+     GetClientRect(infoPtr->hwnd, &rc);
++    TREEVIEW_FillBkgnd(infoPtr, hdc, &rc);
+     TREEVIEW_Refresh(infoPtr, hdc, &rc);
+ 
+     return 0;
+@@ -5717,6 +5751,20 @@
+ 
+     case TVM_GETEDITCONTROL:
+ 	return TREEVIEW_GetEditControl(infoPtr);
++
++#if __WINE_COMCTL32_VERSION == 6
++    /* 答的是原来的；掩码是 0 就整个换掉。真机哪一位都记 */
++    case TVM_SETEXTENDEDSTYLE:
++    {
++	DWORD old = infoPtr->dwExStyle;
++
++	infoPtr->dwExStyle = wParam ? (old & ~(DWORD)wParam) | ((DWORD)lParam & (DWORD)wParam) : (DWORD)lParam;
++	return old;
++    }
++
++    case TVM_GETEXTENDEDSTYLE:
++	return infoPtr->dwExStyle;
++#endif
+ 
+     case TVM_GETIMAGELIST:
+ 	return TREEVIEW_GetImageList(infoPtr, wParam);
+--- a/dlls/user32/scroll.c
++++ b/dlls/user32/scroll.c
+@@ -254,6 +254,7 @@
+     case WM_ERASEBKGND:
+     case WM_GETDLGCODE:
+     case WM_PAINT:
++    case WM_PRINTCLIENT:
+     case SBM_SETRANGEREDRAW:
+     case SBM_SETRANGE:
+     case SBM_GETSCROLLINFO:

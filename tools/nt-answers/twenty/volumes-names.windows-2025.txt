@@ -1,0 +1,34 @@
+name C:\ 1 0 shape 1
+name C: 0 123
+name short 49 0 206
+name fits 50 1 0
+name Q:\ 0 2
+name folder 0 4390
+name of itself 1 0 same 1
+first 1
+end 18 some 1 all good 1 C once 1
+close 1
+first short 0 206
+paths 1 0 n 5 [C:\] then 0
+paths short 0 234 n 5
+paths odd 0: 0 87
+name odd 0: 1 0
+points odd 0: 0 18
+paths odd 1: 0 123
+name odd 1: 0 123
+points odd 1: 0 123
+paths odd 2: 0 123
+name odd 2: 0 123
+points odd 2: 0 123
+paths odd 3: 0 123
+name odd 3: 0 123
+points odd 3: 0 123
+paths odd 4: 0 2
+name odd 4: 0 3
+points odd 4: 0 3
+paths odd 5: 0 87
+name odd 5: 1 0
+points odd 5: 0 18
+points Q 0 3
+paths of none 0 2
+done

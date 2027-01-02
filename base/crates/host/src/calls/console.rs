@@ -155,6 +155,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if let Some(parked) = file.storage().parked() {
             return self.parked_control(&file, parked, a);
         }
+        if file.storage().whole().is_some() || file.storage().mount_points().is_some() {
+            return self.whole_control(&file, access, a, false);
+        }
         let end = match file.kind() {
             Kind::Stream(Stream::Console(end)) => end,
             // Wine 的 ConsoleHandle 在 AllocConsole 和 AttachConsole 后是 Reference。
@@ -164,6 +167,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 End::Input
             }
             kind if console::is_console_code(code) => return console::non_console(kind, code),
+            Kind::Disk { .. } | Kind::Folder => return base_nt::control::whole::on_a_file(code, access),
             _ => {
                 if crate::verbose() {
                     eprintln!("底座：NtDeviceIoControlFile 还没做控制码 {code:#x}");

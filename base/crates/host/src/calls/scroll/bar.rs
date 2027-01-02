@@ -272,6 +272,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         lparam: u64,
         ansi: bool,
     ) -> i64 {
+        use base_nt::defproc::WM_PRINTCLIENT;
         use base_nt::window::*;
         const WM_ENABLE: u32 = 0x000A;
         const WM_GETDLGCODE: u32 = 0x0087;
@@ -290,6 +291,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             WM_GETDLGCODE => return DLGC_WANTARROWS,
             WM_ERASEBKGND => return 1,
+            // 程序给了画布的画到那上头，控件自己要不要重画不动（givendc.c 的 scroll）
+            WM_PAINT | WM_PRINTCLIENT if wparam != 0 => {
+                if let Some((client, pieces)) = self.control_pieces(full, true) {
+                    let pieces: Vec<_> =
+                        pieces.into_iter().map(|(r, color)| (r.moved(-client.left, -client.top), color)).collect();
+                    self.fill_pieces(wparam as u32, &pieces);
+                }
+                return 0;
+            }
             WM_PAINT => {
                 self.default_paint(hwnd);
                 self.draw_control(full);
@@ -408,19 +418,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     fn paint_control(&self, hwnd: u32, ask: bool) {
-        let Some((style, window, client)) = self.windows.with(u64::from(hwnd), |w| (w.style, w.window, w.client))
-        else {
-            return;
-        };
         if !self.visible(u64::from(hwnd)) {
             return;
         }
+        if let Some((_, pieces)) = self.control_pieces(hwnd, ask) {
+            self.fill_window(hwnd, None, &pieces);
+        }
+    }
+
+    /// 滚动条控件由哪几块颜色拼成：客户区、每一块，都从窗口左上角数
+    fn control_pieces(&self, hwnd: u32, ask: bool) -> Option<(Rect, Vec<(Rect, u32)>)> {
+        let (style, window, client) = self.windows.with(u64::from(hwnd), |w| (w.style, w.window, w.client))?;
         let r = client.seen_from(window.left, window.top);
         let track = if ask {
             let color = self.ask_control_color(hwnd, WM_CTLCOLORSCROLLBAR).unwrap_or(TRACK);
-            if self.windows.full(hwnd.into()).is_none() {
-                return;
-            }
+            self.windows.full(hwnd.into())?;
             self.live().tracks.insert(hwnd, color);
             color
         } else {
@@ -443,7 +455,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             out.extend(pieces(&bar, r, which.vertical, self.scroll_held(which).as_ref()));
         }
-        self.fill_window(hwnd, None, &out);
+        Some((r, out))
     }
 
     /// DefWindowProc 的 WM_SYSCOMMAND（SC_VSCROLL、SC_HSCROLL）：哪一条看命中，点在哪看 lParam（屏幕坐标）

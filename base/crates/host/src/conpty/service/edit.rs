@@ -53,8 +53,12 @@ impl Typing {
 
 impl Screen {
     /// 攒够一行就放进 `lines`。和 ReadConsoleInput 共用一份记录，等到有人要一行才回显。
-    pub(super) fn cook(&mut self, wake: u32) {
+    /// `code`、`room`：谁在等、等几个。不按行读时手头有多少给多少，正好装满就停，剩下的按键还在原处
+    pub(super) fn cook(&mut self, wake: u32, code: u32, room: usize) {
         let mode = self.console.mode(End::Input);
+        if mode & LINE == 0 {
+            return self.gather(code, room, mode);
+        }
         while self.lines.is_empty() && self.output.len() < LIMIT {
             let Some(a) = self.events.pop_front() else { break };
             let word = u16::from_le_bytes([a[14], a[15]]);
@@ -64,20 +68,54 @@ impl Screen {
             if a[0] != 1 || a[4] == 0 && (vk != 0x12 || word == 0) {
                 continue;
             }
-            if mode & LINE == 0 {
-                // 不要一整行时有字就给。Esc 只有要转义序列时才给，Ctrl+回车不给。
-                if word != 0 && (vk != 0x1b || mode & VT_INPUT != 0) && (vk, word) != (13, 10) {
-                    self.lines.push_back(VecDeque::from([word]));
-                }
-                continue;
-            }
             if !std::mem::replace(&mut self.typing.started, true) {
                 self.typing.line.over = !self.console.inserts();
                 let (x, width) = (self.column(), self.grid.w);
                 let line = &self.typing.line;
                 self.typing.start = cooked::back(&line.text[..line.at], x, width, columns).0;
             }
-            self.key_in_line(vk, word, state, mode, wake);
+            // 一条记录可以说按了好几次
+            for _ in 0..u16::from_le_bytes([a[8], a[9]]).max(1) {
+                self.key_in_line(vk, word, state, mode, wake);
+                if !self.lines.is_empty() {
+                    break;
+                }
+            }
+        }
+    }
+
+    fn gather(&mut self, code: u32, room: usize, mode: u32) {
+        if !self.lines.is_empty() {
+            return;
+        }
+        let mut words = VecDeque::new();
+        let mut left = if code == console::READ_FILE { room } else { room / 2 };
+        while let Some(a) = self.events.front_mut().filter(|_| left > 0) {
+            let [count, vk, word] = [8, 10, 14].map(|at| u16::from_le_bytes([a[at], a[at + 1]]));
+            let typed = a[0] == 1 && (a[4] != 0 || vk == 0x12);
+            // Esc 只有要转义序列时才给，Ctrl+回车不给
+            if !typed || word == 0 || vk == 0x1b && mode & VT_INPUT == 0 || (vk, word) == (13, 10) {
+                self.events.pop_front();
+                continue;
+            }
+            let size = match word {
+                _ if code != console::READ_FILE => 1,
+                // 两半合起来四个字节
+                0xd800..=0xdbff => 1,
+                0xdc00..=0xdfff => 3,
+                _ => self.input_cp.map().encode(&[word], usize::MAX).len().max(1),
+            };
+            let fit = usize::from(count.max(1)).min(left.div_ceil(size));
+            words.extend(std::iter::repeat_n(word, fit));
+            left = left.saturating_sub(fit * size);
+            if fit < usize::from(count) {
+                a[8..10].copy_from_slice(&(count - fit as u16).to_le_bytes());
+            } else {
+                self.events.pop_front();
+            }
+        }
+        if !words.is_empty() {
+            self.lines.push_back(words);
         }
     }
 
@@ -105,7 +143,9 @@ impl Screen {
             (_, 13) => return self.finish(mode),
             (13, 10) => return,
             (_, 8) if mode & PROCESSED != 0 => Some(Key::Back),
+            // 要终端那串字的，退格键送来的就是 7f，真机也删掉一整个词
             (8, 127) => Some(Key::WordBack),
+            (_, 127) if mode & PROCESSED != 0 => Some(Key::WordBack),
             (0x76, 0) if alt => {
                 self.history.clear();
                 return;

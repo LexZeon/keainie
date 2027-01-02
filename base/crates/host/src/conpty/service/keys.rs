@@ -18,6 +18,14 @@ impl Screen {
         record[16..].copy_from_slice(&flags.to_le_bytes());
         self.events.push_back(record);
     }
+    /// 窗口里按的、WriteConsoleInputW 写的：程序要终端那串字时当场换好
+    pub(super) fn take_in(&mut self, record: &[u8; 20]) {
+        if self.raw() {
+            self.events.extend(base_nt::vtkeys::translate(*record, self.keys));
+        } else {
+            self.events.push_back(*record);
+        }
+    }
     pub(super) fn size_event(&mut self) {
         if self.console.mode(End::Input) & 8 != 0 && self.events.len() < MAX_EVENTS {
             let mut record = [0; 20];

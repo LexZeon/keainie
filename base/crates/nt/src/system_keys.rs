@@ -597,7 +597,7 @@ pub const COUNTER_NAMES: [&str; 2] = [
 
 /// [`steps`] 这一版摆出来什么的记号：存着的种子按它（和 [`Facts`]）认是不是这一版做的，开门时不用把几千步摆一遍再算
 /// （1.7 毫秒）。表、转向的规矩改了，下面的 `the_print_is_the_one_of_this_version` 会说新的是多少
-pub const PRINT: u64 = 0xadf0_4c50_d4ca_16fd;
+pub const PRINT: u64 = 0x01d2_9d61_9071_9008;
 
 /// 存着的种子是照什么摆的：这台机器的（[`Facts`]）和这一版的（[`PRINT`]），哪样变了都不认
 pub fn print(facts: &Facts) -> String {

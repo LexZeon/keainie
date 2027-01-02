@@ -542,6 +542,8 @@ pub struct Window {
     pub background: u64,
     /// 还没收到过 WM_SIZE、WM_MOVE（建窗口时不发，第一次显示时发）
     pub need_size: bool,
+    /// 还在 CreateWindowEx 里头（WM_CREATE 还没答完）：EnableNonClientDpiScaling 只这时候算数
+    pub being_made: bool,
     /// 程序自己放的一格（GWLP_USERDATA，ADR 0280）
     pub user_data: u64,
     /// 多出来的字节（类的 cbWndExtra，建窗口时全是 0，ADR 0280）
@@ -3835,6 +3837,7 @@ mod tests {
             update: crate::paint::Update::default(),
             background: 0,
             need_size: true,
+            being_made: false,
             user_data: 0,
             extra: Vec::new(),
             normal: Rect::default(),

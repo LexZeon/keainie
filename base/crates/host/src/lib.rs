@@ -33,6 +33,7 @@ mod configured;
 pub mod count;
 #[cfg(feature = "dirty")]
 pub mod dirty;
+pub mod disk_counts;
 pub mod display;
 mod dosdevices;
 // 同 side_by_side：只有在 ntdll.dll 里跑时摆

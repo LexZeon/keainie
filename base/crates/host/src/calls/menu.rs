@@ -965,6 +965,7 @@ mod tests {
             style: base_nt::window::WS_SYSMENU,
             thread: 1,
             need_size: true,
+            being_made: false,
             min_position: (-1, -1),
             max_position: (-1, -1),
             ..Window::default()

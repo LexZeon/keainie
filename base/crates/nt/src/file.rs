@@ -441,6 +441,10 @@ pub enum Stream {
     Null,
     /// 设备 `\\.\Nsi`（[`crate::adapters`]）：只收控制码，读写不行
     Network,
+    /// 当设备打开的盘（`disk`）或者卷（[`crate::control::whole`]）：只收控制码，上面的原始内容不给读写
+    Drive {
+        disk: bool,
+    },
 }
 
 impl Kind {
@@ -457,6 +461,9 @@ impl Kind {
             Kind::Stream(Stream::Null) => (0x15, 0x100),
             // 0x12 是 FILE_DEVICE_NETWORK（Adapters/device_numbers_*），GetFileType 答「不知道」（device_type_*）
             Kind::Stream(Stream::Network) => (0x12, 0x100),
+            // diskdev.c 的 file
+            Kind::Stream(Stream::Drive { disk: false }) => (0x7, 0x2_0020),
+            Kind::Stream(Stream::Drive { disk: true }) => (0x7, 0x4_0120),
         }
     }
 }
@@ -930,7 +937,7 @@ impl<S: Storage> File<S> {
             }
             (Kind::Disk { .. }, Place::At(at)) => self.storage.read_at(into, len, at),
             // Adapters/device_read_c0000000
-            (Kind::Stream(Stream::Network), _) => Err(Status::INVALID_DEVICE_REQUEST),
+            (Kind::Stream(Stream::Network | Stream::Drive { .. }), _) => Err(Status::INVALID_DEVICE_REQUEST),
             // 管道、控制台：没有位置，读的时候可能要等，不占着「一次一个」，免得另一个线程往同一个句柄写也得等
             (Kind::Stream(stream), _) => self.storage.read_stream(stream, into, len),
             _ => {
@@ -947,7 +954,7 @@ impl<S: Storage> File<S> {
         let turn = || self.turn.lock().unwrap_or_else(PoisonError::into_inner);
         match (self.kind, place) {
             // Adapters/device_write_c0000000
-            (Kind::Stream(Stream::Network), _) => Err(Status::INVALID_DEVICE_REQUEST),
+            (Kind::Stream(Stream::Network | Stream::Drive { .. }), _) => Err(Status::INVALID_DEVICE_REQUEST),
             // 控制台的输入端写不了，0 个字节也不行（conopen.c 的 `write_file_to_input`、`write_nothing_to_input`）
             (Kind::Stream(Stream::Console(crate::console::End::Input)), _) => Err(Status::INVALID_HANDLE),
             // 位置不算数（NtWriteFile/pipe_offset、console_offset）。写 0 个字节也要走一趟：读的一端走了要报出来，
@@ -1604,8 +1611,13 @@ fn answer<S: Storage>(file: &File<S>, class: u32, access: u32) -> Result<Vec<u8>
         // 文件、文件夹、不经缓存打开的都答 1（/alignment_values，FILE_WORD_ALIGNMENT）
         // 管道、NUL 答 0（filefacts2.c 的 more_*）
         FILE_ALIGNMENT_INFORMATION => {
-            let stream = matches!(file.kind(), Kind::Stream(Stream::Pipe | Stream::Null));
-            put(&u32::from(!stream).to_le_bytes());
+            let alignment: u32 = match file.kind() {
+                Kind::Stream(Stream::Pipe | Stream::Null) => 0,
+                // 盘、卷是 FILE_LONG_ALIGNMENT（diskdev.c 的 file）
+                Kind::Stream(Stream::Drive { .. }) => 3,
+                _ => 1,
+            };
+            put(&alignment.to_le_bytes());
         }
         // 读写的优先级（文档「FILE_IO_PRIORITY_HINT_INFORMATION」，filefacts.c 的 hint_*）：没设过是平常
         FILE_IO_PRIORITY_HINT_INFORMATION => put(&u32::from(file.hint.load(Relaxed)).to_le_bytes()),

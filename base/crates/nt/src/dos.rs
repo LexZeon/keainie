@@ -3,6 +3,7 @@
 //! 规则照 tools/nt-answers/q_attributes.h 的答案（题目名写在规则旁边），没问过的写着「没问过」。
 //! 不合法的字符照文档「Naming Files, Paths, and Namespaces」：`< > " / | ? *` 和 1～31。冒号是 NTFS 的流，留给打开文件的一侧区分默认流和还没做的命名流。
 
+use crate::control::whole::Which;
 use crate::names::Name;
 use crate::Status;
 
@@ -33,6 +34,11 @@ pub enum Target {
     PipeRoot,
     /// 同上，后面不带反斜杠：那个设备，不是它里面的根，照它写名字不行（piperoot.c 的 `open_device`、`under_the_device`）
     PipeDevice,
+    /// `\??\PhysicalDrive0`、光一个盘符的 `\??\C:`：把盘当设备打开（[`crate::control::whole`]）。光一个盘符的 [`parse`] 答 C000000D，
+    /// 打开的那几个调用自己认（[`drive_alone`]）
+    Whole(Which),
+    /// `\??\MountPointManager`：哪个卷挂在哪个盘符上
+    MountPoints,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -200,6 +206,12 @@ fn on_a_drive(text: &[u16], hops: u32) -> Result<Root<'_>, Status> {
         if same_letters(device, "Null") && after.len() <= 1 {
             return Ok(Root::Other(Target::Nul));
         }
+        if same_letters(device, "MountPointManager") && after.is_empty() {
+            return Ok(Root::Other(Target::MountPoints));
+        }
+        if same_letters(device, "Harddisk0") && same_letters(after, r"\DR0") {
+            return Ok(Root::Other(Target::Whole(Which::Disk)));
+        }
         let drive = volume(device).ok_or(missing(!after.is_empty()))?;
         return Ok(Root::Drive { drive, below: None, after });
     }
@@ -223,12 +235,27 @@ fn on_a_drive(text: &[u16], hops: u32) -> Result<Root<'_>, Status> {
     if same_letters(rest, "KeainieParked") {
         return Ok(Root::Other(Target::Parked));
     }
+    if same_letters(rest, "MountPointManager") {
+        return Ok(Root::Other(Target::MountPoints));
+    }
     let (device, below) = match rest.iter().position(|c| *c == BACKSLASH) {
         Some(at) => (&rest[..at], Some(&rest[at + 1..])),
         None => (rest, None),
     };
     if same_letters(device, "pipe") {
         return Ok(Root::Other(pipes_after(below)));
+    }
+    // 整块盘（diskdev.c 的 opens）：后面有反斜杠的答 C0000001；只有 0 号
+    if same_letters(device, "PhysicalDrive0") || same_letters(device, "Harddisk0Partition0") {
+        return match below {
+            None => Ok(Root::Other(Target::Whole(Which::Disk))),
+            Some(_) => Err(Status::UNSUCCESSFUL),
+        };
+    }
+    // 卷的另外几个名字：`HarddiskVolume3`、`Harddisk0Partition3`（号一样）、`Volume{…}`
+    let partition = strip(device, "Harddisk0Partition").and_then(numbered);
+    if let Some(drive) = volume(device).or(partition).or_else(|| crate::control::whole::volume_named(device)) {
+        return Ok(Root::Drive { drive, below: None, after: &rest[device.len()..] });
     }
     match rest {
         [letter, colon, after @ ..] if *colon == u16::from(b':') && is_letter(*letter) => {
@@ -245,7 +272,11 @@ fn on_a_drive(text: &[u16], hops: u32) -> Result<Root<'_>, Status> {
 
 /// `HarddiskVolume3` 是哪个盘符。号前面不能有 0，后面不能有别的字（`volume_zero_first`、`volume_number_x`、`volume_no_number`）
 fn volume(device: &[u16]) -> Option<u8> {
-    let digits = strip(device, "HarddiskVolume")?;
+    strip(device, "HarddiskVolume").and_then(numbered)
+}
+
+/// 几号卷是哪个盘符
+fn numbered(digits: &[u16]) -> Option<u8> {
     let digit = |c: &u16| char::from_u32((*c).into()).and_then(|c| c.to_digit(10));
     let number = match digits {
         [one] => digit(one).filter(|&n| n > 0)?,
@@ -317,6 +348,16 @@ mod tests {
         assert_eq!(parse_str(r"\??\CONOUT$\a"), Err(Status::OBJECT_PATH_NOT_FOUND));
         assert_eq!(parse_str(r"\??\NSI"), Ok(Target::Network));
         assert_eq!(parse_str(r"\??\KeainieParked"), Ok(Target::Parked));
+        // 盘和卷（diskdev.c 的 opens）
+        for whole in [r"\??\PhysicalDrive0", r"\??\PHYSICALDRIVE0", r"\Device\Harddisk0\DR0"] {
+            assert_eq!(parse_str(whole), Ok(Target::Whole(Which::Disk)), "{whole}");
+        }
+        assert_eq!(parse_str(r"\??\PhysicalDrive0\"), Err(Status::UNSUCCESSFUL));
+        assert_eq!(parse_str(r"\??\PhysicalDrive9"), Err(Status::OBJECT_NAME_NOT_FOUND));
+        assert_eq!(parse_str(r"\??\MountPointManager"), Ok(Target::MountPoints));
+        for root in [r"\??\HarddiskVolume3\", r"\??\Harddisk0Partition3\"] {
+            assert_eq!(parse_str(root), file(b'C', &[], true), "{root}");
+        }
         assert_eq!(parse_str(r"\??\Nsi2"), Err(Status::OBJECT_NAME_NOT_FOUND));
         assert_eq!(parse_str(r"\??\PIPE\a\b"), Ok(Target::Pipe("a\\b".encode_utf16().collect())));
         assert_eq!(parse_str(r"\??\pipe\"), Ok(Target::PipeRoot));

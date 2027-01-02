@@ -1,0 +1,116 @@
+unaware minmax 0 48879
+unaware nccreate 0 48879
+unaware create 0 48879
+unaware after 0 48879
+unaware nccreate 0 48879
+unaware nccreate again 0 48879
+unaware child after 0 48879
+unaware nccreate 0 48879
+unaware nccreate again 0 48879
+unaware message after 0 48879
+unaware nccreate 0 48879
+unaware nccreate again 0 48879
+unaware popup 1
+unaware nccreate 0 48879
+unaware nccreate again 0 48879
+unaware owned 1
+unaware null 0 1400
+unaware bad 0 1400
+unaware desktop 0 48879
+unaware shell 0 48879
+unaware other thread 0 48879
+unaware client 284 161
+unaware gone 0 1400
+system minmax 0 48879
+system nccreate 0 48879
+system create 0 48879
+system after 0 48879
+system nccreate 0 48879
+system nccreate again 0 48879
+system child after 0 48879
+system nccreate 0 48879
+system nccreate again 0 48879
+system message after 0 48879
+system nccreate 0 48879
+system nccreate again 0 48879
+system popup 1
+system nccreate 0 48879
+system nccreate again 0 48879
+system owned 1
+system null 0 1400
+system bad 0 1400
+system desktop 0 48879
+system shell 0 48879
+system other thread 0 48879
+system client 284 161
+system gone 0 1400
+monitor minmax 1 0
+monitor nccreate 1 0
+monitor create 1 0
+monitor after 0 48879
+monitor nccreate 0 48879
+monitor nccreate again 0 48879
+monitor child after 0 48879
+monitor nccreate 0 48879
+monitor nccreate again 0 48879
+monitor message after 0 48879
+monitor nccreate 1 0
+monitor nccreate again 1 0
+monitor popup 1
+monitor nccreate 1 0
+monitor nccreate again 1 0
+monitor owned 1
+monitor null 0 1400
+monitor bad 0 1400
+monitor desktop 0 48879
+monitor shell 0 48879
+monitor other thread 0 48879
+monitor client 284 161
+monitor gone 0 1400
+monitor2 minmax 1 0
+monitor2 nccreate 1 0
+monitor2 create 1 0
+monitor2 after 0 48879
+monitor2 nccreate 0 48879
+monitor2 nccreate again 0 48879
+monitor2 child after 0 48879
+monitor2 nccreate 0 48879
+monitor2 nccreate again 0 48879
+monitor2 message after 0 48879
+monitor2 nccreate 1 0
+monitor2 nccreate again 1 0
+monitor2 popup 1
+monitor2 nccreate 1 0
+monitor2 nccreate again 1 0
+monitor2 owned 1
+monitor2 null 0 1400
+monitor2 bad 0 1400
+monitor2 desktop 0 48879
+monitor2 shell 0 48879
+monitor2 other thread 0 48879
+monitor2 client 284 161
+monitor2 gone 0 1400
+gdiscaled minmax 0 48879
+gdiscaled nccreate 0 48879
+gdiscaled create 0 48879
+gdiscaled after 0 48879
+gdiscaled nccreate 0 48879
+gdiscaled nccreate again 0 48879
+gdiscaled child after 0 48879
+gdiscaled nccreate 0 48879
+gdiscaled nccreate again 0 48879
+gdiscaled message after 0 48879
+gdiscaled nccreate 0 48879
+gdiscaled nccreate again 0 48879
+gdiscaled popup 1
+gdiscaled nccreate 0 48879
+gdiscaled nccreate again 0 48879
+gdiscaled owned 1
+gdiscaled null 0 1400
+gdiscaled bad 0 1400
+gdiscaled desktop 0 48879
+gdiscaled shell 0 48879
+gdiscaled other thread 0 48879
+gdiscaled client 284 161
+gdiscaled gone 0 1400
+done

@@ -260,7 +260,8 @@ static void set_font(HWND w) {
     cw = max(1, MulDiv(8, dpi, 96));
     ch = max(1, MulDiv(16, dpi, 96));
     if (font) DeleteObject(font);
-    font = CreateFontW(-ch, cw, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+    /* 高给正数：字连头带尾正好一格。给负数是只算字身，g、p 的尾巴会被下一行盖掉（文档「CreateFontW」的 cHeight）。 */
+    font = CreateFontW(ch, cw, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH|FF_MODERN, L"Consolas");
 }
 

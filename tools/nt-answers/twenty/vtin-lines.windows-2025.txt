@@ -1,0 +1,760 @@
+mode 2 text 0
+ file 1 of 8: 1 0  left 5
+ file 32 of 5: 1 1 0d left 5
+ file 32 of 5: 1 2 780d left 1
+mode 2 text 1
+ file 1 of 10: 1 1 61 left 5
+ file 32 of 5: 1 0  left 5
+ file 32 of 5: 1 2 780d left 1
+mode 2 text 2
+ file 1 of 10: 1 1 61 left 5
+ file 32 of 5: 1 4 6161620d left 5
+ file 32 of 5: 1 2 780d left 1
+mode 2 text 3
+ file 1 of 14: 1 1 61 left 5
+ file 32 of 5: 1 4 6208630d left 5
+ file 32 of 5: 1 2 780d left 1
+mode 2 text 0
+ file 3 of 8: 1 0  left 5
+ file 32 of 5: 1 2 780d left 1
+mode 2 text 1
+ file 3 of 10: 1 3 611a0d left 5
+ file 32 of 5: 1 2 780d left 1
+mode 2 text 2
+ file 3 of 10: 1 3 616161 left 5
+ file 32 of 5: 1 2 620d left 5
+ file 32 of 5: 1 2 780d left 1
+mode 2 text 3
+ file 3 of 14: 1 3 616208 left 5
+ file 32 of 5: 1 2 630d left 5
+ file 32 of 5: 1 2 780d left 1
+mode 2 text 0
+ file 32 of 8: 1 0  left 5
+ file 32 of 5: 1 2 780d left 1
+mode 2 text 1
+ file 32 of 10: 1 3 611a0d left 5
+ file 32 of 5: 1 2 780d left 1
+mode 2 text 2
+ file 32 of 10: 1 5 616161620d left 5
+ file 32 of 5: 1 2 780d left 1
+mode 2 text 3
+ file 32 of 14: 1 5 616208630d left 5
+ file 32 of 5: 1 2 780d left 1
+mode 2 text 0
+ wide 1 of 8: 1 1 1a00 left 5
+ wide 32 of 5: 1 1 0d00 left 5
+ wide 32 of 5: 1 2 78000d00 left 1
+mode 2 text 1
+ wide 1 of 10: 1 1 6100 left 5
+ wide 32 of 5: 1 2 1a000d00 left 5
+ wide 32 of 5: 1 2 78000d00 left 1
+mode 2 text 2
+ wide 1 of 10: 1 1 6100 left 5
+ wide 32 of 5: 1 4 6100610062000d00 left 5
+ wide 32 of 5: 1 2 78000d00 left 1
+mode 2 text 3
+ wide 1 of 14: 1 1 6100 left 5
+ wide 32 of 5: 1 4 6200080063000d00 left 5
+ wide 32 of 5: 1 2 78000d00 left 1
+mode 2 text 0
+ wide 3 of 8: 1 2 1a000d00 left 5
+ wide 32 of 5: 1 2 78000d00 left 1
+mode 2 text 1
+ wide 3 of 10: 1 3 61001a000d00 left 5
+ wide 32 of 5: 1 2 78000d00 left 1
+mode 2 text 2
+ wide 3 of 10: 1 3 610061006100 left 5
+ wide 32 of 5: 1 2 62000d00 left 5
+ wide 32 of 5: 1 2 78000d00 left 1
+mode 2 text 3
+ wide 3 of 14: 1 3 610062000800 left 5
+ wide 32 of 5: 1 2 63000d00 left 5
+ wide 32 of 5: 1 2 78000d00 left 1
+mode 2 text 0
+ wide 32 of 8: 1 2 1a000d00 left 5
+ wide 32 of 5: 1 2 78000d00 left 1
+mode 2 text 1
+ wide 32 of 10: 1 3 61001a000d00 left 5
+ wide 32 of 5: 1 2 78000d00 left 1
+mode 2 text 2
+ wide 32 of 10: 1 5 61006100610062000d00 left 5
+ wide 32 of 5: 1 2 78000d00 left 1
+mode 2 text 3
+ wide 32 of 14: 1 5 61006200080063000d00 left 5
+ wide 32 of 5: 1 2 78000d00 left 1
+mode 2 text 0
+ narrow 1 of 8: 1 1 1a left 5
+ narrow 32 of 5: 1 1 0d left 5
+ narrow 32 of 5: 1 2 780d left 1
+mode 2 text 1
+ narrow 1 of 10: 1 1 61 left 5
+ narrow 32 of 5: 1 2 1a0d left 5
+ narrow 32 of 5: 1 2 780d left 1
+mode 2 text 2
+ narrow 1 of 10: 1 1 61 left 5
+ narrow 32 of 5: 1 4 6161620d left 5
+ narrow 32 of 5: 1 2 780d left 1
+mode 2 text 3
+ narrow 1 of 14: 1 1 61 left 5
+ narrow 32 of 5: 1 4 6208630d left 5
+ narrow 32 of 5: 1 2 780d left 1
+mode 2 text 0
+ narrow 3 of 8: 1 2 1a0d left 5
+ narrow 32 of 5: 1 2 780d left 1
+mode 2 text 1
+ narrow 3 of 10: 1 3 611a0d left 5
+ narrow 32 of 5: 1 2 780d left 1
+mode 2 text 2
+ narrow 3 of 10: 1 3 616161 left 5
+ narrow 32 of 5: 1 2 620d left 5
+ narrow 32 of 5: 1 2 780d left 1
+mode 2 text 3
+ narrow 3 of 14: 1 3 616208 left 5
+ narrow 32 of 5: 1 2 630d left 5
+ narrow 32 of 5: 1 2 780d left 1
+mode 2 text 0
+ narrow 32 of 8: 1 2 1a0d left 5
+ narrow 32 of 5: 1 2 780d left 1
+mode 2 text 1
+ narrow 32 of 10: 1 3 611a0d left 5
+ narrow 32 of 5: 1 2 780d left 1
+mode 2 text 2
+ narrow 32 of 10: 1 5 616161620d left 5
+ narrow 32 of 5: 1 2 780d left 1
+mode 2 text 3
+ narrow 32 of 14: 1 5 616208630d left 5
+ narrow 32 of 5: 1 2 780d left 1
+mode 3 text 0
+ file 1 of 8: 1 0  left 5
+ file 32 of 5: 1 2 0d0a left 5
+ file 32 of 5: 1 3 780d0a left 1
+mode 3 text 1
+ file 1 of 10: 1 1 61 left 5
+ file 32 of 5: 1 0  left 5
+ file 32 of 5: 1 3 780d0a left 1
+mode 3 text 2
+ file 1 of 10: 1 1 61 left 5
+ file 32 of 5: 1 5 6161620d0a left 5
+ file 32 of 5: 1 3 780d0a left 1
+mode 3 text 3
+ file 1 of 14: 1 1 61 left 5
+ file 32 of 5: 1 3 630d0a left 5
+ file 32 of 5: 1 3 780d0a left 1
+mode 3 text 0
+ file 3 of 8: 1 0  left 5
+ file 32 of 5: 1 3 780d0a left 1
+mode 3 text 1
+ file 3 of 10: 1 3 611a0d left 5
+ file 32 of 5: 1 1 0a left 5
+ file 32 of 5: 1 3 780d0a left 1
+mode 3 text 2
+ file 3 of 10: 1 3 616161 left 5
+ file 32 of 5: 1 3 620d0a left 5
+ file 32 of 5: 1 3 780d0a left 1
+mode 3 text 3
+ file 3 of 14: 1 3 61630d left 5
+ file 32 of 5: 1 1 0a left 5
+ file 32 of 5: 1 3 780d0a left 1
+mode 3 text 0
+ file 32 of 8: 1 0  left 5
+ file 32 of 5: 1 3 780d0a left 1
+mode 3 text 1
+ file 32 of 10: 1 4 611a0d0a left 5
+ file 32 of 5: 1 3 780d0a left 1
+mode 3 text 2
+ file 32 of 10: 1 6 616161620d0a left 5
+ file 32 of 5: 1 3 780d0a left 1
+mode 3 text 3
+ file 32 of 14: 1 4 61630d0a left 5
+ file 32 of 5: 1 3 780d0a left 1
+mode 3 text 0
+ wide 1 of 8: 1 1 1a00 left 5
+ wide 32 of 5: 1 2 0d000a00 left 5
+ wide 32 of 5: 1 3 78000d000a00 left 1
+mode 3 text 1
+ wide 1 of 10: 1 1 6100 left 5
+ wide 32 of 5: 1 3 1a000d000a00 left 5
+ wide 32 of 5: 1 3 78000d000a00 left 1
+mode 3 text 2
+ wide 1 of 10: 1 1 6100 left 5
+ wide 32 of 5: 1 5 6100610062000d000a00 left 5
+ wide 32 of 5: 1 3 78000d000a00 left 1
+mode 3 text 3
+ wide 1 of 14: 1 1 6100 left 5
+ wide 32 of 5: 1 3 63000d000a00 left 5
+ wide 32 of 5: 1 3 78000d000a00 left 1
+mode 3 text 0
+ wide 3 of 8: 1 3 1a000d000a00 left 5
+ wide 32 of 5: 1 3 78000d000a00 left 1
+mode 3 text 1
+ wide 3 of 10: 1 3 61001a000d00 left 5
+ wide 32 of 5: 1 1 0a00 left 5
+ wide 32 of 5: 1 3 78000d000a00 left 1
+mode 3 text 2
+ wide 3 of 10: 1 3 610061006100 left 5
+ wide 32 of 5: 1 3 62000d000a00 left 5
+ wide 32 of 5: 1 3 78000d000a00 left 1
+mode 3 text 3
+ wide 3 of 14: 1 3 610063000d00 left 5
+ wide 32 of 5: 1 1 0a00 left 5
+ wide 32 of 5: 1 3 78000d000a00 left 1
+mode 3 text 0
+ wide 32 of 8: 1 3 1a000d000a00 left 5
+ wide 32 of 5: 1 3 78000d000a00 left 1
+mode 3 text 1
+ wide 32 of 10: 1 4 61001a000d000a00 left 5
+ wide 32 of 5: 1 3 78000d000a00 left 1
+mode 3 text 2
+ wide 32 of 10: 1 6 61006100610062000d000a00 left 5
+ wide 32 of 5: 1 3 78000d000a00 left 1
+mode 3 text 3
+ wide 32 of 14: 1 4 610063000d000a00 left 5
+ wide 32 of 5: 1 3 78000d000a00 left 1
+mode 3 text 0
+ narrow 1 of 8: 1 1 1a left 5
+ narrow 32 of 5: 1 2 0d0a left 5
+ narrow 32 of 5: 1 3 780d0a left 1
+mode 3 text 1
+ narrow 1 of 10: 1 1 61 left 5
+ narrow 32 of 5: 1 3 1a0d0a left 5
+ narrow 32 of 5: 1 3 780d0a left 1
+mode 3 text 2
+ narrow 1 of 10: 1 1 61 left 5
+ narrow 32 of 5: 1 5 6161620d0a left 5
+ narrow 32 of 5: 1 3 780d0a left 1
+mode 3 text 3
+ narrow 1 of 14: 1 1 61 left 5
+ narrow 32 of 5: 1 3 630d0a left 5
+ narrow 32 of 5: 1 3 780d0a left 1
+mode 3 text 0
+ narrow 3 of 8: 1 3 1a0d0a left 5
+ narrow 32 of 5: 1 3 780d0a left 1
+mode 3 text 1
+ narrow 3 of 10: 1 3 611a0d left 5
+ narrow 32 of 5: 1 1 0a left 5
+ narrow 32 of 5: 1 3 780d0a left 1
+mode 3 text 2
+ narrow 3 of 10: 1 3 616161 left 5
+ narrow 32 of 5: 1 3 620d0a left 5
+ narrow 32 of 5: 1 3 780d0a left 1
+mode 3 text 3
+ narrow 3 of 14: 1 3 61630d left 5
+ narrow 32 of 5: 1 1 0a left 5
+ narrow 32 of 5: 1 3 780d0a left 1
+mode 3 text 0
+ narrow 32 of 8: 1 3 1a0d0a left 5
+ narrow 32 of 5: 1 3 780d0a left 1
+mode 3 text 1
+ narrow 32 of 10: 1 4 611a0d0a left 5
+ narrow 32 of 5: 1 3 780d0a left 1
+mode 3 text 2
+ narrow 32 of 10: 1 6 616161620d0a left 5
+ narrow 32 of 5: 1 3 780d0a left 1
+mode 3 text 3
+ narrow 32 of 14: 1 4 61630d0a left 5
+ narrow 32 of 5: 1 3 780d0a left 1
+mode 6 text 0
+ file 1 of 8: 1 0  left 5
+ file 32 of 5: 1 1 0d left 5
+ file 32 of 5: 1 2 780d left 1
+mode 6 text 1
+ file 1 of 10: 1 1 61 left 5
+ file 32 of 5: 1 0  left 5
+ file 32 of 5: 1 2 780d left 1
+mode 6 text 2
+ file 1 of 10: 1 1 61 left 5
+ file 32 of 5: 1 4 6161620d left 5
+ file 32 of 5: 1 2 780d left 1
+mode 6 text 3
+ file 1 of 14: 1 1 61 left 5
+ file 32 of 5: 1 4 6208630d left 5
+ file 32 of 5: 1 2 780d left 1
+mode 6 text 0
+ file 3 of 8: 1 0  left 5
+ file 32 of 5: 1 2 780d left 1
+mode 6 text 1
+ file 3 of 10: 1 3 611a0d left 5
+ file 32 of 5: 1 2 780d left 1
+mode 6 text 2
+ file 3 of 10: 1 3 616161 left 5
+ file 32 of 5: 1 2 620d left 5
+ file 32 of 5: 1 2 780d left 1
+mode 6 text 3
+ file 3 of 14: 1 3 616208 left 5
+ file 32 of 5: 1 2 630d left 5
+ file 32 of 5: 1 2 780d left 1
+mode 6 text 0
+ file 32 of 8: 1 0  left 5
+ file 32 of 5: 1 2 780d left 1
+mode 6 text 1
+ file 32 of 10: 1 3 611a0d left 5
+ file 32 of 5: 1 2 780d left 1
+mode 6 text 2
+ file 32 of 10: 1 5 616161620d left 5
+ file 32 of 5: 1 2 780d left 1
+mode 6 text 3
+ file 32 of 14: 1 5 616208630d left 5
+ file 32 of 5: 1 2 780d left 1
+mode 6 text 0
+ wide 1 of 8: 1 1 1a00 left 5
+ wide 32 of 5: 1 1 0d00 left 5
+ wide 32 of 5: 1 2 78000d00 left 1
+mode 6 text 1
+ wide 1 of 10: 1 1 6100 left 5
+ wide 32 of 5: 1 2 1a000d00 left 5
+ wide 32 of 5: 1 2 78000d00 left 1
+mode 6 text 2
+ wide 1 of 10: 1 1 6100 left 5
+ wide 32 of 5: 1 4 6100610062000d00 left 5
+ wide 32 of 5: 1 2 78000d00 left 1
+mode 6 text 3
+ wide 1 of 14: 1 1 6100 left 5
+ wide 32 of 5: 1 4 6200080063000d00 left 5
+ wide 32 of 5: 1 2 78000d00 left 1
+mode 6 text 0
+ wide 3 of 8: 1 2 1a000d00 left 5
+ wide 32 of 5: 1 2 78000d00 left 1
+mode 6 text 1
+ wide 3 of 10: 1 3 61001a000d00 left 5
+ wide 32 of 5: 1 2 78000d00 left 1
+mode 6 text 2
+ wide 3 of 10: 1 3 610061006100 left 5
+ wide 32 of 5: 1 2 62000d00 left 5
+ wide 32 of 5: 1 2 78000d00 left 1
+mode 6 text 3
+ wide 3 of 14: 1 3 610062000800 left 5
+ wide 32 of 5: 1 2 63000d00 left 5
+ wide 32 of 5: 1 2 78000d00 left 1
+mode 6 text 0
+ wide 32 of 8: 1 2 1a000d00 left 5
+ wide 32 of 5: 1 2 78000d00 left 1
+mode 6 text 1
+ wide 32 of 10: 1 3 61001a000d00 left 5
+ wide 32 of 5: 1 2 78000d00 left 1
+mode 6 text 2
+ wide 32 of 10: 1 5 61006100610062000d00 left 5
+ wide 32 of 5: 1 2 78000d00 left 1
+mode 6 text 3
+ wide 32 of 14: 1 5 61006200080063000d00 left 5
+ wide 32 of 5: 1 2 78000d00 left 1
+mode 6 text 0
+ narrow 1 of 8: 1 1 1a left 5
+ narrow 32 of 5: 1 1 0d left 5
+ narrow 32 of 5: 1 2 780d left 1
+mode 6 text 1
+ narrow 1 of 11: 1 1 61 left 5
+ narrow 32 of 5: 1 2 1a0d left 5
+ narrow 32 of 5: 1 2 780d left 1
+mode 6 text 2
+ narrow 1 of 10: 1 1 61 left 5
+ narrow 32 of 5: 1 4 6161620d left 5
+ narrow 32 of 5: 1 2 780d left 1
+mode 6 text 3
+ narrow 1 of 14: 1 1 61 left 5
+ narrow 32 of 5: 1 4 6208630d left 5
+ narrow 32 of 5: 1 2 780d left 1
+mode 6 text 0
+ narrow 3 of 8: 1 2 1a0d left 5
+ narrow 32 of 5: 1 2 780d left 1
+mode 6 text 1
+ narrow 3 of 10: 1 3 611a0d left 5
+ narrow 32 of 5: 1 2 780d left 1
+mode 6 text 2
+ narrow 3 of 10: 1 3 616161 left 5
+ narrow 32 of 5: 1 2 620d left 5
+ narrow 32 of 5: 1 2 780d left 1
+mode 6 text 3
+ narrow 3 of 14: 1 3 616208 left 5
+ narrow 32 of 5: 1 2 630d left 5
+ narrow 32 of 5: 1 2 780d left 1
+mode 6 text 0
+ narrow 32 of 8: 1 2 1a0d left 5
+ narrow 32 of 5: 1 2 780d left 1
+mode 6 text 1
+ narrow 32 of 10: 1 3 611a0d left 5
+ narrow 32 of 5: 1 2 780d left 1
+mode 6 text 2
+ narrow 32 of 10: 1 5 616161620d left 5
+ narrow 32 of 5: 1 2 780d left 1
+mode 6 text 3
+ narrow 32 of 14: 1 5 616208630d left 5
+ narrow 32 of 5: 1 2 780d left 1
+mode 7 text 0
+ file 1 of 8: 1 0  left 5
+ file 32 of 5: 1 2 0d0a left 5
+ file 32 of 5: 1 3 780d0a left 1
+mode 7 text 1
+ file 1 of 10: 1 1 61 left 5
+ file 32 of 5: 1 0  left 5
+ file 32 of 5: 1 3 780d0a left 1
+mode 7 text 2
+ file 1 of 10: 1 1 61 left 5
+ file 32 of 5: 1 5 6161620d0a left 5
+ file 32 of 5: 1 3 780d0a left 1
+mode 7 text 3
+ file 1 of 14: 1 1 61 left 5
+ file 32 of 5: 1 3 630d0a left 5
+ file 32 of 5: 1 3 780d0a left 1
+mode 7 text 0
+ file 3 of 8: 1 0  left 5
+ file 32 of 5: 1 3 780d0a left 1
+mode 7 text 1
+ file 3 of 10: 1 3 611a0d left 5
+ file 32 of 5: 1 1 0a left 5
+ file 32 of 5: 1 3 780d0a left 1
+mode 7 text 2
+ file 3 of 10: 1 3 616161 left 5
+ file 32 of 5: 1 3 620d0a left 5
+ file 32 of 5: 1 3 780d0a left 1
+mode 7 text 3
+ file 3 of 14: 1 3 61630d left 5
+ file 32 of 5: 1 1 0a left 5
+ file 32 of 5: 1 3 780d0a left 1
+mode 7 text 0
+ file 32 of 8: 1 0  left 5
+ file 32 of 5: 1 3 780d0a left 1
+mode 7 text 1
+ file 32 of 10: 1 4 611a0d0a left 5
+ file 32 of 5: 1 3 780d0a left 1
+mode 7 text 2
+ file 32 of 10: 1 6 616161620d0a left 5
+ file 32 of 5: 1 3 780d0a left 1
+mode 7 text 3
+ file 32 of 14: 1 4 61630d0a left 5
+ file 32 of 5: 1 3 780d0a left 1
+mode 7 text 0
+ wide 1 of 8: 1 1 1a00 left 5
+ wide 32 of 5: 1 2 0d000a00 left 5
+ wide 32 of 5: 1 3 78000d000a00 left 1
+mode 7 text 1
+ wide 1 of 10: 1 1 6100 left 5
+ wide 32 of 5: 1 3 1a000d000a00 left 5
+ wide 32 of 5: 1 3 78000d000a00 left 1
+mode 7 text 2
+ wide 1 of 10: 1 1 6100 left 5
+ wide 32 of 5: 1 5 6100610062000d000a00 left 5
+ wide 32 of 5: 1 3 78000d000a00 left 1
+mode 7 text 3
+ wide 1 of 14: 1 1 6100 left 5
+ wide 32 of 5: 1 3 63000d000a00 left 5
+ wide 32 of 5: 1 3 78000d000a00 left 1
+mode 7 text 0
+ wide 3 of 8: 1 3 1a000d000a00 left 5
+ wide 32 of 5: 1 3 78000d000a00 left 1
+mode 7 text 1
+ wide 3 of 10: 1 3 61001a000d00 left 5
+ wide 32 of 5: 1 1 0a00 left 5
+ wide 32 of 5: 1 3 78000d000a00 left 1
+mode 7 text 2
+ wide 3 of 10: 1 3 610061006100 left 5
+ wide 32 of 5: 1 3 62000d000a00 left 5
+ wide 32 of 5: 1 3 78000d000a00 left 1
+mode 7 text 3
+ wide 3 of 14: 1 3 610063000d00 left 5
+ wide 32 of 5: 1 1 0a00 left 5
+ wide 32 of 5: 1 3 78000d000a00 left 1
+mode 7 text 0
+ wide 32 of 8: 1 3 1a000d000a00 left 5
+ wide 32 of 5: 1 3 78000d000a00 left 1
+mode 7 text 1
+ wide 32 of 10: 1 4 61001a000d000a00 left 5
+ wide 32 of 5: 1 3 78000d000a00 left 1
+mode 7 text 2
+ wide 32 of 10: 1 6 61006100610062000d000a00 left 5
+ wide 32 of 5: 1 3 78000d000a00 left 1
+mode 7 text 3
+ wide 32 of 14: 1 4 610063000d000a00 left 5
+ wide 32 of 5: 1 3 78000d000a00 left 1
+mode 7 text 0
+ narrow 1 of 8: 1 1 1a left 5
+ narrow 32 of 5: 1 2 0d0a left 5
+ narrow 32 of 5: 1 3 780d0a left 1
+mode 7 text 1
+ narrow 1 of 10: 1 1 61 left 5
+ narrow 32 of 5: 1 3 1a0d0a left 5
+ narrow 32 of 5: 1 3 780d0a left 1
+mode 7 text 2
+ narrow 1 of 10: 1 1 61 left 5
+ narrow 32 of 5: 1 5 6161620d0a left 5
+ narrow 32 of 5: 1 3 780d0a left 1
+mode 7 text 3
+ narrow 1 of 14: 1 1 61 left 5
+ narrow 32 of 5: 1 3 630d0a left 5
+ narrow 32 of 5: 1 3 780d0a left 1
+mode 7 text 0
+ narrow 3 of 8: 1 3 1a0d0a left 5
+ narrow 32 of 5: 1 3 780d0a left 1
+mode 7 text 1
+ narrow 3 of 10: 1 3 611a0d left 5
+ narrow 32 of 5: 1 1 0a left 5
+ narrow 32 of 5: 1 3 780d0a left 1
+mode 7 text 2
+ narrow 3 of 10: 1 3 616161 left 5
+ narrow 32 of 5: 1 3 620d0a left 5
+ narrow 32 of 5: 1 3 780d0a left 1
+mode 7 text 3
+ narrow 3 of 14: 1 3 61630d left 5
+ narrow 32 of 5: 1 1 0a left 5
+ narrow 32 of 5: 1 3 780d0a left 1
+mode 7 text 0
+ narrow 32 of 8: 1 3 1a0d0a left 5
+ narrow 32 of 5: 1 3 780d0a left 1
+mode 7 text 1
+ narrow 32 of 10: 1 4 611a0d0a left 5
+ narrow 32 of 5: 1 3 780d0a left 1
+mode 7 text 2
+ narrow 32 of 10: 1 6 616161620d0a left 5
+ narrow 32 of 5: 1 3 780d0a left 1
+mode 7 text 3
+ narrow 32 of 14: 1 4 61630d0a left 5
+ narrow 32 of 5: 1 3 780d0a left 1
+mode 207 text 0
+ file 1 of 4: 1 0  left 2
+ file 32 of 2: 1 2 0d0a left 2
+ file 32 of 2: 1 3 780d0a left 0
+mode 207 text 1
+ file 1 of 5: 1 1 61 left 2
+ file 32 of 2: 1 0  left 2
+ file 32 of 2: 1 3 780d0a left 0
+mode 207 text 2
+ file 1 of 5: 1 1 61 left 2
+ file 32 of 2: 1 3 620d0a left 2
+ file 32 of 2: 1 3 780d0a left 0
+mode 207 text 3
+ file 1 of 7: 1 1 63 left 2
+ file 32 of 2: 1 2 0d0a left 2
+ file 32 of 2: 1 3 780d0a left 0
+mode 207 text 0
+ file 3 of 4: 1 0  left 2
+ file 32 of 2: 1 3 780d0a left 0
+mode 207 text 1
+ file 3 of 5: 1 3 611a0d left 2
+ file 32 of 2: 1 1 0a left 2
+ file 32 of 2: 1 3 780d0a left 0
+mode 207 text 2
+ file 3 of 5: 1 3 61620d left 2
+ file 32 of 2: 1 1 0a left 2
+ file 32 of 2: 1 3 780d0a left 0
+mode 207 text 3
+ file 3 of 7: 1 3 630d0a left 2
+ file 32 of 2: 1 3 780d0a left 0
+mode 207 text 0
+ file 32 of 4: 1 0  left 2
+ file 32 of 2: 1 3 780d0a left 0
+mode 207 text 1
+ file 32 of 5: 1 4 611a0d0a left 2
+ file 32 of 2: 1 3 780d0a left 0
+mode 207 text 2
+ file 32 of 5: 1 4 61620d0a left 2
+ file 32 of 2: 1 3 780d0a left 0
+mode 207 text 3
+ file 32 of 7: 1 3 630d0a left 2
+ file 32 of 2: 1 3 780d0a left 0
+mode 207 text 0
+ wide 1 of 4: 1 1 1a00 left 2
+ wide 32 of 2: 1 2 0d000a00 left 2
+ wide 32 of 2: 1 3 78000d000a00 left 0
+mode 207 text 1
+ wide 1 of 5: 1 1 6100 left 2
+ wide 32 of 2: 1 3 1a000d000a00 left 2
+ wide 32 of 2: 1 3 78000d000a00 left 0
+mode 207 text 2
+ wide 1 of 5: 1 1 6100 left 2
+ wide 32 of 2: 1 3 62000d000a00 left 2
+ wide 32 of 2: 1 3 78000d000a00 left 0
+mode 207 text 3
+ wide 1 of 7: 1 1 6300 left 2
+ wide 32 of 2: 1 2 0d000a00 left 2
+ wide 32 of 2: 1 3 78000d000a00 left 0
+mode 207 text 0
+ wide 3 of 4: 1 3 1a000d000a00 left 2
+ wide 32 of 2: 1 3 78000d000a00 left 0
+mode 207 text 1
+ wide 3 of 5: 1 3 61001a000d00 left 2
+ wide 32 of 2: 1 1 0a00 left 2
+ wide 32 of 2: 1 3 78000d000a00 left 0
+mode 207 text 2
+ wide 3 of 5: 1 3 610062000d00 left 2
+ wide 32 of 2: 1 1 0a00 left 2
+ wide 32 of 2: 1 3 78000d000a00 left 0
+mode 207 text 3
+ wide 3 of 7: 1 3 63000d000a00 left 2
+ wide 32 of 2: 1 3 78000d000a00 left 0
+mode 207 text 0
+ wide 32 of 4: 1 3 1a000d000a00 left 2
+ wide 32 of 2: 1 3 78000d000a00 left 0
+mode 207 text 1
+ wide 32 of 5: 1 4 61001a000d000a00 left 2
+ wide 32 of 2: 1 3 78000d000a00 left 0
+mode 207 text 2
+ wide 32 of 5: 1 4 610062000d000a00 left 2
+ wide 32 of 2: 1 3 78000d000a00 left 0
+mode 207 text 3
+ wide 32 of 7: 1 3 63000d000a00 left 2
+ wide 32 of 2: 1 3 78000d000a00 left 0
+mode 207 text 0
+ narrow 1 of 4: 1 1 1a left 2
+ narrow 32 of 2: 1 2 0d0a left 2
+ narrow 32 of 2: 1 3 780d0a left 0
+mode 207 text 1
+ narrow 1 of 5: 1 1 61 left 2
+ narrow 32 of 2: 1 3 1a0d0a left 2
+ narrow 32 of 2: 1 3 780d0a left 0
+mode 207 text 2
+ narrow 1 of 5: 1 1 61 left 2
+ narrow 32 of 2: 1 3 620d0a left 2
+ narrow 32 of 2: 1 3 780d0a left 0
+mode 207 text 3
+ narrow 1 of 7: 1 1 63 left 2
+ narrow 32 of 2: 1 2 0d0a left 2
+ narrow 32 of 2: 1 3 780d0a left 0
+mode 207 text 0
+ narrow 3 of 4: 1 3 1a0d0a left 2
+ narrow 32 of 2: 1 3 780d0a left 0
+mode 207 text 1
+ narrow 3 of 5: 1 3 611a0d left 2
+ narrow 32 of 2: 1 1 0a left 2
+ narrow 32 of 2: 1 3 780d0a left 0
+mode 207 text 2
+ narrow 3 of 5: 1 3 61620d left 2
+ narrow 32 of 2: 1 1 0a left 2
+ narrow 32 of 2: 1 3 780d0a left 0
+mode 207 text 3
+ narrow 3 of 7: 1 3 630d0a left 2
+ narrow 32 of 2: 1 3 780d0a left 0
+mode 207 text 0
+ narrow 32 of 4: 1 3 1a0d0a left 2
+ narrow 32 of 2: 1 3 780d0a left 0
+mode 207 text 1
+ narrow 32 of 5: 1 4 611a0d0a left 2
+ narrow 32 of 2: 1 3 780d0a left 0
+mode 207 text 2
+ narrow 32 of 5: 1 4 61620d0a left 2
+ narrow 32 of 2: 1 3 780d0a left 0
+mode 207 text 3
+ narrow 32 of 7: 1 3 630d0a left 2
+ narrow 32 of 2: 1 3 780d0a left 0
+mode 202 text 0
+ file 1 of 4: 1 0  left 2
+ file 32 of 2: 1 1 0d left 2
+ file 32 of 2: 1 2 780d left 0
+mode 202 text 1
+ file 1 of 5: 1 1 61 left 2
+ file 32 of 2: 1 0  left 2
+ file 32 of 2: 1 2 780d left 0
+mode 202 text 2
+ file 1 of 5: 1 1 61 left 2
+ file 32 of 2: 1 2 620d left 2
+ file 32 of 2: 1 2 780d left 0
+mode 202 text 3
+ file 1 of 7: 1 1 61 left 2
+ file 32 of 2: 1 4 627f630d left 2
+ file 32 of 2: 1 2 780d left 0
+mode 202 text 0
+ file 3 of 4: 1 0  left 2
+ file 32 of 2: 1 2 780d left 0
+mode 202 text 1
+ file 3 of 5: 1 3 611a0d left 2
+ file 32 of 2: 1 2 780d left 0
+mode 202 text 2
+ file 3 of 5: 1 3 61620d left 2
+ file 32 of 2: 1 2 780d left 0
+mode 202 text 3
+ file 3 of 7: 1 3 61627f left 2
+ file 32 of 2: 1 2 630d left 2
+ file 32 of 2: 1 2 780d left 0
+mode 202 text 0
+ file 32 of 4: 1 0  left 2
+ file 32 of 2: 1 2 780d left 0
+mode 202 text 1
+ file 32 of 5: 1 3 611a0d left 2
+ file 32 of 2: 1 2 780d left 0
+mode 202 text 2
+ file 32 of 5: 1 3 61620d left 2
+ file 32 of 2: 1 2 780d left 0
+mode 202 text 3
+ file 32 of 7: 1 5 61627f630d left 2
+ file 32 of 2: 1 2 780d left 0
+mode 202 text 0
+ wide 1 of 4: 1 1 1a00 left 2
+ wide 32 of 2: 1 1 0d00 left 2
+ wide 32 of 2: 1 2 78000d00 left 0
+mode 202 text 1
+ wide 1 of 5: 1 1 6100 left 2
+ wide 32 of 2: 1 2 1a000d00 left 2
+ wide 32 of 2: 1 2 78000d00 left 0
+mode 202 text 2
+ wide 1 of 5: 1 1 6100 left 2
+ wide 32 of 2: 1 2 62000d00 left 2
+ wide 32 of 2: 1 2 78000d00 left 0
+mode 202 text 3
+ wide 1 of 7: 1 1 6100 left 2
+ wide 32 of 2: 1 4 62007f0063000d00 left 2
+ wide 32 of 2: 1 2 78000d00 left 0
+mode 202 text 0
+ wide 3 of 4: 1 2 1a000d00 left 2
+ wide 32 of 2: 1 2 78000d00 left 0
+mode 202 text 1
+ wide 3 of 5: 1 3 61001a000d00 left 2
+ wide 32 of 2: 1 2 78000d00 left 0
+mode 202 text 2
+ wide 3 of 5: 1 3 610062000d00 left 2
+ wide 32 of 2: 1 2 78000d00 left 0
+mode 202 text 3
+ wide 3 of 7: 1 3 610062007f00 left 2
+ wide 32 of 2: 1 2 63000d00 left 2
+ wide 32 of 2: 1 2 78000d00 left 0
+mode 202 text 0
+ wide 32 of 4: 1 2 1a000d00 left 2
+ wide 32 of 2: 1 2 78000d00 left 0
+mode 202 text 1
+ wide 32 of 5: 1 3 61001a000d00 left 2
+ wide 32 of 2: 1 2 78000d00 left 0
+mode 202 text 2
+ wide 32 of 5: 1 3 610062000d00 left 2
+ wide 32 of 2: 1 2 78000d00 left 0
+mode 202 text 3
+ wide 32 of 7: 1 5 610062007f0063000d00 left 2
+ wide 32 of 2: 1 2 78000d00 left 0
+mode 202 text 0
+ narrow 1 of 4: 1 1 1a left 2
+ narrow 32 of 2: 1 1 0d left 2
+ narrow 32 of 2: 1 2 780d left 0
+mode 202 text 1
+ narrow 1 of 5: 1 1 61 left 2
+ narrow 32 of 2: 1 2 1a0d left 2
+ narrow 32 of 2: 1 2 780d left 0
+mode 202 text 2
+ narrow 1 of 5: 1 1 61 left 2
+ narrow 32 of 2: 1 2 620d left 2
+ narrow 32 of 2: 1 2 780d left 0
+mode 202 text 3
+ narrow 1 of 7: 1 1 61 left 2
+ narrow 32 of 2: 1 4 627f630d left 2
+ narrow 32 of 2: 1 2 780d left 0
+mode 202 text 0
+ narrow 3 of 4: 1 2 1a0d left 2
+ narrow 32 of 2: 1 2 780d left 0
+mode 202 text 1
+ narrow 3 of 5: 1 3 611a0d left 2
+ narrow 32 of 2: 1 2 780d left 0
+mode 202 text 2
+ narrow 3 of 5: 1 3 61620d left 2
+ narrow 32 of 2: 1 2 780d left 0
+mode 202 text 3
+ narrow 3 of 7: 1 3 61627f left 2
+ narrow 32 of 2: 1 2 630d left 2
+ narrow 32 of 2: 1 2 780d left 0
+mode 202 text 0
+ narrow 32 of 4: 1 2 1a0d left 2
+ narrow 32 of 2: 1 2 780d left 0
+mode 202 text 1
+ narrow 32 of 5: 1 3 611a0d left 2
+ narrow 32 of 2: 1 2 780d left 0
+mode 202 text 2
+ narrow 32 of 5: 1 3 61620d left 2
+ narrow 32 of 2: 1 2 780d left 0
+mode 202 text 3
+ narrow 32 of 7: 1 5 61627f630d left 2
+ narrow 32 of 2: 1 2 780d left 0
+done

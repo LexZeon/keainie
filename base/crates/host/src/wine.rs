@@ -416,6 +416,8 @@ pub const CALL_HWND_GET_PARENT: u32 = 5;
 pub const CALL_HWND_GET_WINDOW_DPI_AWARENESS_CONTEXT: u32 = 6;
 /// 文档「ImmGetContext」
 pub const CALL_HWND_GET_WINDOW_INPUT_CONTEXT: u32 = 7;
+/// 文档「EnableNonClientDpiScaling」。号是自己加的（Wine 没做）
+pub const CALL_HWND_SCALE_TITLE: u32 = 0x4b64;
 /// 文档「IsWindow」：窗口在不在（ADR 0275 以前没做，一直答 0）
 pub const CALL_HWND_IS_WINDOW: u32 = 10;
 pub const CALL_HWND_IS_WINDOW_ENABLED: u32 = 11;

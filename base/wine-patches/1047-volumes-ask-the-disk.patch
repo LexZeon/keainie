@@ -1,0 +1,168 @@
+From: Keainie contributors
+Subject: [PATCH] kernel32、kernelbase：列卷、问盘照真 Windows，都问挂载管理器和盘自己
+
+FindFirstVolume、GetVolumePathNamesForVolumeName、GetVolumeNameForVolumeMountPoint、QueryDosDevice 这几个照真机的答法和错误号
+（考题 tools/nt-answers/twenty/volumes.c，76 行一行不差）。盘当设备打开以后的控制码由底座答（ADR 0409，diskdev.c）。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/kernel32/volume.c
++++ b/dlls/kernel32/volume.c
+@@ -507,9 +507,12 @@
+  */
+ HANDLE WINAPI FindFirstVolumeMountPointA(LPCSTR root, LPSTR mount_point, DWORD len)
+ {
+-    FIXME("(%s, %p, %ld), stub!\n", debugstr_a(root), mount_point, len);
+-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+-    return INVALID_HANDLE_VALUE;
++    WCHAR *rootW = NULL;
++
++    TRACE("(%s, %p, %ld)\n", debugstr_a(root), mount_point, len);
++
++    if (root && !(rootW = FILE_name_AtoW( root, FALSE ))) return INVALID_HANDLE_VALUE;
++    return FindFirstVolumeMountPointW( rootW, NULL, len );
+ }
+ 
+ /***********************************************************************
+@@ -517,8 +520,13 @@
+  */
+ HANDLE WINAPI FindFirstVolumeMountPointW(LPCWSTR root, LPWSTR mount_point, DWORD len)
+ {
+-    FIXME("(%s, %p, %ld), stub!\n", debugstr_w(root), mount_point, len);
+-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
++    TRACE("(%s, %p, %ld)\n", debugstr_w(root), mount_point, len);
++
++    /* Keainie: no volume is mounted in a folder here, so there is never a first one. The error numbers are those of
++     * Windows Server 2025. */
++    if (!root || !root[0] || root[lstrlenW( root ) - 1] != '\\') SetLastError( ERROR_INVALID_NAME );
++    else if (GetFileAttributesW( root ) == INVALID_FILE_ATTRIBUTES) SetLastError( ERROR_PATH_NOT_FOUND );
++    else SetLastError( ERROR_NO_MORE_FILES );
+     return INVALID_HANDLE_VALUE;
+ }
+ 
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -4228,6 +4228,9 @@
+         return FILE_TYPE_CHAR;
+     case FILE_DEVICE_NAMED_PIPE:
+         return FILE_TYPE_PIPE;
++    /* Keainie: what Windows Server 2025 answers for the mount point manager and the network devices */
++    case FILE_DEVICE_NETWORK:
++        return FILE_TYPE_UNKNOWN;
+     default:
+         return FILE_TYPE_DISK;
+     }
+--- a/dlls/kernelbase/volume.c
++++ b/dlls/kernelbase/volume.c
+@@ -246,6 +246,12 @@
+     return ret;
+ }
+ 
++
++/* Keainie: is it a volume's own name, L"\\\\?\\Volume{...}\\"? The 49 characters GetVolumePathNamesForVolumeNameW takes. */
++static BOOL is_volume_name( const WCHAR *name )
++{
++    return !wcsnicmp( name, L"\\\\?\\Volume{", 11 ) && lstrlenW( name ) == 49 && name[47] == '}' && name[48] == '\\';
++}
+ 
+ /***********************************************************************
+  *           GetVolumeNameForVolumeMountPointW   (kernelbase.@)
+@@ -265,7 +271,7 @@
+     DWORD br;
+ 
+     TRACE("(%s, %p, %lx)\n", debugstr_w(path), volume, size);
+-    if (path[lstrlenW(path)-1] != '\\')
++    if (!path[0] || path[lstrlenW(path)-1] != '\\')
+     {
+         SetLastError( ERROR_INVALID_NAME );
+         return FALSE;
+@@ -275,9 +281,20 @@
+     {
+         SetLastError( ERROR_FILENAME_EXCED_RANGE );
+         return FALSE;
++    }
++    /* Keainie: the name of a volume is also one of its mount points */
++    if (is_volume_name( path ))
++    {
++        if (GetFileAttributesW( path ) == INVALID_FILE_ATTRIBUTES)
++        {
++            SetLastError( ERROR_PATH_NOT_FOUND );
++            return FALSE;
++        }
++        path += 4;
+     }
++    else if (!wcsncmp( path, L"\\\\?\\", 4 ) && path[4] && path[5] == ':') path += 4;
+     /* if length of input is > 3 then it must be a mounted folder */
+-    if (lstrlenW(path) > 3)
++    if (lstrlenW(path) > 3 && path[1] == ':')
+     {
+         FIXME("Mounted Folders are not yet supported\n");
+         SetLastError( ERROR_NOT_A_REPARSE_POINT );
+@@ -793,6 +810,15 @@
+             && path->Buffer[5] == ':' && path->Buffer[6] == '\\';
+ }
+ 
++/* Keainie: how many characters of the path are the root of a volume: L"\\??\\C:\\", L"\\??\\Volume{...}\\". 0 if it has none */
++static unsigned int volume_root_length( const UNICODE_STRING *path )
++{
++    if (is_dos_path( path )) return 7;
++    if (path->Length >= 49 * sizeof(WCHAR) && !wcsnicmp( path->Buffer, L"\\??\\Volume{", 11 )
++            && path->Buffer[47] == '}' && path->Buffer[48] == '\\') return 49;
++    return 0;
++}
++
+ /* Keainie: A volume that is mounted in a folder has no reparse data here, a junction does. On Windows Server 2025
+  * GetVolumePathNameW goes on with what a junction leads to. */
+ static BOOL is_junction( HANDLE file )
+@@ -863,6 +889,7 @@
+     FILE_BASIC_INFORMATION basic_info;
+     OBJECT_ATTRIBUTES attr;
+     UNICODE_STRING nt_name;
++    unsigned int root;
+     NTSTATUS status;
+ 
+     if (path && !wcsncmp(path, L"\\??\\", 4))
+@@ -887,7 +914,7 @@
+         return FALSE;
+     }
+ 
+-    if (!is_dos_path( &nt_name ))
++    if (!(root = volume_root_length( &nt_name )))
+     {
+         RtlFreeUnicodeString( &nt_name );
+         WARN("invalid path %s\n", debugstr_w(path));
+@@ -897,7 +924,7 @@
+ 
+     InitializeObjectAttributes( &attr, &nt_name, OBJ_CASE_INSENSITIVE, 0, NULL );
+ 
+-    while (nt_name.Length > 7 * sizeof(WCHAR))
++    while (nt_name.Length > root * sizeof(WCHAR))
+     {
+         IO_STATUS_BLOCK io;
+         HANDLE file;
+@@ -925,6 +952,8 @@
+                     SetLastError( ERROR_OUTOFMEMORY );
+                     return FALSE;
+                 }
++                /* it may lead to another volume */
++                if (!(root = volume_root_length( &nt_name ))) root = 7;
+             }
+         }
+ 
+@@ -1012,9 +1041,15 @@
+ 
+     TRACE("%s, %p, %lu, %p\n", debugstr_w(volumename), volumepathname, buflen, returnlen);
+ 
+-    if (!volumename || (len = lstrlenW( volumename )) != 49)
++    /* Keainie: the error numbers are those of Windows Server 2025 */
++    if (!volumename || !(len = lstrlenW( volumename )) || volumename[len - 1] != '\\')
+     {
+         SetLastError( ERROR_INVALID_NAME );
++        return FALSE;
++    }
++    if (!is_volume_name( volumename ))
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
+         return FALSE;
+     }
+     mgr = CreateFileW( MOUNTMGR_DOS_DEVICE_NAME, 0, FILE_SHARE_READ|FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, 0 );

@@ -1,0 +1,16 @@
+three: a
+three up: <1b> [ A
+no vk: q
+no vk esc: <1b>
+wide: <4f60>
+packet: <4f60>
+up only: nothing
+alt numpad: nothing
+processed ctrl-a: <1>
+locks up: <1b> [ A
+locks a: A
+set after: +26/48/0/100/1 -26/48/0/100/1
+cleared after: <1b> [ A
+line: 1 68 1b 5b 41 69 d
+raw: 1 1b 5b 41 2
+done

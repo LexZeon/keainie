@@ -1,0 +1,33 @@
+From: Keainie contributors
+Subject: [PATCH] user32：EnableNonClientDpiScaling 照真 Windows 答
+
+以前总答「没做」。有的框架把这句警告弹成一个框，那时窗口还没建完，程序就崩（mGBA，Qt 5 的软件都会走到）。
+只有还在 CreateWindowEx 里头、是顶层窗口、按显示器认 DPI 的才答成；规矩在底座里，这里只转过去。
+考题 tools/nt-answers/twenty/ncdpi.c，两种位数一行不差。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/user32/sysparams.c
++++ b/dlls/user32/sysparams.c
+@@ -818,9 +818,8 @@
+  */
+ BOOL WINAPI EnableNonClientDpiScaling( HWND hwnd )
+ {
+-    FIXME("(%p): stub\n", hwnd);
+-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+-    return FALSE;
++    TRACE( "%p\n", hwnd );
++    return NtUserCallHwnd( hwnd, NtUserCallHwnd_ScaleTitle );
+ }
+ 
+ /***********************************************************************
+--- a/include/ntuser.h
++++ b/include/ntuser.h
+@@ -1336,6 +1336,7 @@
+     NtUserGetFullWindowHandle,
+     NtUserIsCurrentProcessWindow,
+     NtUserIsCurrentThreadWindow,
++    NtUserCallHwnd_ScaleTitle = 0x4b64, /* EnableNonClientDpiScaling */
+ };
+ 
+ static inline void NtUserActivateOtherWindow( HWND hwnd )

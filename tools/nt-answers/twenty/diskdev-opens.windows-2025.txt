@@ -1,0 +1,18 @@
+\\.\C:: 0=0 80=0 80000000=0 40000000=0 c0000000=0 100000=0 1=0 noshare 0 new 0 always 0 backup 0 attr ffffffff
+\\.\c:: 0=0 80=0 80000000=0 40000000=0 c0000000=0 100000=0 1=0 noshare 0 new 0 always 0 backup 0 attr ffffffff
+\\?\C:: 0=0 80=0 80000000=0 40000000=0 c0000000=0 100000=0 1=0 noshare 0 new 0 always 0 backup 0 attr ffffffff
+\\.\C:\: 0=3 80=3 80000000=3 40000000=3 c0000000=3 100000=3 1=3 noshare 3 new 3 always 3 backup 0 attr 16
+\\.\PhysicalDrive0: 0=0 80=0 80000000=0 40000000=0 c0000000=0 100000=0 1=0 noshare 0 new 0 always 0 backup 0 attr ffffffff
+\\.\physicaldrive0: 0=0 80=0 80000000=0 40000000=0 c0000000=0 100000=0 1=0 noshare 0 new 0 always 0 backup 0 attr ffffffff
+\\.\PHYSICALDRIVE0: 0=0 80=0 80000000=0 40000000=0 c0000000=0 100000=0 1=0 noshare 0 new 0 always 0 backup 0 attr ffffffff
+\\?\PhysicalDrive0: 0=0 80=0 80000000=0 40000000=0 c0000000=0 100000=0 1=0 noshare 0 new 0 always 0 backup 0 attr ffffffff
+\\.\PhysicalDrive9: 0=2 80=2 80000000=2 40000000=2 c0000000=2 100000=2 1=2 noshare 2 new 2 always 2 backup 2 attr ffffffff
+\\.\Q:: 0=2 80=2 80000000=2 40000000=2 c0000000=2 100000=2 1=2 noshare 2 new 2 always 2 backup 2 attr ffffffff
+volume: 0=0 80=0 80000000=0 40000000=0 c0000000=0 100000=0 1=0 noshare 0 new 0 always 0 backup 0 attr ffffffff
+\\.\PhysicalDrive0\: 0=31 80=31 80000000=31 40000000=31 c0000000=31 100000=31 1=31 noshare 31 new 31 always 31 backup 31 attr ffffffff
+\\.\C:x: 0=2 80=2 80000000=2 40000000=2 c0000000=2 100000=2 1=2 noshare 2 new 2 always 2 backup 2 attr ffffffff
+partition: 0=0 80=0 80000000=0 40000000=0 c0000000=0 100000=0 1=0 noshare 0 new 0 always 0 backup 0 attr ffffffff
+\\.\Scsi0:: 0=0 80=0 80000000=0 40000000=0 c0000000=0 100000=0 1=0 noshare 0 new 0 always 0 backup 0 attr ffffffff
+\\.\CdRom0: 0=2 80=2 80000000=2 40000000=2 c0000000=2 100000=2 1=2 noshare 2 new 2 always 2 backup 2 attr ffffffff
+\\.\A:: 0=2 80=2 80000000=2 40000000=2 c0000000=2 100000=2 1=2 noshare 2 new 2 always 2 backup 2 attr ffffffff
+done

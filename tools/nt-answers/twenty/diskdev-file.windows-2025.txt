@@ -1,0 +1,7 @@
+file \\.\C: 1 type 1 size ffffffff 87 info 0 0 fsdev 0 7 20020 fsattr 0 fssize 0 std c000000d basic c000000d name c000000d pos 0 align 0 3
+  object 0 [\Device\HarddiskVolume9] final 0 87
+  read512 1 0 512 read4096 1 0 4096 sig aa55 pos 1 4096 read100 0 87 0 seek100 0 read 1 0 4096 end 0 87
+file \\.\PhysicalDrive0 1 type 1 size ffffffff 1 info 0 0 fsdev 0 7 40120 fsattr 0 fssize 0 std c0000010 basic c0000010 name c0000010 pos 0 align 0 3
+  object 0 [\Device\Harddisk9\DR9] final 0 1
+  read512 1 0 512 read4096 1 0 4096 sig aa55 pos 1 4096 read100 0 87 0 seek100 1 read 0 87 0 end 0 1
+done

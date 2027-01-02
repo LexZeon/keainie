@@ -33,7 +33,8 @@ jobs:
           git diff --stat
       - name: 配置
         run: |
-          cd mono && NOCONFIGURE=yes ./autogen.sh > ../autogen.log 2>&1 || { tail -40 ../autogen.log; exit 1; }
+          cd mono
+          NOCONFIGURE=yes ./autogen.sh > ../autogen.log 2>&1 || { tail -40 ../autogen.log; exit 1; }
           mkdir ../b && cd ../b
           # 参数照 wine-mono 自己的 mono.make，libgcc 链进去
           CC="$HOST-gcc -static-libgcc" CXX="$HOST-g++ -static-libgcc" CFLAGS=-O2 CXXFLAGS=-O2 ../mono/configure --prefix="$PWD/../i" \

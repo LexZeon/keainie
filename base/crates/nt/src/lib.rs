@@ -127,6 +127,7 @@ pub mod tuning;
 pub mod turned;
 pub mod uuids;
 pub mod view;
+pub mod vtkeys;
 pub mod wait;
 pub mod wic;
 pub mod widen;
@@ -297,6 +298,10 @@ impl Status {
     pub const INVALID_PARAMETER_4: Status = Status(0xC000_00F2);
     pub const INVALID_PARAMETER_6: Status = Status(0xC000_00F4);
     pub const INVALID_USER_BUFFER: Status = Status(0xC000_00E8);
+    /// 卷的变更日志没开（[MS-ERREF] 2.3.1 STATUS_JOURNAL_NOT_ACTIVE，GetLastError 1179）
+    pub const JOURNAL_NOT_ACTIVE: Status = Status(0xC000_02B8);
+    /// 这个设备不会这一样（同上 STATUS_DEVICE_FEATURE_NOT_SUPPORTED，GetLastError 316）
+    pub const DEVICE_FEATURE_NOT_SUPPORTED: Status = Status(0xC000_0463);
     /// 没有这个共享（GetLastError 67；链接指着共享的，Mklinks/share）
     pub const BAD_NETWORK_NAME: Status = Status(0xC000_00CC);
     /// 读到了文件末尾，一个字节都没读到（文档「NtReadFile」）

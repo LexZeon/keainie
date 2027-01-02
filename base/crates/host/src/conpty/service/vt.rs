@@ -418,6 +418,7 @@ impl Screen {
                 self.mouse.request = Default::default();
                 self.mouse.pressed = 0;
                 g.soft_reset();
+                self.keys = Default::default();
                 (g.x, g.y) = (0, 0);
                 if window {
                     g.win = [0, 0, r - l, d - t];
@@ -476,7 +477,13 @@ impl Screen {
                     // ptyvt2 末段：原样时程序接管鼠标，照发它自己的开关，不夹一对关、开。
                     self.mouse.sent.mode(mode.parse().unwrap_or_default(), on);
                 }
-                "1" | "12" | "2004" | "2026" | "9001" => {}
+                "1" => self.keys.cursor = on,
+                "67" => {
+                    self.keys.backspace = on;
+                    continue;
+                }
+                "9001" => self.keys.whole = on,
+                "12" | "2004" | "2026" => {}
                 _ => continue,
             }
             forward.push(mode);
@@ -522,6 +529,7 @@ impl Screen {
             (' ', " ", 'q') => return true,
             (' ', "!", 'p') => {
                 g.soft_reset();
+                self.keys.cursor = false;
                 return true;
             }
             _ => return false,

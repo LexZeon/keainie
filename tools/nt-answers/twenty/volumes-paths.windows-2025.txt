@@ -1,0 +1,21 @@
+type 3 0
+info 1 serial same 1 fs NTFS
+space 1 same 1
+clusters 1 8 512
+attr 10
+attr file 1
+open 1
+final 0 0 \\?\c:\windows\win.ini
+final 1 0 guid form 1
+final 2 0 device form 1
+final 4 0 \windows\win.ini
+final 8 0 \\?\c:\windows\win.ini
+find 1
+device 1 ioctl 1 type 7
+mount of file 1 C:\
+mount of guid file 1 same 1
+dos device 1 form 1
+same device 1
+physical 1 \Device\Harddisk0\DR0
+folder points 0 18
+done

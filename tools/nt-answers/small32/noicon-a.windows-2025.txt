@@ -1,0 +1,27 @@
+five differ 1
+.keaa sys generic small generic icon 1 1 at 1 [] type [KEAA File] assoc 0 [C:\Windows\System32\shell32.dll,0]
+.keab sys generic small generic icon 1 1 at 1 [] type [Kea test] assoc 80070483 []
+.keac sys generic small generic icon 1 1 at 1 [] type [Kea test] assoc 80070483 []
+.kead sys generic small generic icon 1 1 at 1 [] type [Kea test] assoc 0 [%1]
+.keae sys other small other icon 1 1 at 1 [] type [Kea test] assoc 0 [C:\no\such.dll,3]
+.keaf sys other small other icon 1 1 at 1 [] type [Kea test] assoc 0 [%SystemRoot%\SysWow64\shell32.dll,-9999]
+.keag sys other small other icon 1 1 at 1 [] type [Kea test] assoc 0 [%SystemRoot%\SysWow64\shell32.dll,9999]
+.keah sys other small other icon 1 1 at 1 [] type [Kea test] assoc 0 [%SystemRoot%\SysWow64\shell32.dll,-4]
+.keai sys generic small generic icon 1 1 at 1 [] type [Kea test] assoc 80070483 []
+.keaj sys folder small folder icon 1 1 at 1 [] type [Kea test] assoc 0 [shell32.dll,3]
+.keak sys other small other icon 1 1 at 1 [] type [Kea test] assoc 0 [%SystemRoot%\SysWow64\notepad.exe]
+.keal sys other small other icon 1 1 at 1 [] type [Kea test] assoc 0 ["%SystemRoot%\system32\notepad.exe",0]
+.keam sys other small other icon 1 1 at 1 [] type [Kea test] assoc 0 [%SystemRoot%\SysWow64\wmploc.dll,-732]
+.kean sys other small other icon 1 1 at 1 [] type [Kea test] assoc 0 [%SystemRoot%\SysWow64\kernel32.dll,0]
+.keao sys generic small generic icon 1 1 at 1 [] type [KEAO File] assoc 0 [C:\Windows\System32\shell32.dll,0]
+.mp3 like .mp3, other
+.mp4 like .mp4, other
+.mkv like .mp4, other
+.wav like .wav, other
+.avi like .avi, other
+.flac like .flac, other
+.wmv like .wmv, other
+.wpl like .wpl, other
+.mpg like .mpg, other
+.wma like .wma, other
+done

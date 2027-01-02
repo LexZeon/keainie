@@ -1,0 +1,21 @@
+open 1 type 0 point 24
+device type 0 12 100
+all 1 0 size is n 1 some 1
+8 0 87 n 1911 size 1
+31 0 87 n 1911
+32 0 234 n 8
+33 0 234 n 8
+40 0 234 n 8
+7 0 87 n 1911
+in short 0 87 n 1911
+in none 0 87 n 1911
+C: 1 0 count 1
+  link \DosDevices\C: id 24 device form 1
+by device 1 0 count 2
+  \DosDevices
+  \??\Volume{
+by guid 1 0 count 1
+by nonsense 0 2 count 0
+outside 0 87
+unknown 0 1
+done

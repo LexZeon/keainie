@@ -8,6 +8,7 @@
 //! 消息数、第一条消息的长度），后面是数据；还有真 Windows 的答案（`tools/nt-answers/q_fsctl.h`，64、32 位，2022、2025 都一样）。
 
 pub mod disk;
+pub mod whole;
 
 use crate::file::{Kind, Storage, Stream, FILE_READ_DATA, FILE_WRITE_DATA};
 use crate::handles::{Handle, Handles, CURRENT_PROCESS, CURRENT_THREAD};
@@ -110,7 +111,9 @@ pub fn control<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call
             }
         }
         // 控制台、NUL、网卡那个设备没问过
-        Kind::Stream(Stream::Console(_) | Stream::Null | Stream::Network) => Untouched(Status::NOT_IMPLEMENTED),
+        Kind::Stream(Stream::Console(_) | Stream::Null | Stream::Network | Stream::Drive { .. }) => {
+            Untouched(Status::NOT_IMPLEMENTED)
+        }
     }
 }
 

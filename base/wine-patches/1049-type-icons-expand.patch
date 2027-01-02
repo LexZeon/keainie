@@ -1,0 +1,284 @@
+From: Keainie contributors
+Subject: [PATCH] shell32：文件类型的图标、名字照真 Windows 找
+
+登记成普通字串的图标位置也展开 %SystemRoot%；写了空的当没写；编号可以有五位以上。程序文件不在、里头没有图标的给程序那张图。
+没登记的扩展名，AssocQueryString 问图标答 shell32.dll,0 的全路径。考题 tools/nt-answers/twenty/noicon.c。
+类型的名字先看 FriendlyTypeName（能写成 @库,-号），取不到才用默认值，那一类没登记过就答类的名字，都没有才是「XXX File」；
+AssocQueryString 的 FRIENDLYDOCNAME 走同一条路，成功时把实际长度写回去。考题 typename.c。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/shell32/assoc.c
++++ b/dlls/shell32/assoc.c
+@@ -511,7 +511,8 @@
+   if (!pcchOut)
+     return E_UNEXPECTED;
+ 
+-  if (!This->hkeySource && !This->hkeyProgID)
++  /* 没登记的扩展名也有图标：那张白纸 */
++  if (!This->hkeySource && !This->hkeyProgID && str != ASSOCSTR_DEFAULTICON)
+     return HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION);
+ 
+   switch (str)
+@@ -637,7 +638,9 @@
+         if (icon)
+         {
+           ret = RegGetValueW(This->hkeyProgID, L"DefaultIcon", NULL, RRF_RT_REG_SZ, NULL, icon, &size);
+-          if (ret == ERROR_SUCCESS)
++          if (ret == ERROR_SUCCESS && !icon[0])
++            hr = HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION);
++          else if (ret == ERROR_SUCCESS)
+             hr = ASSOC_ReturnString(flags, pszOut, pcchOut, icon, lstrlenW(icon) + 1);
+           else
+             hr = HRESULT_FROM_WIN32(ret);
+@@ -648,7 +651,13 @@
+       } else {
+           /* there is no DefaultIcon subkey or hkeyProgID is NULL, so return the default document icon */
+           if (This->hkeyProgID == NULL)
+-              hr = ASSOC_ReturnString(flags, pszOut, pcchOut, L"shell32.dll,0", lstrlenW(L"shell32.dll,0") + 1);
++          {
++              WCHAR icon[MAX_PATH];
++
++              GetSystemDirectoryW(icon, ARRAY_SIZE(icon) - ARRAY_SIZE(L"\\shell32.dll,0"));
++              lstrcatW(icon, L"\\shell32.dll,0");
++              hr = ASSOC_ReturnString(flags, pszOut, pcchOut, icon, lstrlenW(icon) + 1);
++          }
+           else
+               return HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION);
+       }
+--- a/dlls/shell32/classes.c
++++ b/dlls/shell32/classes.c
+@@ -212,18 +212,18 @@
+ 
+ static BOOL HCR_RegGetDefaultIconW(HKEY hkey, LPWSTR szDest, DWORD len, int* picon_idx)
+ {
+-    DWORD dwType, size = len * sizeof(WCHAR);
++    DWORD size = (len - 1) * sizeof(WCHAR);
+     WCHAR sTemp[MAX_PATH];
+-    WCHAR sNum[5];
++    WCHAR sNum[16];
+ 
+-    if (!RegQueryValueExW(hkey, NULL, 0, &dwType, (LPBYTE)szDest, &size))
++    if (!RegQueryValueExW(hkey, NULL, 0, NULL, (LPBYTE)szDest, &size))
+     {
+-      if (dwType == REG_EXPAND_SZ)
+-      {
+-        ExpandEnvironmentStringsW(szDest, sTemp, MAX_PATH);
++      szDest[size / sizeof(WCHAR)] = 0;
++      if (!szDest[0]) return FALSE;
++      /* 真机不管登记成哪种字都展开 */
++      if (ExpandEnvironmentStringsW(szDest, sTemp, MAX_PATH) <= MAX_PATH)
+         lstrcpynW(szDest, sTemp, len);
+-      }
+-      if (ParseFieldW (szDest, 2, sNum, 5))
++      if (ParseFieldW (szDest, 2, sNum, ARRAY_SIZE(sNum)))
+           *picon_idx = wcstol(sNum, NULL, 10);
+       else
+           *picon_idx=0; /* sometimes the icon number is missing */
+@@ -236,18 +236,17 @@
+ 
+ static BOOL HCR_RegGetDefaultIconA(HKEY hkey, LPSTR szDest, DWORD len, int* picon_idx)
+ {
+-	DWORD dwType;
+ 	char sTemp[MAX_PATH];
+-	char  sNum[5];
++	char  sNum[16];
++	DWORD size = len - 1;
+ 
+-	if (!RegQueryValueExA(hkey, NULL, 0, &dwType, (LPBYTE)szDest, &len))
++	if (!RegQueryValueExA(hkey, NULL, 0, NULL, (LPBYTE)szDest, &size))
+ 	{
+-          if (dwType == REG_EXPAND_SZ)
+-	  {
+-	    ExpandEnvironmentStringsA(szDest, sTemp, MAX_PATH);
++	  szDest[size] = 0;
++	  if (!szDest[0]) return FALSE;
++	  if (ExpandEnvironmentStringsA(szDest, sTemp, MAX_PATH) <= MAX_PATH)
+ 	    lstrcpynA(szDest, sTemp, len);
+-	  }
+-	  if (ParseFieldA (szDest, 2, sNum, 5))
++	  if (ParseFieldA (szDest, 2, sNum, ARRAY_SIZE(sNum)))
+              *picon_idx=atoi(sNum);
+           else
+              *picon_idx=0; /* sometimes the icon number is missing */
+--- a/dlls/shell32/shell32_main.c
++++ b/dlls/shell32/shell32_main.c
+@@ -172,7 +172,11 @@
+ 
+     if (!HCR_GetTypeIconW( PathFindExtensionW(path), file, ARRAY_SIZE(file), &index )) return 0;
+     if (!wcscmp( file, L"%1" )) lstrcpynW( file, path, ARRAY_SIZE(file) );  /* icon is in the file */
+-    return max( SIC_GetIconIndex( file, index, 0 ), 0 );
++    index = max( SIC_GetIconIndex( file, index, 0 ), 0 );
++    /* 程序文件不在，或者里头没有图标：给程序那张，不是白纸 */
++    if (!index && !wcsicmp( PathFindExtensionW(path), L".exe" ))
++        index = max( SIC_GetIconIndex( swShell32Name, 2, 0 ), 0 );
++    return index;
+ }
+ 
+ /*************************************************************************
+--- a/dlls/shell32/shell32_main.c
++++ b/dlls/shell32/shell32_main.c
+@@ -164,8 +164,8 @@
+            !RegGetValueW( HKEY_CLASSES_ROOT, type, L"IsShortcut", RRF_RT_ANY, NULL, NULL, NULL );
+ }
+ 
+-/* 只看扩展名，文件在不在都行 */
+-static int file_type_icon( const WCHAR *path )
++/* 只看扩展名，文件在不在都行；draw＝要的是画得出来的那张，不是只问在哪 */
++static int file_type_icon( const WCHAR *path, BOOL draw )
+ {
+     WCHAR file[MAX_PATH];
+     int index = 0;
+@@ -174,7 +174,7 @@
+     if (!wcscmp( file, L"%1" )) lstrcpynW( file, path, ARRAY_SIZE(file) );  /* icon is in the file */
+     index = max( SIC_GetIconIndex( file, index, 0 ), 0 );
+     /* 程序文件不在，或者里头没有图标：给程序那张，不是白纸 */
+-    if (!index && !wcsicmp( PathFindExtensionW(path), L".exe" ))
++    if (!index && draw && !wcsicmp( PathFindExtensionW(path), L".exe" ))
+         index = max( SIC_GetIconIndex( swShell32Name, 2, 0 ), 0 );
+     return index;
+ }
+@@ -362,7 +362,7 @@
+                 psfi->iIcon = no_drive ? -no_drive : -3;
+             }
+             else
+-                psfi->iIcon = file_type_icon( szFullPath );
++                psfi->iIcon = file_type_icon( szFullPath, FALSE );
+         }
+         else
+         {
+@@ -405,7 +405,7 @@
+                 psfi->iIcon = max( SIC_GetIconIndex( szLocation, no_drive ? -no_drive : flags & SHGFI_OPENICON ? -4 : -3, 0 ), 0 );
+             }
+             else
+-                psfi->iIcon = file_type_icon( szFullPath );
++                psfi->iIcon = file_type_icon( szFullPath, TRUE );
+         }
+         else
+         {
+--- a/dlls/shell32/classes.c
++++ b/dlls/shell32/classes.c
+@@ -299,13 +299,48 @@
+     return HCR_GetDefaultIconW( key, file, len, index );
+ }
+ 
+-/* 「类型」一栏的字：登记的名字；没登记的是大写的扩展名加 File，没有扩展名的是 File */
++/* 一类文件叫什么：先看 FriendlyTypeName（能写成 "@库,-号"），取不到字才用默认值 */
++BOOL HCR_GetKeyTypeNameW( HKEY key, WCHAR *name, DWORD len )
++{
++    WCHAR value[MAX_PATH];
++    DWORD size = sizeof(value);
++
++    if (!RegGetValueW( key, NULL, L"FriendlyTypeName", RRF_RT_REG_SZ, NULL, value, &size ))
++    {
++        if (value[0] != '@')
++        {
++            lstrcpynW( name, value, len );
++            return TRUE;
++        }
++        if (SUCCEEDED(SHLoadIndirectString( value, name, len, NULL ))) return TRUE;
++    }
++    size = len * sizeof(WCHAR);
++    return !RegGetValueW( key, NULL, NULL, RRF_RT_REG_SZ, NULL, name, &size ) && name[0];
++}
++
++/* 一种扩展名的文件叫什么：登记的那一类的名字；那一类没登记过，就是类的名字本身；什么都没有的叫「XXX File」 */
+ void HCR_GetTypeNameW( const WCHAR *ext, WCHAR *name, DWORD len )
+ {
+     WCHAR type[MAX_PATH];
++    BOOL found = FALSE;
++    HKEY key;
+ 
+-    if (ext[0] && HCR_MapTypeToValueW( ext, type, ARRAY_SIZE(type), TRUE ) && type[0] &&
+-        HCR_MapTypeToValueW( type, name, len, FALSE ) && name[0]) return;
++    if (ext[0] && HCR_MapTypeToValueW( ext, type, ARRAY_SIZE(type), TRUE ) && type[0])
++    {
++        if (RegOpenKeyExW( HKEY_CLASSES_ROOT, type, 0, KEY_READ, &key ))
++        {
++            lstrcpynW( name, type, len );
++            return;
++        }
++        found = HCR_GetKeyTypeNameW( key, name, len );
++        RegCloseKey( key );
++    }
++    else if (ext[0] && !RegOpenKeyExW( HKEY_CLASSES_ROOT, ext, 0, KEY_READ, &key ))
++    {
++        found = HCR_GetKeyTypeNameW( key, name, len );
++        RegCloseKey( key );
++    }
++    if (found) return;
+     lstrcpynW( name, ext[0] == '.' ? ext + 1 : ext, len - 5 );
+     CharUpperW( name );
+     lstrcatW( name, name[0] ? L" File" : L"File" );
+--- a/dlls/shell32/shell32_main.h
++++ b/dlls/shell32/shell32_main.h
+@@ -188,6 +188,7 @@
+ extern WCHAR swShell32Name[MAX_PATH];
+ void get_imageres_path( WCHAR *path, UINT count );
+ BOOL HCR_GetTypeIconW( const WCHAR *ext, WCHAR *file, DWORD len, int *index );
++BOOL HCR_GetKeyTypeNameW( HKEY key, WCHAR *name, DWORD len );
+ void HCR_GetTypeNameW( const WCHAR *ext, WCHAR *name, DWORD len );
+ 
+ extern const GUID CLSID_UnixFolder;
+--- a/dlls/shell32/assoc.c
++++ b/dlls/shell32/assoc.c
+@@ -62,6 +62,7 @@
+   LONG ref;
+   HKEY hkeySource;
+   HKEY hkeyProgID;
++  WCHAR ext[64];  /* 问的是扩展名时记着，没登记过的也有名字 */
+ } IQueryAssociationsImpl;
+ 
+ typedef struct
+@@ -200,6 +201,7 @@
+     if (This->hkeySource != This->hkeyProgID)
+         RegCloseKey(This->hkeyProgID);
+     This->hkeySource = This->hkeyProgID = NULL;
++    lstrcpynW( This->ext, pszAssoc && *pszAssoc == '.' ? pszAssoc : L"", ARRAY_SIZE(This->ext) );
+ 
+     /* If the process of initializing hkeyProgID fails, just return S_OK. That's what Windows does. */
+     if (pszAssoc != NULL)
+@@ -461,10 +463,10 @@
+             len = min(*outlen, datalen);
+             hr = E_NOT_SUFFICIENT_BUFFER;
+         }
+-        *outlen = datalen;
+     }
+     else
+         len = datalen;
++    *outlen = datalen;
+ 
+     if (len)
+         memcpy(out, data, len*sizeof(WCHAR));
+@@ -511,8 +513,9 @@
+   if (!pcchOut)
+     return E_UNEXPECTED;
+ 
+-  /* 没登记的扩展名也有图标：那张白纸 */
+-  if (!This->hkeySource && !This->hkeyProgID && str != ASSOCSTR_DEFAULTICON)
++  /* 没登记的扩展名也有图标（那张白纸）、有名字 */
++  if (!This->hkeySource && !This->hkeyProgID && str != ASSOCSTR_DEFAULTICON &&
++      (str != ASSOCSTR_FRIENDLYDOCNAME || !This->ext[0]))
+     return HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION);
+ 
+   switch (str)
+@@ -540,15 +543,12 @@
+ 
+     case ASSOCSTR_FRIENDLYDOCNAME:
+     {
+-      WCHAR *docName;
++      WCHAR name[MAX_PATH];
+ 
+-      hr = ASSOC_GetValue(This->hkeyProgID, NULL, (void**)&docName, NULL);
+-      if (FAILED(hr)) {
+-          /* hKeyProgID is NULL or there is no default value, so fail */
++      if (This->ext[0]) HCR_GetTypeNameW( This->ext, name, ARRAY_SIZE(name) );
++      else if (!HCR_GetKeyTypeNameW( This->hkeyProgID, name, ARRAY_SIZE(name) ))
+           return HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION);
+-      }
+-      hr = ASSOC_ReturnString(flags, pszOut, pcchOut, docName, lstrlenW(docName) + 1);
+-      free(docName);
++      hr = ASSOC_ReturnString(flags, pszOut, pcchOut, name, lstrlenW(name) + 1);
+       return hr;
+     }
+ 

@@ -105,6 +105,8 @@ pub(super) fn waits(end: End, code: u32, room: usize) -> bool {
 
 pub(super) struct Screen {
     hwnd: Option<u32>,
+    /// 按键怎么换成终端的字
+    keys: base_nt::vtkeys::Modes,
     local: bool,
     interrupted: bool,
     dirty: bool,
@@ -174,6 +176,7 @@ impl Screen {
         let _ = console.set_mode(End::Output, 7);
         Self {
             hwnd: None,
+            keys: Default::default(),
             local: false,
             interrupted: false,
             dirty: false,
@@ -370,7 +373,7 @@ impl Screen {
                 if !b.len().is_multiple_of(20) || self.events.len() + b.len() / 20 > keys::MAX_EVENTS {
                     return Err(Status::INVALID_PARAMETER);
                 }
-                self.events.extend(b.as_chunks::<20>().0);
+                b.as_chunks::<20>().0.iter().for_each(|record| self.take_in(record));
             }
             (FLUSH, End::Input) => {
                 self.seq.clear();
@@ -445,8 +448,8 @@ impl Screen {
             if !r.initial.is_empty() {
                 self.typing = edit::Typing::begin(std::mem::take(&mut r.initial));
             }
-            let wake = r.wake;
-            self.cook(wake);
+            let (wake, code, room) = (r.wake, r.code, r.room);
+            self.cook(wake, code, room);
             let Some((code, room)) = self.readers.front().map(|r| (r.code, r.room)) else { break };
             let Some(out) = self.take_line(code, room) else { break };
             let Some(r) = self.readers.pop_front() else { break };
@@ -1103,7 +1106,7 @@ mod tests {
         for b in "中a\x7fb\r".bytes() {
             s.input(&[b]);
         }
-        s.cook(0);
+        s.cook(0, console::READ_CONSOLE, 1 << 12);
         let line: Vec<_> = s.lines.into_iter().flatten().collect();
         assert_eq!(String::from_utf16_lossy(&line), "中b\r\n");
         assert_eq!(s.output.make_contiguous(), "中a\x08 \x08b\r\n".as_bytes());

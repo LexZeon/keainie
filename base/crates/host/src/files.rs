@@ -62,6 +62,10 @@ pub(crate) enum Device {
     Console(crate::conpty::Port),
     /// 文件的附加流（ADR 0402）
     Data(Box<streams::Opened>),
+    /// 当设备打开的盘、卷
+    Whole(Box<base_nt::control::whole::Whole>),
+    /// \MountPointManager：有哪些卷，打开的那一刻
+    MountPoints(Vec<u8>),
 }
 
 /// 一个打开的 Mac 文件。当前位置由 macOS 记，和拿着同一个文件的别的程序共用。
@@ -992,7 +996,6 @@ impl Drives {
     }
 
     /// 这个盘（大写的盘符）是 Mac 上的哪个文件夹
-    #[cfg(target_arch = "x86_64")]
     pub(crate) fn folder_of(&self, letter: u8) -> Option<std::path::PathBuf> {
         let mut table = self.table();
         table.look(OFTEN);
@@ -2976,6 +2979,48 @@ pub fn open_parked(how: base_nt::file::Open) -> Result<File<MacFile>, Status> {
     Ok(File::new(mac, Kind::Stream(Stream::Network)))
 }
 
+/// 把盘当设备打开（[`base_nt::control::whole`]）。拿着的是那个盘在 Mac 上的文件夹，只用来问它多大、叫什么；Mac 的裸盘不碰
+pub fn open_whole(
+    drives: &Drives,
+    which: base_nt::control::whole::Which,
+    how: base_nt::file::Open,
+) -> Result<File<MacFile>, Status> {
+    use base_nt::control::whole::{Which, Whole};
+    let folder = |letter| drives.folder_of(letter).ok_or(Status::OBJECT_NAME_NOT_FOUND);
+    let size = |letter| {
+        let fd = std::fs::File::open(folder(letter)?).map_err(mac_error)?;
+        // 安全：fd 是打开的，stat 是自己的内存
+        let stat = unsafe {
+            let mut stat: libc::statfs = std::mem::zeroed();
+            if libc::fstatfs(fd.as_raw_fd(), &raw mut stat) != 0 {
+                return Err(mac_error(io::Error::last_os_error()));
+            }
+            stat
+        };
+        Ok((stat.f_blocks.saturating_mul(stat.f_bsize.into()), stat.f_flags & libc::MNT_LOCAL as u32 != 0))
+    };
+    let asked = match which {
+        Which::Volume(letter) => letter,
+        Which::Disk => b'C',
+    };
+    let root = std::fs::File::open(folder(asked)?).map_err(mac_error)?;
+    // 网络上的盘不在这块盘上；这一下打不开的不算
+    let here =
+        |letter: u8| size(letter).ok().filter(|(_, local)| *local || letter == asked).map(|(size, _)| (letter, size));
+    let parts = drives.letters().into_iter().filter_map(here).collect();
+    let mut mac = open_nul(how)?.into_storage();
+    mac.fd = root.into();
+    mac.device = Some(Box::new(Device::Whole(Box::new(Whole { which, parts }))));
+    Ok(File::new(mac, Kind::Stream(Stream::Drive { disk: which == Which::Disk })))
+}
+
+/// 挂载点那个设备（[`base_nt::control::whole::mount_points`]）。只收控制码
+pub fn open_mount_points(drives: &Drives, how: base_nt::file::Open) -> Result<File<MacFile>, Status> {
+    let mut mac = open_nul(how)?.into_storage();
+    mac.device = Some(Box::new(Device::MountPoints(drives.letters())));
+    Ok(File::new(mac, Kind::Stream(Stream::Network)))
+}
+
 /// 放管道的那个设备打开的是它自己，还是它里面的根（`base_nt::dos::Target` 的 PipeDevice、PipeRoot）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PipeRoot {
@@ -3980,6 +4025,32 @@ impl MacFile {
         }
     }
 
+    /// 当设备打开的盘、卷的话
+    pub(crate) fn whole(&self) -> Option<&base_nt::control::whole::Whole> {
+        match self.device.as_deref() {
+            Some(Device::Whole(value)) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// 是挂载点那个设备的话：有哪些盘符
+    pub(crate) fn mount_points(&self) -> Option<&[u8]> {
+        match self.device.as_deref() {
+            Some(Device::MountPoints(letters)) => Some(letters),
+            _ => None,
+        }
+    }
+
+    /// 盘、卷没有文件的那些信息（diskdev.c 的 file）
+    pub(crate) fn no_file_facts(&self) -> Result<(), Status> {
+        use base_nt::control::whole::Which;
+        match self.whole().map(|whole| whole.which) {
+            Some(Which::Volume(_)) => Err(Status::INVALID_PARAMETER),
+            Some(Which::Disk) => Err(Status::INVALID_DEVICE_REQUEST),
+            None => Ok(()),
+        }
+    }
+
     /// 是文件的附加流的话（ADR 0402）
     pub(crate) fn stream(&self) -> Option<&streams::Opened> {
         match self.device.as_deref() {
@@ -4412,7 +4483,10 @@ impl Storage for MacFile {
         }
         match self.device.as_deref() {
             // Adapters/device_size_*
-            Some(Device::Changes(_) | Device::Parked(_)) => return Err(Status::INVALID_DEVICE_REQUEST),
+            Some(Device::Changes(_) | Device::Parked(_) | Device::MountPoints(_)) => {
+                return Err(Status::INVALID_DEVICE_REQUEST)
+            }
+            Some(Device::Whole(_)) => self.no_file_facts()?,
             Some(Device::Data(stream)) => return stream.standard(),
             _ => {}
         }
@@ -4450,7 +4524,8 @@ impl Storage for MacFile {
         if let Some(stream) = self.stream() {
             return stream.base().storage().identity();
         }
-        let Some((device, _)) = self.id else {
+        let whole = || self.whole().and_then(|_| self.stat().ok()).map(|stat| stat.st_dev as u64);
+        let Some(device) = self.id.map(|(device, _)| device).or_else(whole) else {
             return Err(Status::NOT_IMPLEMENTED);
         };
         self.untold.asked();
@@ -4470,7 +4545,7 @@ impl Storage for MacFile {
         if let Some(stream) = self.stream() {
             return stream.base().storage().capacity();
         }
-        if self.id.is_none() {
+        if self.id.is_none() && self.whole().is_none() {
             return Err(Status::NOT_IMPLEMENTED);
         }
         // 安全：fd 是打开的，stat 是自己的内存
@@ -4819,6 +4894,7 @@ impl Storage for MacFile {
         if let Some(stream) = self.stream() {
             return stream.basic();
         }
+        self.no_file_facts()?;
         if self.pipe.is_some() || self.pipe_root == Some(PipeRoot::Root) {
             return Ok(basic_bytes([0; 4], if self.pipe.is_some() { 0x80 } else { 0x10 }));
         }
