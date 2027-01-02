@@ -1,0 +1,548 @@
+== strings
+string W 6100e9002d4e0000
+string A 61e93f00
+string utf8 61c3a9e4b8ad00
+string bstr 6100e9002d4e0000
+string T 6100e9002d4e0000
+null W null
+null A null
+null bstr null
+empty W 0000
+empty A 00
+zero W 6100000062000000
+zero A 61006200
+zero bstr 6100000062000000
+builder W 680069000000
+builder A 68e900
+builder null null
+builder filled W [\4141\4141\4141\4141\4141\3fb]6
+builder filled A [AAAAA\7f]6
+builder full W [\4141\4141\4141\4141\2f00]56
+builder full A [AAAA]46
+builder emptied []04
+chars W 610062002d4e
+chars A 61623f
+chars null null
+chars filled W [\4242\4242cd]4
+chars out W [\4242\4242cd]4
+chars out A [BBcd]4
+ref char W 2d4e
+ref char A e9
+out W [abc]3
+out A [abc]3
+out B [abc]3
+out W null null
+out A null null
+out B null null
+ret W [abc]3
+ret A [abc]3
+ret B [abc]3
+ret null nullnullnull
+list W 6100 null 2d4e 
+list A 6100 null e900 
+list B 6100 null 6200 
+list null null
+list empty 
+== values
+ints 421236
+floats 5.25
+date by value 00000000b0a6e640 0000c03f
+bool 0 False False False
+out bool 0 False False False
+bool 1 True True True
+out bool 1 True True True
+bool 2 True True True
+out bool 2 True True True
+bool 256 True False True
+out bool 256 True False True
+bool -1 True True True
+out bool -1 True True True
+bool 65536 True False False
+out bool 65536 True False False
+bool 65537 True True True
+out bool 65537 True True True
+byte 44
+short 4464
+char [\e9]1[\4e2d]1
+enum x 6
+out char [\4e2d]1[\e9]1
+bools 010000000000000001000000
+bools 1 010001
+bools filled {False False }
+bools filled 2 {True True }
+ref bool 01000000
+ref vbool ffff
+guid 33221100554477668899aabbccddeeff
+guid lpstruct 33221100554477668899aabbccddeeff
+decimal 00000280000000007d00000000000000
+decimal lpstruct 00000100000000002300000000000000
+currency 2ccfffffffffffff
+date ref 00000000c8d5e140
+date zero 0000000000000000
+array {3 5 7 }
+array out {3 5 3 }
+array null ok
+array empty ok
+array made 3{7 8 9 }
+array 2 {16843009 16843009 16843009 16843009 }
+enums 05000700
+any string W 680069000000
+any string A 686900
+any ints 0100000002000000
+any bytes 0102
+any chars 6162
+any class 03000000680065006c000000
+any null null
+any int 05000000
+any builder 71000000
+any bools 01
+any class filled 0[]0
+any builder filled [AA]2
+== structs
+sizes 32 32 12 16 7 12 2
+size Char 1
+size Boolean 4
+size Decimal 16
+size Guid 16
+size IntPtr True
+size DateTime throws ArgumentException 80070057
+size String throws ArgumentException 80070057
+size Object throws ArgumentException 80070057
+size Int32[] throws ArgumentException 80070057
+size En throws ArgumentException 80070057
+size TimeSpan 8
+offsets 0 12 16 18 24 
+mix 0100000000000000000000000000000074006f006f006c00000000000100000001000100020003002d4e000000000000
+mix short 010000000000000000000000000000006100620000000000000000000100000001000000000000002d4e000000000000
+mix few throws ArgumentException 80070057
+mix many 010000000000000000000000000000006100620000000000000000000100000001000100020003002d4e000000000000
+mix a 09e962636400e900ffff00000000000000000000c0d5e140a861000000000000
+mix filled 0null[]0FalseFalse{0 0 0 }[\0]1
+mix a filled 66[BBBB]4[B]1True
+class 03000000680065006c000000
+class null null
+class filled 3[hello]5
+class in out 1094795585[\4141el]3
+packed 0102000000000000000000000300
+packed filled 0 0 0
+mixes 0100000000000000000000000000000074006f006f006c00000000000100000001000100020003002d4e0000000000000100000000000000000000000000000074006f006f006c00000000000100000001000100020003002d4e000000000000
+mixes filled 0null[\0]1False0null[\0]1False
+mixes in out 67[CCCC]4[C]1True0[]0[\0]1False
+== calls
+call W 11[abc]34
+call A 12[abc]34
+call B 13[abc]34
+call U 14[abc]34
+call null string 11null4
+call none -77
+call throws throws InvalidOperationException 80131509
+give W 78002d4e0000
+give A 787900
+give B 780079000000
+give null null
+call struct 20615[hey]3
+last error 1234
+hr last 80070005
+win32 2
+no export throws EntryPointNotFoundException 80131523
+no library throws DllNotFoundException 80131524
+== variants
+variant null vt 0 
+variant DBNull vt 1 
+variant Int32 vt 3 01000000
+variant Int16 vt 2 0200
+variant Byte vt 11 03
+variant SByte vt 10 fc
+variant Int64 vt 14 0500000000000000
+variant UInt32 vt 13 06000000
+variant Double vt 5 000000000000f83f
+variant Single vt 4 00002040
+variant BooleanTrue vt b ffff
+variant BooleanFalse vt b 0000
+variant Char vt 12 6300
+variant String vt 8 7300
+variant DateTime vt 7 00000000c0d5e140
+variant Decimal vt e 4501000000000000
+variant Int32[] vt 2003 
+variant String[] vt 2008 
+variant Object[] vt 200c 
+variant En vt 2 0500
+variant Missing vt a 04000280
+variant CurrencyWrapper vt 6 983a000000000000
+variant ErrorWrapper vt a 05000000
+variant BStrWrapper vt 8 7700
+variant UInt16 vt 12 0700
+variant UInt64 vt 15 0800000000000000
+variant Object vt 9 
+variant UnknownWrapper vt d 
+variant DispatchWrapper vt 9 
+variant Byte[] vt 2011 
+variant out 0 null
+variant out 1 Int32 -5
+variant out 2 String [v!]2
+variant out 3 Boolean True
+variant out 4 DBNull 
+variant out 5 DateTime 03/15/2023 12:00:00
+variant out 6 Double 1.5
+variant out 7 Decimal 1.2345
+variant out 8 Missing System.Reflection.Missing
+variant out 9 Byte 200
+variant out 10 Int16 -3
+== helpers
+ansi null True
+ptr ansi [h\e9?]3[h\e9]2233 63
+ptr auto [h\4e2d]2[h]120013
+ptr uni [a]1[a\0b]3
+ptr null nullnullnull
+ptr null len throws ArgumentNullException 80004003
+bstr [a\0b]3
+bstr null throws ArgumentNullException 80004003
+max 1 2
+structure 3[hel]33[hel]3
+structure null null
+structure value throws ArgumentException 80070057
+copy {2 3 0 }
+copy null throws ArgumentNullException 80004003
+copy far throws ArgumentOutOfRangeException 80131502
+element 8
+pin string 98
+pin bad throws ArgumentException 80070057
+pin chars ok
+pin bools ok
+delegate 42 True
+delegate null throws ArgumentNullException 80004003
+pointer null throws ArgumentNullException 80004003
+read null throws AccessViolationException 80004003
+is com False
+release throws ArgumentException 80070057
+active throws COMException 800401f3
+type null
+clsid True
+prelink ok
+== ansi
+in e9803f9600
+in builder e9803f9600
+in chars e9803f96
+in list e9803f9600 
+in any e9803f9600
+in any chars e9803f96
+in struct 01000000e9803f9600
+in struct long 00000000e9803f9600
+in struct chars 00000000e9803f967880
+in char 8001
+in ref char 80
+out builder [h\e9\20ac]3
+out string [h\e9\20ac]3
+ref string [h\e9\20ac]3
+ret string [h\e9\20ac]3
+out chars [h\e9\20ac\0]4
+out struct 7[h\e9\20ac]3[h\e9\20ac]3
+out char field [h]1233
+ret char [\20ac]1[\20ac]1
+out char [h]1
+call 3[h\e9\20ac]3
+call struct 7[h\e9\20ac]3[h\e9\20ac]3 2 8078000000 e900
+helper e9803f9600[\e9\20ac?\2013]4[\e9\20ac]2
+helper com e9803f9600
+helper struct 00000000e9803f9600[\e9\20ac?\2013]4[\e9\20ac?\2013]4e9803f9600
+== dates
+value 00000000c8d5e140 00000000
+ref 00000000c8d5e140
+in ref 00000000c8d5e140
+struct 010000000000000000000000c8d5e140
+struct zero 00000000000000000000000000000000
+only 00000000c8d5e140
+class 010000000000000000000000c8d5e140
+array 00000000c8d5e14000000000c8d5e140
+array null null
+ret 01/01/2000 06:00:00
+out 01/01/2000 06:00:00
+ref out 01/01/2000 06:00:00
+in out 01/01/2001 00:00:00
+array out {01/01/2000 06:00:00 01/02/2000 06:00:00 }
+only out 01/01/2000 06:00:00
+sizes 16 8 16
+call 01/01/2000 06:00:0001/01/2000 12:00:00 4 36527.00
+helper 000000000000000000000000c8d5e14001/01/2000 06:00:00
+== errors
+hr 00000000 ok
+hr 00000001 ok
+hr ffffffff throws COMException ffffffff
+hr 80004005 throws COMException 80004005
+hr 80004001 throws NotImplementedException 80004001
+hr 80004002 throws InvalidCastException 80004002
+hr 80004003 throws NullReferenceException 80004003
+hr 80070057 throws ArgumentException 80070057
+hr 8007000e throws OutOfMemoryException 8007000e
+hr 80070005 throws UnauthorizedAccessException 80070005
+hr 80070002 throws FileNotFoundException 80070002
+hr 80070003 throws DirectoryNotFoundException 80070003
+hr 8002000a throws COMException 8002000a
+hr 80020006 throws COMException 80020006
+hr 8002000e throws TargetParameterCountException 8002000e
+hr 80131509 throws InvalidOperationException 80131509
+hr 80131515 throws NotSupportedException 80131515
+hr 80020012 throws DivideByZeroException 80020012
+hr 800401f3 throws COMException 800401f3
+hr 80040154 throws COMException 80040154
+hr 8007007e throws FileNotFoundException 8007007e
+hr 800700c1 throws BadImageFormatException 800700c1
+hr 80070020 throws FileLoadException 80070020
+hr 8000ffff throws COMException 8000ffff
+hr 80004004 throws COMException 80004004
+hr 80131600 throws ApplicationException 80131600
+hr 80070006 throws COMException 80070006
+hr 80028019 throws COMException 80028019
+hr 8001010e throws COMException 8001010e
+hr 80020005 throws COMException 80020005
+hr 80020003 throws COMException 80020003
+hr 8002000b throws COMException 8002000b
+hr 800703e9 throws StackOverflowException 800703e9
+hr 80070026 throws EndOfStreamException 80070026
+hr 800700ce throws PathTooLongException 800700ce
+hr 80070216 throws ArithmeticException 80070216
+hr 80131501 throws SystemException 80131501
+hr 80131502 throws ArgumentOutOfRangeException 80131502
+hr 80131508 throws IndexOutOfRangeException 80131508
+hr 80131513 throws MissingMethodException 80131513
+hr 80131522 throws TypeLoadException 80131522
+hr 80131524 throws DllNotFoundException 80131524
+hr 80131620 throws IOException 80131620
+hr c0000005 throws COMException c0000005
+hr 80004004 throws COMException 80004004
+== any
+chars W 61002d4e
+chars A 613f
+string W 61002d4e0000
+string A 613f00
+builder W 61002d4e0000
+builder A 618000
+bools 010000
+struct 00000000000000
+guid 01000000020003000405060708090a0b
+strings throws ArgumentException 80070057
+structs throws ArgumentException 80070057
+date throws ArgumentException 80070057
+decimal 00000000000000000100000000000000
+byte 03
+double 000000000000f83f
+enum throws ArgumentException 80070057
+char 713f
+bool 01
+empty 
+doubles 000000000000f83f
+ints 2 00000000
+ptr 05000000
+fill builder W [qq]2
+fill builder WO [\4141q]2
+fill builder A []0
+fill builder AO [h\e9\20ac]3
+fill chars W [abcd]4
+fill chars WO [\4141\4141cd]4
+fill chars A [abcd]4
+fill chars AO [h\e9\20ac\0]4
+fill ints {0 0 }
+fill class 3
+fill class O 16843009
+fill bools O {True False }
+fill struct O 16843009
+char A 97
+char A odd 128
+char A none 63
+char W 4e2d
+char U2 4e2d
+char U1 80
+== com
+ref null leave saw 0 got null left 0 0
+ref null change saw 0 got second left 0 0
+ref null clear saw 0 got null left 0 0
+ref native leave saw first got first same left 0 0
+ref native change saw first got second left 0 0
+ref native clear saw first got null left 0 0
+ref mine leave saw 50 got mine 50 same left 0 0
+ref mine change saw 50 got second left 0 0
+ref mine clear saw 50 got null left 0 0
+in out ref null leave saw 0 got null left 0 0
+in out ref null change saw 0 got second left 0 0
+in out ref null clear saw 0 got null left 0 0
+in out ref native leave saw first got first same left 0 0
+in out ref native change saw first got second left 0 0
+in out ref native clear saw first got null left 0 0
+in out ref mine leave saw 50 got mine 50 same left 0 0
+in out ref mine change saw 50 got second left 0 0
+in out ref mine clear saw 50 got null left 0 0
+out null leave out got null left 0 0
+out null change out got second left 0 0
+out null clear out got null left 0 0
+out native leave out got null left 0 0
+out native change out got second left 0 0
+out native clear out got null left 0 0
+out mine leave out got null left 0 0
+out mine change out got second left 0 0
+out mine clear out got null left 0 0
+object null leave saw 0 got null left 0 0
+object null change saw 0 got second left 0 0
+object null clear saw 0 got null left 0 0
+object native leave saw  first got first same left 0 0
+object native change saw  first got second left 0 0
+object native clear saw  first got null left 0 0
+object mine leave saw 50 got mine 50 same left 0 0
+object mine change saw 50 got second left 0 0
+object mine clear saw 50 got null left 0 0
+object out null leave out got null left 0
+object out null change out got second left 0
+object out null clear out got null left 0
+object out native leave out got null left 0
+object out native change out got second left 0
+object out native clear out got null left 0
+object out mine leave out got null left 0
+object out mine change out got second left 0
+object out mine clear out got null left 0
+variant null leave saw vt 0 0 got null left 0 0
+variant null change saw vt 0 0 got second left 0 0
+variant null clear saw vt 0 0 got null left 0 0
+variant native leave saw vt d first got first same left 0 0
+variant native change saw vt d first got second left 0 0
+variant native clear saw vt d first got null left 0 0
+variant mine leave saw vt d 50 got mine 50 same left 0 0
+variant mine change saw vt d 50 got second left 0 0
+variant mine clear saw vt d 50 got null left 0 0
+in ref null saw 0 got null left 0 0
+in ref native saw first got first same left 0 0
+in ref mine saw 50 got mine 50 same left 0 0
+return True left 0
+return object True left 0
+called ref null 0 in null 1 now 0
+called out 0 1 now 0
+called in ref null 0 in null 1 now 0
+called ref null 1 in null 1 now second
+called out 1 1 now second
+called in ref null 1 -
+called ref null 2 in null 1 now 0
+called out 2 1 now 0
+called in ref null 2 in null 1 now 0
+called ref null 3 in null 1 now 51
+called out 3 1 now 51
+called in ref null 3 -
+called ref native 0 in 860 1 now 860
+called in ref native 0 in 900 1 now 900
+called ref native 1 in 861 1 now second
+called in ref native 1 -
+called ref native 2 in 862 1 now 0
+called in ref native 2 in 902 1 now 902
+called ref native 3 in 863 1 now 51
+called in ref native 3 -
+== byref
+class leave saw 1 2 got 1 2 first 1
+class null leave saw null got null
+class edit saw 1 2 got 9 2 first 1
+class null edit saw null got null
+class change saw 1 2 got 5 6 first 1
+class null change saw null got 5 6
+class clear throws NullReferenceException 80004003
+class null clear saw null got null
+class in saw 1 2 got 1 same
+numbers leave saw 3 4 got {3 } first 3
+numbers edit saw 3 4 got {9 } first 3
+numbers change saw 3 4 got {5 } first 3
+numbers clear saw 3 4 got null first 3
+handle leave saw 55 got 55 same
+pointer leave saw 55 got 55
+handle edit saw 55 got 77
+pointer edit saw 55 got 77
+handle null throws ArgumentNullException 80004003
+in a structure 0 0 1 saw 0 got False null left 0 0
+in a structure 1 0 1 saw first got False first same left 0 0
+in a structure 2 0 1 saw 52 got False mine 52 same left 0 0
+in a structure 0 1 8 saw 0 got True second left 0 0
+in a structure 1 1 10 saw first got True second left 0 0
+in a structure 2 1 12 saw 52 got True second left 0 0
+in a structure 0 2 14 saw 0 got True null left 0 0
+in a structure 1 2 16 saw first got True null left 0 0
+in a structure 2 2 18 saw 52 got True null left 0 0
+list 0 0 saw first 0 53 got first mine 53 left 0 0
+list 0 1 saw first 0 53 got first mine 53 left 0 0
+list 1 0 saw first 0 53 got first mine 53 left 0 0
+list 1 1 saw first 0 53 got second mine 53 left 0 0
+any object by ref number saw vt 3 5 got 77
+any object by ref text saw vt 8 0 got [new]3
+any object in ref saw vt 3 5 got 5
+any object null saw vt 0 0 got 78
+== more
+plain leave saw 3 4 got {3 }
+size in leave saw 3 4 got {3 4 }
+size fixed leave saw 3 4 got {3 4 }
+in leave saw 3 4 got {3 4 }
+out leave saw null got null
+pairs leave saw 3 4 got 1 3
+yes or no leave saw 1 0 got {True }
+texts leave saw ab cd got {[ab]2 }
+none leave saw null got null
+called class leave in 1 2 1 now 1 2
+called class none leave in null 1 now null
+called class out leave 1 now null
+called box 0 leave in null 1 now 4 0 left 0
+called box 1 leave in first 1 now 4 first left 0
+plain edit saw 3 4 got {9 }
+size in edit saw 3 4 got {9 4 }
+size fixed edit saw 3 4 got {9 4 }
+in edit saw 3 4 got {3 4 }
+out edit saw null got null
+pairs edit saw 3 4 got 1 9
+yes or no edit saw 1 0 got {True }
+texts edit saw ab cd got {[new]3 }
+none edit saw null got null
+called class edit in 1 2 1 now 9 2
+called class none edit in null 1 now null
+called class out edit 1 now null
+plain change saw 3 4 got {7 }
+size in change saw 3 4 got {7 8 6 }
+size fixed change saw 3 4 got {7 8 }
+in change saw 3 4 got {3 4 }
+out change saw null got {7 }
+pairs change saw 3 4 got 1 7
+yes or no change saw 1 0 got {True }
+none change saw null got {7 }
+called class change in 1 2 1 now 5 6
+called class none change in null 1 now 5 6
+called class out change 1 now 5 6
+called box 0 change in null 1 now 8 second left 0
+called box 1 change in first 1 now 8 second left 0
+plain clear saw 3 4 got null
+size in clear saw 3 4 got null
+size fixed clear saw 3 4 got null
+in clear saw 3 4 got {3 4 }
+out clear saw null got null
+pairs clear saw 3 4 got null
+yes or no clear saw 1 0 got null
+texts clear saw ab cd got null
+none clear saw null got null
+called class clear in 1 2 1 now null
+called class none clear in null 1 now null
+called class out clear 1 now null
+called box 0 clear in null 1 now 4 0 left 0
+called box 1 clear in first 1 now 4 0 left 0
+box by value 1 saw first left 0
+box by value mine 1 saw 54
+box out True True left 0
+box returned throws MarshalDirectiveException 80131535
+structure to pointer 1 0 1 True 0 left 0
+let go twice 0 -1 0 0
+use after letting go throws InvalidComObjectException 80131527
+same one twice True 1 True 0 0
+again after letting go False True 0 0
+== lists
+wide in out 0 saw ab - cd got {[ab]2 null [cd]2 }
+wide in out 1 saw ab - cd got {[new]3 null null }
+wide out 0 saw - - - got {null null null }
+wide out 1 saw - - - got {[new]3 null null }
+narrow in out 0 saw ab - cd got {[ab]2 null [cd]2 }
+narrow in out 1 saw ab - cd got {[new]3 null null }
+narrow out 0 saw - - - got {null null null }
+narrow out 1 saw - - - got {[new]3 null null }
+bstr in out 0 saw ab - cd got {[ab]2 null [cd]2 }
+bstr in out 1 saw ab - cd got {[new]3 null null }
+wide saw ab - cd got {[ab]2 null [cd]2 }
+bstr saw ab - cd got {[ab]2 null [cd]2 }
+wide in out none none
+same strings False True True
