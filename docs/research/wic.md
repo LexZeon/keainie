@@ -190,7 +190,6 @@ Wic/bitmap_112bpp6ChannelsAlpha	0 5x3 same=1 lock=0 stride=70 size=210 first=0
 Wic/sniff_jpeg	88982f61
 Wic/load_png_8bppGray	0 png frames=1 get=0 8x8 8bppGray dpi=96,96 convert=0 copy=0 FF000000 FFFFFFFF FF7F7F7F FFDCDCDC FF4C4C4C FF525252 FF525252 FF000000
 Wic/save_bmp_8bppGray	0 init=0 frame=0 0,0,0 format=8bppIndexed 0,0,0,0 head=424d7604
-Wic/decoder_webp	88982f8b class=80040154
 Wic/decoder_wmp	0 container=wmp class=0
 Wic/encoder_wmp	88982f50 class=80040111
 ```
@@ -203,7 +202,7 @@ Wic/encoder_wmp	88982f50 class=80040111
 
 | 类别 | 本地 / Windows | 缺什么 |
 |---|---:|---|
-| 解码器 | 8 / 14 | CUR、DNG、HEIF、JPEG XL、Raw、WebP |
+| 解码器 | 11 / 14 | CUR、DNG、Raw |
 | 编码器 | 6 / 9 | HEIF、JPEG XL、WMPhoto |
 | 转换器 | 4 / 5 | Planar |
 | 像素格式 | 85 / 89 | 8 位 Depth，8、24、32 位 Gain |
@@ -215,9 +214,18 @@ XMP Struct、Bag、Seq、Alt、JPEG Comment、Chrominance、Luminance、PNG iTXt
 HEIF Primary 和 HDR Image Properties、JPEG XL Animation Properties 和 Frame、Gain Map。
 已有的 Unknown、App1、IFD、Exif、GPS、bKGD、tIME 七种写器可在内存编辑，公共的 `MetadataHandler_SaveEx` 仍返回 E_NOTIMPL，不能据此声称可写回文件。
 
-Windows 的 `Reg/` 38 行只有 Raw、JPEG XL 解码器和 JPEG XL 编码器。这三个未实现，没登记。本地 Wine 靠注册表找内建组件，实际输出 714 行，交集 0。
-WebP 只做坏头识别。Wine 的 libs、配置、底座依赖和 Rust 锁文件没找到可给两种 PE 用的 WebP 解码库。候选是 libwebp（BSD-3-Clause），动画还需 demux。
-引入前要核对所选版本的 COPYING、PATENTS、固定版本和校验值，两个位数都要编，保留声明。这轮没下载。
+Windows 的 `Reg/` 38 行只有 Raw、JPEG XL 解码器和 JPEG XL 编码器。JPEG XL 的解码器后来有了（见下一节），另两个没有。本地 Wine 靠注册表找内建组件，实际输出 714 行，交集 0。
+
+### WebP、HEIC、AVIF、JPEG XL（2027-01-01，补丁 1061）
+
+客户端的 Windows 自带 WebP、HEIF 的组件，软件拿来就用。原来想带一份 libwebp，后来没带：Mac 自己的 ImageIO 四种都会，
+组件（`windowscodecs/mac.c`）把整个文件经一个自有的号交给底座（`host/src/cocoa/images.rs`），解好的像素交回来，成品一个字节不多。
+
+- 扩展名、类型、字节花样、交什么像素格式照真机组件自己说的：WebP 是 RGBA，HEIF、AVIF 是 BGR（透明度不给），JPEG XL 是 24 位 RGB。
+- 会动的 WebP 每帧都是合成好的整张。HEIF 里的转向是解码的一部分，像素摆正再交。带着别的色彩配置时给一份颜色上下文，平常的 sRGB 不给。
+- 问得到的真 Windows 都没装这几个扩展，开 WebP 答 88982f8b，所以题是自己定的答案（`twenty/pics.c`，图是自己造的）；
+  `wic.c` 里问 WebP 的两行拿掉了。默认运行时没有底座，照旧答 88982f8b。
+- 没做的：十位、HDR 的 HEIF 只给八位；动画的间隔和循环次数（元数据读器）；HEIF、JPEG XL 的编码器；CUR、DNG、Raw。登在 BACKLOG 的 B334。
 
 JPEG XR 已有 Wine 的 wmphoto.dll（LGPL-2.1-or-later 包装）和 libs/jxr。只查了后者的 LICENSE，没读微软源码。
 它是 BSD 两条款式许可，源码保留版权、条款和免责声明，分发二进制也要在随附材料中重现。已能创建单帧解码器，没用真实 JPEG XR 文件验图。

@@ -1,0 +1,755 @@
+From: Keainie contributors
+Subject: [PATCH] windows.applicationmodel, windows.storage.applicationdata: 没打包的程序问包身份，答「没有」
+
+以前 `Package.Current`、`ApplicationData.Current` 总给一个空壳对象，问什么都答没做。WinUI 的控件库拿到它就
+当自己是装好的应用包，接着往下问，第二次开就崩。
+
+照真机（nopkg.c，两个版本、两种位数一样）：`Package.Current`、`ApplicationData.Current` 答 80073d54，出参清空；
+`AppInfo.Current` 答 80073d57，出参不动。空壳对象删掉，补 `Windows.ApplicationModel.AppInfo` 的静态面。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windows.applicationmodel/classes.idl
++++ b/dlls/windows.applicationmodel/classes.idl
+@@ -27,6 +27,7 @@
+ import "windows.applicationmodel.idl";
+ 
+ namespace Windows.ApplicationModel {
++    runtimeclass AppInfo;
+     runtimeclass Package;
+     runtimeclass DesignMode;
+ }
+--- a/dlls/windows.applicationmodel/main.c
++++ b/dlls/windows.applicationmodel/main.c
+@@ -42,6 +42,8 @@
+         IActivationFactory_QueryInterface( package_factory, &IID_IActivationFactory, (void **)factory );
+     else if (!wcscmp( buffer, RuntimeClass_Windows_ApplicationModel_DesignMode ))
+         IActivationFactory_QueryInterface( design_mode_factory, &IID_IActivationFactory, (void **)factory );
++    else if (!wcscmp( buffer, RuntimeClass_Windows_ApplicationModel_AppInfo ))
++        IActivationFactory_QueryInterface( app_info_factory, &IID_IActivationFactory, (void **)factory );
+ 
+     if (*factory) return S_OK;
+     return CLASS_E_CLASSNOTAVAILABLE;
+--- a/dlls/windows.applicationmodel/package.c
++++ b/dlls/windows.applicationmodel/package.c
+@@ -20,8 +20,6 @@
+ #include "private.h"
+ #include "wine/debug.h"
+ 
+-#include "pathcch.h"
+-
+ WINE_DEFAULT_DEBUG_CHANNEL(model);
+ 
+ struct package_statics
+@@ -117,420 +115,113 @@
+     factory_ActivateInstance,
+ };
+ 
+-struct storage_folder
+-{
+-    IStorageFolder IStorageFolder_iface;
+-    IStorageItem IStorageItem_iface;
+-    LONG ref;
+-};
++DEFINE_IINSPECTABLE( package_statics, IPackageStatics, struct package_statics, IActivationFactory_iface )
+ 
+-static inline struct storage_folder *impl_from_IStorageFolder( IStorageFolder *iface )
++static HRESULT WINAPI package_statics_get_Current( IPackageStatics *iface, IPackage **value )
+ {
+-    return CONTAINING_RECORD( iface, struct storage_folder, IStorageFolder_iface );
++    TRACE( "iface %p, value %p\n", iface, value );
++
++    /* 这里开的程序都不是从应用包里装的，真 Windows 就这样答（nt-answers twenty/nopkg.c）。给一个空壳，
++     * WinUI 接着往下问，问不到就崩。 */
++    if (!value) return E_POINTER;
++    *value = NULL;
++    return HRESULT_FROM_WIN32( APPMODEL_ERROR_NO_PACKAGE );
+ }
+ 
+-static HRESULT WINAPI storage_folder_QueryInterface( IStorageFolder *iface, REFIID iid, void **out )
++static const struct IPackageStaticsVtbl package_statics_vtbl =
+ {
+-    struct storage_folder *impl = impl_from_IStorageFolder( iface );
++    package_statics_QueryInterface,
++    package_statics_AddRef,
++    package_statics_Release,
++    /* IInspectable methods */
++    package_statics_GetIids,
++    package_statics_GetRuntimeClassName,
++    package_statics_GetTrustLevel,
++    /* IPackageStatics methods */
++    package_statics_get_Current,
++};
+ 
+-    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++static struct package_statics package_statics =
++{
++    {&factory_vtbl},
++    {&package_statics_vtbl},
++    1,
++};
+ 
+-    if (IsEqualGUID( iid, &IID_IUnknown ) ||
+-        IsEqualGUID( iid, &IID_IInspectable ) ||
+-        IsEqualGUID( iid, &IID_IStorageFolder ))
+-    {
+-        *out = &impl->IStorageFolder_iface;
+-        IInspectable_AddRef( *out );
+-        return S_OK;
+-    }
++IActivationFactory *package_factory = &package_statics.IActivationFactory_iface;
+ 
+-    if (IsEqualGUID( iid, &IID_IStorageItem ))
+-    {
+-        *out = &impl->IStorageItem_iface;
+-        IInspectable_AddRef( *out );
+-        return S_OK;
+-    }
+-
+-    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
+-    *out = NULL;
+-    return E_NOINTERFACE;
+-}
+-
+-static ULONG WINAPI storage_folder_AddRef( IStorageFolder *iface )
++/* AppInfo 的静态面，同一条规矩，错误号是「没有应用身份」，不写出参。 */
++struct app_info_statics
+ {
+-    struct storage_folder *impl = impl_from_IStorageFolder( iface );
+-    ULONG ref = InterlockedIncrement( &impl->ref );
+-    TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
+-    return ref;
+-}
++    IActivationFactory IActivationFactory_iface;
++    IAppInfoStatics IAppInfoStatics_iface;
++};
+ 
+-static ULONG WINAPI storage_folder_Release( IStorageFolder *iface )
++static HRESULT WINAPI app_info_factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
+ {
+-    struct storage_folder *impl = impl_from_IStorageFolder( iface );
+-    ULONG ref = InterlockedDecrement( &impl->ref );
++    struct app_info_statics *impl = CONTAINING_RECORD( iface, struct app_info_statics, IActivationFactory_iface );
+ 
+-    TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
+-
+-    if (!ref) free( impl );
+-    return ref;
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IActivationFactory ))
++        *out = iface;
++    else if (IsEqualGUID( iid, &IID_IAppInfoStatics ))
++        *out = &impl->IAppInfoStatics_iface;
++    else
++    {
++        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    return S_OK;
+ }
+ 
+-static HRESULT WINAPI storage_folder_GetIids( IStorageFolder *iface, ULONG *iid_count, IID **iids )
+-{
+-    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
+-    return E_NOTIMPL;
+-}
++static ULONG WINAPI app_info_factory_AddRef( IActivationFactory *iface ) { return 2; }
++static ULONG WINAPI app_info_factory_Release( IActivationFactory *iface ) { return 1; }
+ 
+-static HRESULT WINAPI storage_folder_GetRuntimeClassName( IStorageFolder *iface, HSTRING *class_name )
++static const struct IActivationFactoryVtbl app_info_factory_vtbl =
+ {
+-    FIXME( "iface %p, class_name %p stub!\n", iface, class_name );
+-    return E_NOTIMPL;
+-}
++    app_info_factory_QueryInterface,
++    app_info_factory_AddRef,
++    app_info_factory_Release,
++    factory_GetIids,
++    factory_GetRuntimeClassName,
++    factory_GetTrustLevel,
++    factory_ActivateInstance,
++};
+ 
+-static HRESULT WINAPI storage_folder_GetTrustLevel( IStorageFolder *iface, TrustLevel *trust_level )
+-{
+-    FIXME( "iface %p, trust_level %p stub!\n", iface, trust_level );
+-    return E_NOTIMPL;
+-}
++DEFINE_IINSPECTABLE( app_info_statics, IAppInfoStatics, struct app_info_statics, IActivationFactory_iface )
+ 
+-static HRESULT WINAPI storage_folder_CreateFileAsyncOverloadDefaultOptions( IStorageFolder *iface, HSTRING name,
+-                                                                            IAsyncOperation_StorageFile **operation )
++static HRESULT WINAPI app_info_statics_get_Current( IAppInfoStatics *iface, IAppInfo **value )
+ {
+-    FIXME( "iface %p, name %s, operation %p stub!\n", iface, debugstr_hstring(name), operation );
+-    return E_NOTIMPL;
++    return HRESULT_FROM_WIN32( APPMODEL_ERROR_NO_APPLICATION );
+ }
+ 
+-static HRESULT WINAPI storage_folder_CreateFileAsync( IStorageFolder *iface, HSTRING name, CreationCollisionOption options,
+-                                                      IAsyncOperation_StorageFile **operation )
++static HRESULT WINAPI app_info_statics_GetFromAppUserModelId( IAppInfoStatics *iface, HSTRING id, IAppInfo **value )
+ {
+-    FIXME( "iface %p, name %s, options %d, operation %p stub!\n", iface, debugstr_hstring(name), options, operation );
++    FIXME( "iface %p, id %s, value %p stub!\n", iface, debugstr_hstring( id ), value );
+     return E_NOTIMPL;
+ }
+ 
+-static HRESULT WINAPI storage_folder_CreateFolderAsyncOverloadDefaultOptions( IStorageFolder *iface, HSTRING name,
+-                                                                              IAsyncOperation_StorageFolder **operation )
++static HRESULT WINAPI app_info_statics_GetFromAppUserModelIdForUser( IAppInfoStatics *iface, __x_ABI_CWindows_CSystem_CIUser *user,
++                                                                     HSTRING id, IAppInfo **value )
+ {
+-    FIXME( "iface %p, name %s, operation %p stub!\n", iface, debugstr_hstring(name), operation );
++    FIXME( "iface %p, user %p, id %s, value %p stub!\n", iface, user, debugstr_hstring( id ), value );
+     return E_NOTIMPL;
+ }
+ 
+-static HRESULT WINAPI storage_folder_CreateFolderAsync( IStorageFolder *iface, HSTRING name, CreationCollisionOption options,
+-                                                        IAsyncOperation_StorageFolder **operation )
++static const struct IAppInfoStaticsVtbl app_info_statics_vtbl =
+ {
+-    FIXME( "iface %p, name %s, options %d, operation %p stub!\n", iface, debugstr_hstring(name), options, operation );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI storage_folder_GetFileAsync( IStorageFolder *iface, HSTRING name, IAsyncOperation_StorageFile **operation )
+-{
+-    FIXME( "iface %p, name %s, operation %p stub!\n", iface, debugstr_hstring(name), operation );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI storage_folder_GetFolderAsync( IStorageFolder *iface, HSTRING name, IAsyncOperation_StorageFolder **operation )
+-{
+-    FIXME( "iface %p, name %s, operation %p stub!\n", iface, debugstr_hstring(name), operation );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI storage_folder_GetItemAsync( IStorageFolder *iface, HSTRING name, IAsyncOperation_IStorageItem **operation )
+-{
+-    FIXME( "iface %p, name %s, operation %p stub!\n", iface, debugstr_hstring(name), operation );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI storage_folder_GetFilesAsyncOverloadDefaultOptionsStartAndCount( IStorageFolder *iface,
+-                                                                                       IAsyncOperation_IVectorView_StorageFile **operation )
+-{
+-    FIXME( "iface %p, operation %p stub!\n", iface, operation );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI storage_folder_GetFoldersAsyncOverloadDefaultOptionsStartAndCount( IStorageFolder *iface,
+-                                                                                         IAsyncOperation_IVectorView_StorageFolder **operation )
+-{
+-    FIXME( "iface %p, operation %p stub!\n", iface, operation );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI storage_folder_GetItemsAsyncOverloadDefaultStartAndCount( IStorageFolder *iface,
+-                                                                                IAsyncOperation_IVectorView_IStorageItem **operation )
+-{
+-    FIXME( "iface %p, operation %p stub!\n", iface, operation );
+-    return E_NOTIMPL;
+-}
+-
+-static const struct IStorageFolderVtbl storage_folder_vtbl =
+-{
+-    storage_folder_QueryInterface,
+-    storage_folder_AddRef,
+-    storage_folder_Release,
+-    /* IInspectable methods */
+-    storage_folder_GetIids,
+-    storage_folder_GetRuntimeClassName,
+-    storage_folder_GetTrustLevel,
+-    /* IStorageFolder methods */
+-    storage_folder_CreateFileAsyncOverloadDefaultOptions,
+-    storage_folder_CreateFileAsync,
+-    storage_folder_CreateFolderAsyncOverloadDefaultOptions,
+-    storage_folder_CreateFolderAsync,
+-    storage_folder_GetFileAsync,
+-    storage_folder_GetFolderAsync,
+-    storage_folder_GetItemAsync,
+-    storage_folder_GetFilesAsyncOverloadDefaultOptionsStartAndCount,
+-    storage_folder_GetFoldersAsyncOverloadDefaultOptionsStartAndCount,
+-    storage_folder_GetItemsAsyncOverloadDefaultStartAndCount,
++    app_info_statics_QueryInterface,
++    app_info_statics_AddRef,
++    app_info_statics_Release,
++    app_info_statics_GetIids,
++    app_info_statics_GetRuntimeClassName,
++    app_info_statics_GetTrustLevel,
++    app_info_statics_get_Current,
++    app_info_statics_GetFromAppUserModelId,
++    app_info_statics_GetFromAppUserModelIdForUser,
+ };
+ 
+-DEFINE_IINSPECTABLE( storage_item, IStorageItem, struct storage_folder, IStorageFolder_iface )
++static struct app_info_statics app_info_statics = {{&app_info_factory_vtbl}, {&app_info_statics_vtbl}};
+ 
+-static HRESULT WINAPI storage_item_RenameAsyncOverloadDefaultOptions( IStorageItem *iface, HSTRING name, IAsyncAction **operation )
+-{
+-    FIXME( "iface %p, name %s, operation %p stub!\n", iface, debugstr_hstring(name), operation );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI storage_item_RenameAsync( IStorageItem *iface, HSTRING name, NameCollisionOption option, IAsyncAction **operation )
+-{
+-    FIXME( "iface %p, name %s, option %d, operation %p stub!\n", iface, debugstr_hstring(name), option, operation );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI storage_item_DeleteAsyncOverloadDefaultOptions( IStorageItem *iface, IAsyncAction **operation )
+-{
+-    FIXME( "iface %p, operation %p stub!\n", iface, operation );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI storage_item_DeleteAsync( IStorageItem *iface, StorageDeleteOption option, IAsyncAction **operation )
+-{
+-    FIXME( "iface %p, option %d, operation %p stub!\n", iface, option, operation );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI storage_item_GetBasicPropertiesAsync( IStorageItem *iface, IAsyncOperation_BasicProperties **operation )
+-{
+-    FIXME( "iface %p, operation %p stub!\n", iface, operation );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI storage_item_get_Name( IStorageItem *iface, HSTRING *value )
+-{
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI storage_item_get_Path( IStorageItem *iface, HSTRING *value )
+-{
+-    WCHAR buffer[MAX_PATH];
+-    HRESULT hr;
+-
+-    TRACE( "iface %p, value %p\n", iface, value );
+-
+-    if (!GetModuleFileNameW( NULL, buffer, MAX_PATH )) return HRESULT_FROM_WIN32( GetLastError() );
+-    if (FAILED( hr = PathCchRemoveFileSpec( buffer, ARRAY_SIZE(buffer) ) )) return hr;
+-
+-    return WindowsCreateString( buffer, wcslen(buffer), value );
+-}
+-
+-static HRESULT WINAPI storage_item_get_Attributes( IStorageItem *iface, FileAttributes *value )
+-{
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI storage_item_get_DateCreated( IStorageItem *iface, DateTime *value )
+-{
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI storage_item_IsOfType( IStorageItem *iface, StorageItemTypes type, boolean *value )
+-{
+-    FIXME( "iface %p, type %d, value %p stub!\n", iface, type, value );
+-    return E_NOTIMPL;
+-}
+-
+-static const struct IStorageItemVtbl storage_item_vtbl =
+-{
+-    storage_item_QueryInterface,
+-    storage_item_AddRef,
+-    storage_item_Release,
+-    /* IInspectable methods */
+-    storage_item_GetIids,
+-    storage_item_GetRuntimeClassName,
+-    storage_item_GetTrustLevel,
+-    /* IStorageItem methods */
+-    storage_item_RenameAsyncOverloadDefaultOptions,
+-    storage_item_RenameAsync,
+-    storage_item_DeleteAsyncOverloadDefaultOptions,
+-    storage_item_DeleteAsync,
+-    storage_item_GetBasicPropertiesAsync,
+-    storage_item_get_Name,
+-    storage_item_get_Path,
+-    storage_item_get_Attributes,
+-    storage_item_get_DateCreated,
+-    storage_item_IsOfType,
+-};
+-
+-struct package
+-{
+-    IPackage IPackage_iface;
+-    LONG ref;
+-};
+-
+-static inline struct package *impl_from_IPackage( IPackage *iface )
+-{
+-    return CONTAINING_RECORD( iface, struct package, IPackage_iface );
+-}
+-
+-static HRESULT WINAPI package_QueryInterface( IPackage *iface, REFIID iid, void **out )
+-{
+-    struct package *impl = impl_from_IPackage( iface );
+-
+-    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
+-
+-    if (IsEqualGUID( iid, &IID_IUnknown ) ||
+-        IsEqualGUID( iid, &IID_IInspectable ) ||
+-        IsEqualGUID( iid, &IID_IAgileObject ) ||
+-        IsEqualGUID( iid, &IID_IPackage ))
+-    {
+-        *out = &impl->IPackage_iface;
+-        IInspectable_AddRef( *out );
+-        return S_OK;
+-    }
+-
+-    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
+-    *out = NULL;
+-    return E_NOINTERFACE;
+-}
+-
+-static ULONG WINAPI package_AddRef( IPackage *iface )
+-{
+-    struct package *impl = impl_from_IPackage( iface );
+-    ULONG ref = InterlockedIncrement( &impl->ref );
+-    TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
+-    return ref;
+-}
+-
+-static ULONG WINAPI package_Release( IPackage *iface )
+-{
+-    struct package *impl = impl_from_IPackage( iface );
+-    ULONG ref = InterlockedDecrement( &impl->ref );
+-
+-    TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
+-
+-    if (!ref) free( impl );
+-    return ref;
+-}
+-
+-static HRESULT WINAPI package_GetIids( IPackage *iface, ULONG *iid_count, IID **iids )
+-{
+-    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI package_GetRuntimeClassName( IPackage *iface, HSTRING *class_name )
+-{
+-    FIXME( "iface %p, class_name %p stub!\n", iface, class_name );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI package_GetTrustLevel( IPackage *iface, TrustLevel *trust_level )
+-{
+-    FIXME( "iface %p, trust_level %p stub!\n", iface, trust_level );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI package_get_Id( IPackage *iface, IPackageId **value )
+-{
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI package_get_InstalledLocation( IPackage *iface, IStorageFolder **value )
+-{
+-    struct storage_folder *impl;
+-
+-    TRACE( "iface %p, value %p\n", iface, value );
+-
+-    if (!value) return E_INVALIDARG;
+-    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
+-
+-    impl->IStorageFolder_iface.lpVtbl = &storage_folder_vtbl;
+-    impl->IStorageItem_iface.lpVtbl = &storage_item_vtbl;
+-    impl->ref = 1;
+-
+-    *value = &impl->IStorageFolder_iface;
+-    TRACE( "created IStorageFolder %p.\n", *value );
+-    return S_OK;
+-}
+-
+-static HRESULT WINAPI package_get_IsFramework( IPackage *iface, boolean *value )
+-{
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI package_get_Dependencies( IPackage *iface, IVectorView_Package **value )
+-{
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
+-}
+-
+-static const struct IPackageVtbl package_vtbl =
+-{
+-    package_QueryInterface,
+-    package_AddRef,
+-    package_Release,
+-    /* IInspectable methods */
+-    package_GetIids,
+-    package_GetRuntimeClassName,
+-    package_GetTrustLevel,
+-    /* IPackage methods */
+-    package_get_Id,
+-    package_get_InstalledLocation,
+-    package_get_IsFramework,
+-    package_get_Dependencies,
+-};
+-
+-DEFINE_IINSPECTABLE( package_statics, IPackageStatics, struct package_statics, IActivationFactory_iface )
+-
+-static HRESULT WINAPI package_statics_get_Current( IPackageStatics *iface, IPackage **value )
+-{
+-    struct package *impl;
+-
+-    TRACE( "iface %p, value %p\n", iface, value );
+-
+-    if (!value) return E_INVALIDARG;
+-    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
+-
+-    impl->IPackage_iface.lpVtbl = &package_vtbl;
+-    impl->ref = 1;
+-
+-    *value = &impl->IPackage_iface;
+-    TRACE( "created IPackage %p.\n", *value );
+-    return S_OK;
+-}
+-
+-static const struct IPackageStaticsVtbl package_statics_vtbl =
+-{
+-    package_statics_QueryInterface,
+-    package_statics_AddRef,
+-    package_statics_Release,
+-    /* IInspectable methods */
+-    package_statics_GetIids,
+-    package_statics_GetRuntimeClassName,
+-    package_statics_GetTrustLevel,
+-    /* IPackageStatics methods */
+-    package_statics_get_Current,
+-};
+-
+-static struct package_statics package_statics =
+-{
+-    {&factory_vtbl},
+-    {&package_statics_vtbl},
+-    1,
+-};
+-
+-IActivationFactory *package_factory = &package_statics.IActivationFactory_iface;
++IActivationFactory *app_info_factory = &app_info_statics.IActivationFactory_iface;
+--- a/dlls/windows.applicationmodel/private.h
++++ b/dlls/windows.applicationmodel/private.h
+@@ -38,6 +38,7 @@
+ 
+ extern IActivationFactory *package_factory;
+ extern IActivationFactory *design_mode_factory;
++extern IActivationFactory *app_info_factory;
+ 
+ #define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \
+     static inline impl_type *impl_from( iface_type *iface )                                        \
+--- a/dlls/windows.storage.applicationdata/applicationdata.c
++++ b/dlls/windows.storage.applicationdata/applicationdata.c
+@@ -115,197 +115,16 @@
+     factory_ActivateInstance,
+ };
+ 
+-struct application_data
+-{
+-    IApplicationData IApplicationData_iface;
+-    LONG ref;
+-};
+-
+-static inline struct application_data *impl_from_IApplicationData( IApplicationData *iface )
+-{
+-    return CONTAINING_RECORD( iface, struct application_data, IApplicationData_iface );
+-}
+-
+-static HRESULT WINAPI application_data_QueryInterface( IApplicationData *iface, REFIID iid, void **out )
+-{
+-    struct application_data *impl = impl_from_IApplicationData( iface );
+-
+-    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
+-
+-    if (IsEqualGUID( iid, &IID_IUnknown ) ||
+-        IsEqualGUID( iid, &IID_IInspectable ) ||
+-        IsEqualGUID( iid, &IID_IAgileObject ) ||
+-        IsEqualGUID( iid, &IID_IApplicationData ))
+-    {
+-        *out = &impl->IApplicationData_iface;
+-        IInspectable_AddRef( *out );
+-        return S_OK;
+-    }
+-
+-    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
+-    *out = NULL;
+-    return E_NOINTERFACE;
+-}
+-
+-static ULONG WINAPI application_data_AddRef( IApplicationData *iface )
+-{
+-    struct application_data *impl = impl_from_IApplicationData( iface );
+-    ULONG ref = InterlockedIncrement( &impl->ref );
+-    TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
+-    return ref;
+-}
+-
+-static ULONG WINAPI application_data_Release( IApplicationData *iface )
+-{
+-    struct application_data *impl = impl_from_IApplicationData( iface );
+-    ULONG ref = InterlockedDecrement( &impl->ref );
+-
+-    TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
+-
+-    if (!ref) free( impl );
+-    return ref;
+-}
+-
+-static HRESULT WINAPI application_data_GetIids( IApplicationData *iface, ULONG *iid_count, IID **iids )
+-{
+-    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI application_data_GetRuntimeClassName( IApplicationData *iface, HSTRING *class_name )
+-{
+-    FIXME( "iface %p, class_name %p stub!\n", iface, class_name );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI application_data_GetTrustLevel( IApplicationData *iface, TrustLevel *trust_level )
+-{
+-    FIXME( "iface %p, trust_level %p stub!\n", iface, trust_level );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI application_data_get_Version( IApplicationData *iface, UINT32 *value )
+-{
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI application_data_SetVersionAsync( IApplicationData *iface, UINT32 version, IApplicationDataSetVersionHandler *handler,
+-                                                        IAsyncAction **operation )
+-{
+-    FIXME( "iface %p, version %d, handler %p, operation %p stub!\n", iface, version, handler, operation );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI application_data_ClearAllAsync( IApplicationData *iface, IAsyncAction **operation )
+-{
+-    FIXME( "iface %p, operation %p stub!\n", iface, operation );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI application_data_ClearAsync( IApplicationData *iface, ApplicationDataLocality locality, IAsyncAction **operation )
+-{
+-    FIXME( "iface %p, %d locality, operation %p stub!\n", iface, locality, operation );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI application_data_get_LocalSettings( IApplicationData *iface, IApplicationDataContainer **value )
+-{
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI application_data_get_RoamingSettings( IApplicationData *iface, IApplicationDataContainer **value )
+-{
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI application_data_get_LocalFolder( IApplicationData *iface, IStorageFolder **value )
+-{
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI application_data_get_RoamingFolder( IApplicationData *iface, IStorageFolder **value )
+-{
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI application_data_get_TemporaryFolder( IApplicationData *iface, IStorageFolder **value )
+-{
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI application_data_add_DataChanged( IApplicationData *iface, ITypedEventHandler_ApplicationData_IInspectable *handler,
+-                                                        EventRegistrationToken *token )
+-{
+-    FIXME( "iface %p, handler %p, token %p stub!\n", iface, handler, token );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI application_data_remove_DataChanged( IApplicationData *iface, EventRegistrationToken token )
+-{
+-    FIXME( "iface %p, token %#I64x stub!\n", iface, token.value );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI application_data_SignalDataChanged( IApplicationData *iface )
+-{
+-    FIXME( "iface %p stub!\n", iface );
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI application_data_get_RoamingStorageQuota( IApplicationData *iface, UINT64 *value )
+-{
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
+-}
+-
+-static const struct IApplicationDataVtbl application_data_vtbl =
+-{
+-    application_data_QueryInterface,
+-    application_data_AddRef,
+-    application_data_Release,
+-    /* IInspectable methods */
+-    application_data_GetIids,
+-    application_data_GetRuntimeClassName,
+-    application_data_GetTrustLevel,
+-    /* IApplicationData methods */
+-    application_data_get_Version,
+-    application_data_SetVersionAsync,
+-    application_data_ClearAllAsync,
+-    application_data_ClearAsync,
+-    application_data_get_LocalSettings,
+-    application_data_get_RoamingSettings,
+-    application_data_get_LocalFolder,
+-    application_data_get_RoamingFolder,
+-    application_data_get_TemporaryFolder,
+-    application_data_add_DataChanged,
+-    application_data_remove_DataChanged,
+-    application_data_SignalDataChanged,
+-    application_data_get_RoamingStorageQuota,
+-};
+-
+ DEFINE_IINSPECTABLE( application_data_statics, IApplicationDataStatics, struct application_data_statics, IActivationFactory_iface )
+ 
+ static HRESULT WINAPI application_data_statics_get_Current( IApplicationDataStatics *iface, IApplicationData **value )
+ {
+-    struct application_data *impl;
+-
+     TRACE( "iface %p, value %p\n", iface, value );
+ 
+-    if (!value) return E_INVALIDARG;
+-    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
+-
+-    impl->IApplicationData_iface.lpVtbl = &application_data_vtbl;
+-    impl->ref = 1;
+-
+-    *value = &impl->IApplicationData_iface;
+-    TRACE( "created IApplicationData %p.\n", *value );
+-    return S_OK;
++    /* 没有包身份的程序没有这份数据，真 Windows 就这样答（nt-answers twenty/nopkg.c）。 */
++    if (!value) return E_POINTER;
++    *value = NULL;
++    return HRESULT_FROM_WIN32( APPMODEL_ERROR_NO_PACKAGE );
+ }
+ 
+ static const struct IApplicationDataStaticsVtbl application_data_statics_vtbl =

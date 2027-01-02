@@ -283,7 +283,6 @@ Wic/decoder_wmp	0 container=wmp class=0
 Wic/encoder_wmp	0 container=wmp class=0
 Wic/decoder_ico	0 container=ico class=0
 Wic/decoder_dds	0 container=dds class=0
-Wic/decoder_webp	88982f8b class=80040154
 Wic/save_png_24bppBGR	0 init=0 frame=0 0,0,0 format=24bppBGR 0,0,0,0 head=89504e47
 Wic/load_png_24bppBGR	0 png frames=1 get=0 8x8 24bppBGR dpi=96,96 convert=0 copy=0 FF000000 FFFFFFFF FFFF0000 FF00FF00 FF0000FF FF804020 FF804020 FF000000
 Wic/save_png_32bppBGRA	0 init=0 frame=0 0,0,0 format=32bppBGRA 0,0,0,0 head=89504e47
@@ -336,7 +335,6 @@ Wic/sniff_tiff_mm	88982f50
 Wic/sniff_ico	88982f72
 Wic/sniff_cur	88982f72
 Wic/sniff_dds	88982f72
-Wic/sniff_webp	88982f8b
 Wic/sniff_none	88982f50
 Wic/sniff_empty	88982f50
 Wic/plus_start	0

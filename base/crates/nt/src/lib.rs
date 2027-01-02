@@ -50,6 +50,7 @@ pub mod hover;
 pub mod icns;
 pub mod idle;
 pub mod image;
+pub mod images;
 pub mod imc;
 pub mod info;
 pub mod input;

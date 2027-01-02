@@ -72,6 +72,8 @@ struct Obj {
     BOOL detect;
     struct Paper *paper;        // PrintSettings
     Packet *part;               // 网页那边一片一片来的整包
+    Obj *face;                  // 画进合成画面的那一面，跟着控制器一起没
+    IUnknown *target;
     Obj *peer, *home;           // 环境里各视图的链、配置文件所在的环境，都不计引用
 };
 
@@ -82,15 +84,17 @@ static void receive(Obj*,Packet*);
 HR Ctl_Close(Obj*);
 HR Ctl_NotifyParentWindowPositionChanged(Obj*);
 static ULONG WINAPI release(Obj*);
-static HRESULT create_view(Obj*,HWND,LPCWSTR,BOOL,Handler*);
+static HRESULT create_view(Obj*,HWND,LPCWSTR,BOOL,BOOL,Handler*);
 static void track_scale(Obj*);
 static Obj *find_profile(Obj*,LPCWSTR,BOOL);
 static WCHAR *store_key(Obj*,Obj*);
-static ULONG WINAPI retain(Obj *o) { return InterlockedIncrement(&o->refs); }
+static ULONG WINAPI retain(Obj *o) { if (o->kind==Face) o=o->ctl; return InterlockedIncrement(&o->refs); }
 HR query(Obj *o,REFIID iid,void **p)
 {
     if (!p) return E_POINTER;
     *p=NULL;
+    if (o->kind==Face) o=o->ctl;
+    if (o->face && supports(Face,iid)) { retain(o); RETURN_VALUE(p,o->face); }
     if (!IsEqualIID(iid,&IID_IUnknown) && !supports(o->kind,iid)) return E_NOINTERFACE;
     retain(o);
     RETURN_VALUE(p,o);
@@ -163,6 +167,7 @@ static void clear(Obj *o)
 }
 static ULONG WINAPI release(Obj *o)
 {
+    if (o->kind==Face) o=o->ctl;
     LONG n=InterlockedDecrement(&o->refs);
     if (n) return n;
     if (o->kind==Ctl && o->web && !o->closed && o->tid==GetCurrentThreadId()) {
@@ -189,7 +194,7 @@ static ULONG WINAPI release(Obj *o)
     if (o->response) release(o->response);
     if (o->content) IStream_Release(o->content);
     while (o->filters) { Filter *f=o->filters; o->filters=f->next; free(f); }
-    free(o->paper); free(o->part); free(o->items); free(o);
+    free(o->face); free(o->paper); free(o->part); free(o->items); free(o);
     return 0;
 }
 
@@ -242,7 +247,7 @@ enum Event {
     FrameNavigationCompleted, FrameCreated, ClientCertificateRequested, BasicAuthenticationRequested, IsMutedChanged,
     IsDocumentPlayingAudioChanged, StatusBarTextChanged, IsDefaultDownloadDialogOpenChanged, FaviconChanged,
     LaunchingExternalUriScheme, NotificationReceived, SaveAsUIShowing, NewBrowserVersionAvailable,
-    BrowserProcessExited, ProcessInfosChanged, Deleted
+    BrowserProcessExited, ProcessInfosChanged, Deleted, CursorChanged, NonClientRegionChanged, DragStarting
 };
 static HRESULT subscribe(Obj *o,unsigned kind,Handler *h,Token *token)
 {
@@ -414,6 +419,7 @@ static HRESULT send_fields(Obj *w,unsigned op,unsigned tag,unsigned value,double
     if (op==Layout) {
         Obj *o=w->ctl;
         p->tag=(UINT_PTR)o->parent;
+        if (o->face && !o->face->target) p->value=FALSE;
         // Controller3.BoundsMode：按缩放比算的那种，Bounds 乘上缩放比才是窗口像素。
         double k=o->status?o->raster:1;
         p->left=(int)lround(o->bounds.left*k); p->top=(int)lround(o->bounds.top*k);
@@ -619,12 +625,13 @@ API CreateCoreWebView2Environment(Handler *h)
     return CreateCoreWebView2EnvironmentWithOptions(NULL,NULL,NULL,h);
 }
 HR Env_get_BrowserVersionString(Obj *o,LPWSTR *p) { CHECK(o); return copy(version,p); }
-static HRESULT create_view(Obj *env,HWND parent,LPCWSTR name,BOOL secret,Handler *h)
+static HRESULT create_view(Obj *env,HWND parent,LPCWSTR name,BOOL secret,BOOL composed,Handler *h)
 {
     CHECK(env);
     if (!h || !IsWindow(parent)) return E_INVALIDARG;
     Obj *o=make(Ctl), *w=make(Web);
-    if (!o || !w) { free(o); free(w); return E_OUTOFMEMORY; }
+    if (o && composed && (o->face=make(Face))) o->face->ctl=o;
+    if (!o || !w || (composed && !o->face)) { if (o) free(o->face); free(o); free(w); return E_OUTOFMEMORY; }
     o->web=w; o->zoom=o->default_zoom=1; o->visible=TRUE; o->parent=parent;
     o->color=(Color){255,255,255,255};
     // Controller3：缩放比默认跟着屏幕走。
@@ -652,7 +659,7 @@ static HRESULT create_view(Obj *env,HWND parent,LPCWSTR name,BOOL secret,Handler
         if (SUCCEEDED(hr) && w->profile->status) command(w,SetScheme,0,w->profile->status,NULL);
         if (SUCCEEDED(hr) && !w->fake && !SetTimer(w->window,1,50,NULL)) hr=E_FAIL;
     }
-    HRESULT queued=later(env,h,SUCCEEDED(hr)?o:NULL,hr,NULL,NULL);
+    HRESULT queued=later(env,h,FAILED(hr)?NULL:composed?o->face:o,hr,NULL,NULL);
     release(o);
     return queued;
 }
@@ -665,6 +672,11 @@ HR Ctl_Close(Obj *o)
     o->closed=TRUE;
     if (w->view) command(w,CloseView,0,0,NULL);
     w->closed=TRUE; w->ctl=NULL;
+    if (o->face) {
+        o->face->closed=TRUE; clear(o->face);
+        if (o->face->target) o->face->target->lpVtbl->Release(o->face->target);
+        o->face->target=NULL;
+    }
     if (w->settings) w->settings->closed=TRUE;
     if (w->cookies) w->cookies->closed=TRUE;
     clear(w); clear(o);
@@ -737,5 +749,6 @@ HR Ctl_MoveFocus(Obj *o,int reason)
     return S_OK;
 }
 #include "webview/actions.h"
+#include "webview/face.h"
 #define WEBVIEW_TABLES
 #include "webview/abi.h"

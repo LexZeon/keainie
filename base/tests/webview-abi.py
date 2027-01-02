@@ -44,7 +44,8 @@ def methods(name):
 tables = {
     'Env': ('Environment14', 'CreateCoreWebView2Controller get_BrowserVersionString CreateWebResourceRequest CreateWebResourceResponse '
             '+NewBrowserVersionAvailable +BrowserProcessExited +ProcessInfosChanged get_UserDataFolder CreatePrintSettings '
-            'GetProcessInfos CreateCoreWebView2ControllerOptions CreateCoreWebView2ControllerWithOptions'),
+            'GetProcessInfos CreateCoreWebView2ControllerOptions CreateCoreWebView2ControllerWithOptions '
+            'CreateCoreWebView2CompositionController CreateCoreWebView2CompositionControllerWithOptions'),
     'Ctl': ('Controller4', 'get_RasterizationScale put_RasterizationScale get_ShouldDetectMonitorScaleChanges '
             'put_ShouldDetectMonitorScaleChanges +RasterizationScaleChanged get_BoundsMode put_BoundsMode '
             'get_AllowExternalDrop put_AllowExternalDrop get_IsVisible put_IsVisible get_Bounds put_Bounds get_ZoomFactor put_ZoomFactor '
@@ -118,6 +119,8 @@ tables = {
     'ScriptError': ('ScriptException', '*'),
     'Print': ('PrintSettings2', '*'),
     'Processes': ('ProcessInfoCollection', '*'),
+    'Face': ('CompositionController5', 'get_RootVisualTarget put_RootVisualTarget SendMouseInput SendPointerInput get_Cursor get_SystemCursorId '
+             '+CursorChanged DragEnter DragLeave DragOver Drop GetNonClientRegionAtPoint +NonClientRegionChanged +DragStarting'),
 }
 # 另外用 SDK 的 C 声明独立核对，避免把解析 IDL 时漏掉的一格原样重做进仓库。
 header = args.idl.with_suffix('.h').read_text(encoding='utf-8-sig')

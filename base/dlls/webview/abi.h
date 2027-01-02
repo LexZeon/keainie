@@ -1,7 +1,7 @@
 // Copyright (C) Microsoft Corporation. All rights reserved. BSD-3-Clause，见同目录 LICENSE.txt。
 // 用 base/tests/webview-abi.py 和 SDK 的 WebView2.idl、WebView2.h 核对，带 --write 重做。
 #ifndef WEBVIEW_TABLES
-enum Kind { Env, Ctl, Web, Settings, Failure, Dialog, CertificateError, Deferred, Operation, OptionsArg, Dom, Move, Start, Done, Load, Change, Message, Popup, Permission, Download, Resource, Request, Headers, ReplyHeaders, Iterator, Reply, Receipt, ReplyView, Features, Menu, MenuTarget, MenuItems, Key, Profile, Cookies, List, Cookie, ViewOptions, Answer, ScriptError, Print, Processes, Kinds };
+enum Kind { Env, Ctl, Web, Settings, Failure, Dialog, CertificateError, Deferred, Operation, OptionsArg, Dom, Move, Start, Done, Load, Change, Message, Popup, Permission, Download, Resource, Request, Headers, ReplyHeaders, Iterator, Reply, Receipt, ReplyView, Features, Menu, MenuTarget, MenuItems, Key, Profile, Cookies, List, Cookie, ViewOptions, Answer, ScriptError, Print, Processes, Face, Kinds };
 static const IID id_Env_Environment14 = {0xa5e9fad9,0xc875,0x59da,{0x9b,0xd7,0x47,0x3a,0xa5,0xca,0x1c,0xef}};
 static const IID id_Env_Environment13 = {0xaf641f58,0x72b2,0x11ee,{0xb9,0x62,0x2,0x42,0xac,0x12,0x0,0x2}};
 static const IID id_Env_Environment12 = {0xf503db9b,0x739f,0x48dd,{0xb1,0x51,0xfd,0xfc,0xf2,0x53,0xf5,0x4e}};
@@ -713,36 +713,62 @@ typedef struct { UNKNOWN;
     HRESULT (WINAPI *get_Count)(Obj*, UINT32*);
     HRESULT (WINAPI *GetValueAtIndex)(Obj*, UINT32, Obj**);
 } ProcessesTable;
+static const IID id_Face_CompositionController5 = {0x8d0f82eb,0x7c33,0x5a4c,{0x91,0x8,0x84,0xca,0x28,0xcc,0xc3,0xb4}};
+static const IID id_Face_CompositionController4 = {0x7c367b9b,0x3d2b,0x450f,{0x9e,0x58,0xd6,0x1a,0x20,0xf4,0x86,0xaa}};
+static const IID id_Face_CompositionController3 = {0x9570570e,0x4d76,0x4361,{0x9e,0xe1,0xf0,0x4d,0xd,0xbd,0xfb,0x1e}};
+static const IID id_Face_CompositionController2 = {0x0b6a3d24,0x49cb,0x4806,{0xba,0x20,0xb5,0xe0,0x73,0x4a,0x7b,0x26}};
+static const IID id_Face_CompositionController = {0x3df9b733,0xb9ae,0x4a15,{0x86,0xb4,0xeb,0x9e,0xe9,0x82,0x64,0x69}};
+typedef struct { UNKNOWN;
+    HRESULT (WINAPI *get_RootVisualTarget)(Obj*, IUnknown**);
+    HRESULT (WINAPI *put_RootVisualTarget)(Obj*, IUnknown*);
+    HRESULT (WINAPI *SendMouseInput)(Obj*, int, int, UINT32, POINT);
+    HRESULT (WINAPI *SendPointerInput)(Obj*, int, Obj*);
+    HRESULT (WINAPI *get_Cursor)(Obj*, HCURSOR*);
+    HRESULT (WINAPI *get_SystemCursorId)(Obj*, UINT32*);
+    HRESULT (WINAPI *add_CursorChanged)(Obj*, Handler*, Token*);
+    HRESULT (WINAPI *remove_CursorChanged)(Obj*, Token);
+    HRESULT (WINAPI *get_AutomationProvider)(Obj*, IUnknown**);
+    HRESULT (WINAPI *DragEnter)(Obj*, IDataObject*, DWORD, POINT, DWORD*);
+    HRESULT (WINAPI *DragLeave)(Obj*);
+    HRESULT (WINAPI *DragOver)(Obj*, DWORD, POINT, DWORD*);
+    HRESULT (WINAPI *Drop)(Obj*, IDataObject*, DWORD, POINT, DWORD*);
+    HRESULT (WINAPI *GetNonClientRegionAtPoint)(Obj*, POINT, int*);
+    HRESULT (WINAPI *QueryNonClientRegion)(Obj*, int, Obj**);
+    HRESULT (WINAPI *add_NonClientRegionChanged)(Obj*, Handler*, Token*);
+    HRESULT (WINAPI *remove_NonClientRegionChanged)(Obj*, Token);
+    HRESULT (WINAPI *add_DragStarting)(Obj*, Handler*, Token*);
+    HRESULT (WINAPI *remove_DragStarting)(Obj*, Token);
+} FaceTable;
 #else
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-parameter"
-static HRESULT WINAPI missing0(Obj* a0, HWND a1, Handler* a2) { CHECK(a0); return E_NOTIMPL; }
-static HRESULT WINAPI missing1(Obj* a0, Obj** a1) { if (!a1) return E_POINTER; *a1=(Obj*){0}; CHECK(a0); return E_NOTIMPL; }
-static HRESULT WINAPI missing2(Obj* a0, HWND a1, IUnknown** a2) { if (!a2) return E_POINTER; *a2=(IUnknown*){0}; CHECK(a0); return E_NOTIMPL; }
-static HRESULT WINAPI missing3(Obj* a0, LPCWSTR a1, IStream* a2, int a3, Obj** a4) { if (!a4) return E_POINTER; *a4=(Obj*){0}; CHECK(a0); return E_NOTIMPL; }
-static HRESULT WINAPI missing4(Obj* a0, HWND a1, Obj* a2, Handler* a3) { CHECK(a0); return E_NOTIMPL; }
-static HRESULT WINAPI missing5(Obj* a0, LPWSTR* a1) { if (!a1) return E_POINTER; *a1=(LPWSTR){0}; CHECK(a0); return E_NOTIMPL; }
-static HRESULT WINAPI missing6(Obj* a0, UINT64 a1, Obj** a2) { if (!a2) return E_POINTER; *a2=(Obj*){0}; CHECK(a0); return E_NOTIMPL; }
-static HRESULT WINAPI missing7(Obj* a0, Handler* a1) { CHECK(a0); return E_NOTIMPL; }
-static HRESULT WINAPI missing8(Obj* a0, LPCWSTR a1, int a2, Obj** a3) { if (!a3) return E_POINTER; *a3=(Obj*){0}; CHECK(a0); return E_NOTIMPL; }
-static HRESULT WINAPI missing9(Obj* a0, UINT32 a1, IUnknown** a2, Obj** a3) { if (!a3) return E_POINTER; *a3=(Obj*){0}; CHECK(a0); return E_NOTIMPL; }
-static HRESULT WINAPI missing10(Obj* a0, LPCWSTR a1, LPCWSTR a2, Handler* a3) { CHECK(a0); return E_NOTIMPL; }
-static HRESULT WINAPI missing11(Obj* a0, LPCWSTR a1, Obj** a2) { if (!a2) return E_POINTER; *a2=(Obj*){0}; CHECK(a0); return E_NOTIMPL; }
-static HRESULT WINAPI missing12(Obj* a0) { CHECK(a0); return E_NOTIMPL; }
-static HRESULT WINAPI missing13(Obj* a0, BOOL* a1) { if (!a1) return E_POINTER; *a1=(BOOL){0}; CHECK(a0); return E_NOTIMPL; }
-static HRESULT WINAPI missing14(Obj* a0, LPCWSTR a1, LPCWSTR a2, LPCWSTR a3, Handler* a4) { CHECK(a0); return E_NOTIMPL; }
-static HRESULT WINAPI missing15(Obj* a0, int a1, Handler* a2) { CHECK(a0); return E_NOTIMPL; }
-static HRESULT WINAPI missing16(Obj* a0, Obj* a1, Handler* a2) { CHECK(a0); return E_NOTIMPL; }
-static HRESULT WINAPI missing17(Obj* a0, int a1) { CHECK(a0); return E_NOTIMPL; }
-static HRESULT WINAPI missing18(Obj* a0, Obj* a1, int a2, LPCWSTR a3) { CHECK(a0); return E_NOTIMPL; }
-static HRESULT WINAPI missing19(Obj* a0, UINT32* a1) { if (!a1) return E_POINTER; *a1=(UINT32){0}; CHECK(a0); return E_NOTIMPL; }
-static HRESULT WINAPI missing20(Obj* a0, Handler* a1, Token* a2) { if (!a2) return E_POINTER; *a2=(Token){0}; CHECK(a0); return E_NOTIMPL; }
-static HRESULT WINAPI missing21(Obj* a0, Token a1) { CHECK(a0); return E_NOTIMPL; }
-static HRESULT WINAPI missing22(Obj* a0, int* a1) { if (!a1) return E_POINTER; *a1=(int){0}; CHECK(a0); return E_NOTIMPL; }
-static HRESULT WINAPI missing23(Obj* a0, LPCWSTR a1) { CHECK(a0); return E_NOTIMPL; }
-static HRESULT WINAPI missing24(Obj* a0, BOOL a1) { CHECK(a0); return E_NOTIMPL; }
-static HRESULT WINAPI missing25(Obj* a0, int a1, LPCWSTR a2, int a3, Handler* a4) { CHECK(a0); return E_NOTIMPL; }
-static HRESULT WINAPI missing26(Obj* a0, LPCWSTR a1, Handler* a2) { CHECK(a0); return E_NOTIMPL; }
+static HRESULT WINAPI missing0(Obj* a0, Obj** a1) { if (!a1) return E_POINTER; *a1=(Obj*){0}; CHECK(a0); return E_NOTIMPL; }
+static HRESULT WINAPI missing1(Obj* a0, HWND a1, IUnknown** a2) { if (!a2) return E_POINTER; *a2=(IUnknown*){0}; CHECK(a0); return E_NOTIMPL; }
+static HRESULT WINAPI missing2(Obj* a0, LPCWSTR a1, IStream* a2, int a3, Obj** a4) { if (!a4) return E_POINTER; *a4=(Obj*){0}; CHECK(a0); return E_NOTIMPL; }
+static HRESULT WINAPI missing3(Obj* a0, LPWSTR* a1) { if (!a1) return E_POINTER; *a1=(LPWSTR){0}; CHECK(a0); return E_NOTIMPL; }
+static HRESULT WINAPI missing4(Obj* a0, UINT64 a1, Obj** a2) { if (!a2) return E_POINTER; *a2=(Obj*){0}; CHECK(a0); return E_NOTIMPL; }
+static HRESULT WINAPI missing5(Obj* a0, Handler* a1) { CHECK(a0); return E_NOTIMPL; }
+static HRESULT WINAPI missing6(Obj* a0, LPCWSTR a1, int a2, Obj** a3) { if (!a3) return E_POINTER; *a3=(Obj*){0}; CHECK(a0); return E_NOTIMPL; }
+static HRESULT WINAPI missing7(Obj* a0, UINT32 a1, IUnknown** a2, Obj** a3) { if (!a3) return E_POINTER; *a3=(Obj*){0}; CHECK(a0); return E_NOTIMPL; }
+static HRESULT WINAPI missing8(Obj* a0, LPCWSTR a1, LPCWSTR a2, Handler* a3) { CHECK(a0); return E_NOTIMPL; }
+static HRESULT WINAPI missing9(Obj* a0, LPCWSTR a1, Obj** a2) { if (!a2) return E_POINTER; *a2=(Obj*){0}; CHECK(a0); return E_NOTIMPL; }
+static HRESULT WINAPI missing10(Obj* a0) { CHECK(a0); return E_NOTIMPL; }
+static HRESULT WINAPI missing11(Obj* a0, BOOL* a1) { if (!a1) return E_POINTER; *a1=(BOOL){0}; CHECK(a0); return E_NOTIMPL; }
+static HRESULT WINAPI missing12(Obj* a0, LPCWSTR a1, LPCWSTR a2, LPCWSTR a3, Handler* a4) { CHECK(a0); return E_NOTIMPL; }
+static HRESULT WINAPI missing13(Obj* a0, int a1, Handler* a2) { CHECK(a0); return E_NOTIMPL; }
+static HRESULT WINAPI missing14(Obj* a0, Obj* a1, Handler* a2) { CHECK(a0); return E_NOTIMPL; }
+static HRESULT WINAPI missing15(Obj* a0, int a1) { CHECK(a0); return E_NOTIMPL; }
+static HRESULT WINAPI missing16(Obj* a0, Obj* a1, int a2, LPCWSTR a3) { CHECK(a0); return E_NOTIMPL; }
+static HRESULT WINAPI missing17(Obj* a0, UINT32* a1) { if (!a1) return E_POINTER; *a1=(UINT32){0}; CHECK(a0); return E_NOTIMPL; }
+static HRESULT WINAPI missing18(Obj* a0, Handler* a1, Token* a2) { if (!a2) return E_POINTER; *a2=(Token){0}; CHECK(a0); return E_NOTIMPL; }
+static HRESULT WINAPI missing19(Obj* a0, Token a1) { CHECK(a0); return E_NOTIMPL; }
+static HRESULT WINAPI missing20(Obj* a0, int* a1) { if (!a1) return E_POINTER; *a1=(int){0}; CHECK(a0); return E_NOTIMPL; }
+static HRESULT WINAPI missing21(Obj* a0, LPCWSTR a1) { CHECK(a0); return E_NOTIMPL; }
+static HRESULT WINAPI missing22(Obj* a0, BOOL a1) { CHECK(a0); return E_NOTIMPL; }
+static HRESULT WINAPI missing23(Obj* a0, int a1, LPCWSTR a2, int a3, Handler* a4) { CHECK(a0); return E_NOTIMPL; }
+static HRESULT WINAPI missing24(Obj* a0, LPCWSTR a1, Handler* a2) { CHECK(a0); return E_NOTIMPL; }
+static HRESULT WINAPI missing25(Obj* a0, IUnknown** a1) { if (!a1) return E_POINTER; *a1=(IUnknown*){0}; CHECK(a0); return E_NOTIMPL; }
+static HRESULT WINAPI missing26(Obj* a0, int a1, Obj** a2) { if (!a2) return E_POINTER; *a2=(Obj*){0}; CHECK(a0); return E_NOTIMPL; }
 #pragma GCC diagnostic pop
 static const EnvTable vt_Env = { query, retain, release,
     .CreateCoreWebView2Controller = Env_CreateCoreWebView2Controller,
@@ -751,9 +777,9 @@ static const EnvTable vt_Env = { query, retain, release,
     .add_NewBrowserVersionAvailable = Env_add_NewBrowserVersionAvailable,
     .remove_NewBrowserVersionAvailable = Env_remove_NewBrowserVersionAvailable,
     .CreateWebResourceRequest = Env_CreateWebResourceRequest,
-    .CreateCoreWebView2CompositionController = missing0,
-    .CreateCoreWebView2PointerInfo = missing1,
-    .GetAutomationProviderForWindow = missing2,
+    .CreateCoreWebView2CompositionController = Env_CreateCoreWebView2CompositionController,
+    .CreateCoreWebView2PointerInfo = missing0,
+    .GetAutomationProviderForWindow = missing1,
     .add_BrowserProcessExited = Env_add_BrowserProcessExited,
     .remove_BrowserProcessExited = Env_remove_BrowserProcessExited,
     .CreatePrintSettings = Env_CreatePrintSettings,
@@ -761,16 +787,16 @@ static const EnvTable vt_Env = { query, retain, release,
     .add_ProcessInfosChanged = Env_add_ProcessInfosChanged,
     .remove_ProcessInfosChanged = Env_remove_ProcessInfosChanged,
     .GetProcessInfos = Env_GetProcessInfos,
-    .CreateContextMenuItem = missing3,
+    .CreateContextMenuItem = missing2,
     .CreateCoreWebView2ControllerOptions = Env_CreateCoreWebView2ControllerOptions,
     .CreateCoreWebView2ControllerWithOptions = Env_CreateCoreWebView2ControllerWithOptions,
-    .CreateCoreWebView2CompositionControllerWithOptions = missing4,
-    .get_FailureReportFolderPath = missing5,
-    .CreateSharedBuffer = missing6,
-    .GetProcessExtendedInfos = missing7,
-    .CreateWebFileSystemFileHandle = missing8,
-    .CreateWebFileSystemDirectoryHandle = missing8,
-    .CreateObjectCollection = missing9,
+    .CreateCoreWebView2CompositionControllerWithOptions = Env_CreateCoreWebView2CompositionControllerWithOptions,
+    .get_FailureReportFolderPath = missing3,
+    .CreateSharedBuffer = missing4,
+    .GetProcessExtendedInfos = missing5,
+    .CreateWebFileSystemFileHandle = missing6,
+    .CreateWebFileSystemDirectoryHandle = missing6,
+    .CreateObjectCollection = missing7,
 };
 static const CtlTable vt_Ctl = { query, retain, release,
     .get_IsVisible = Ctl_get_IsVisible,
@@ -843,13 +869,13 @@ static const WebTable vt_Web = { query, retain, release,
     .PostWebMessageAsString = Web_PostWebMessageAsString,
     .add_WebMessageReceived = Web_add_WebMessageReceived,
     .remove_WebMessageReceived = Web_remove_WebMessageReceived,
-    .CallDevToolsProtocolMethod = missing10,
+    .CallDevToolsProtocolMethod = missing8,
     .get_BrowserProcessId = Web_get_BrowserProcessId,
     .get_CanGoBack = Web_get_CanGoBack,
     .get_CanGoForward = Web_get_CanGoForward,
     .GoBack = Web_GoBack,
     .GoForward = Web_GoForward,
-    .GetDevToolsProtocolEventReceiver = missing11,
+    .GetDevToolsProtocolEventReceiver = missing9,
     .Stop = Web_Stop,
     .add_NewWindowRequested = Web_add_NewWindowRequested,
     .remove_NewWindowRequested = Web_remove_NewWindowRequested,
@@ -886,7 +912,7 @@ static const WebTable vt_Web = { query, retain, release,
     .remove_DownloadStarting = Web_remove_DownloadStarting,
     .add_ClientCertificateRequested = Web_add_ClientCertificateRequested,
     .remove_ClientCertificateRequested = Web_remove_ClientCertificateRequested,
-    .OpenTaskManagerWindow = missing12,
+    .OpenTaskManagerWindow = missing10,
     .PrintToPdf = Web_PrintToPdf,
     .add_IsMutedChanged = Web_add_IsMutedChanged,
     .remove_IsMutedChanged = Web_remove_IsMutedChanged,
@@ -894,11 +920,11 @@ static const WebTable vt_Web = { query, retain, release,
     .put_IsMuted = Web_put_IsMuted,
     .add_IsDocumentPlayingAudioChanged = Web_add_IsDocumentPlayingAudioChanged,
     .remove_IsDocumentPlayingAudioChanged = Web_remove_IsDocumentPlayingAudioChanged,
-    .get_IsDocumentPlayingAudio = missing13,
+    .get_IsDocumentPlayingAudio = missing11,
     .add_IsDefaultDownloadDialogOpenChanged = Web_add_IsDefaultDownloadDialogOpenChanged,
     .remove_IsDefaultDownloadDialogOpenChanged = Web_remove_IsDefaultDownloadDialogOpenChanged,
     .get_IsDefaultDownloadDialogOpen = Web_get_IsDefaultDownloadDialogOpen,
-    .OpenDefaultDownloadDialog = missing12,
+    .OpenDefaultDownloadDialog = missing10,
     .CloseDefaultDownloadDialog = Web_CloseDefaultDownloadDialog,
     .get_DefaultDownloadDialogCornerAlignment = Web_get_DefaultDownloadDialogCornerAlignment,
     .put_DefaultDownloadDialogCornerAlignment = Web_put_DefaultDownloadDialogCornerAlignment,
@@ -906,7 +932,7 @@ static const WebTable vt_Web = { query, retain, release,
     .put_DefaultDownloadDialogMargin = Web_put_DefaultDownloadDialogMargin,
     .add_BasicAuthenticationRequested = Web_add_BasicAuthenticationRequested,
     .remove_BasicAuthenticationRequested = Web_remove_BasicAuthenticationRequested,
-    .CallDevToolsProtocolMethodForSession = missing14,
+    .CallDevToolsProtocolMethodForSession = missing12,
     .add_ContextMenuRequested = Web_add_ContextMenuRequested,
     .remove_ContextMenuRequested = Web_remove_ContextMenuRequested,
     .add_StatusBarTextChanged = Web_add_StatusBarTextChanged,
@@ -918,17 +944,17 @@ static const WebTable vt_Web = { query, retain, release,
     .ClearServerCertificateErrorActions = Web_ClearServerCertificateErrorActions,
     .add_FaviconChanged = Web_add_FaviconChanged,
     .remove_FaviconChanged = Web_remove_FaviconChanged,
-    .get_FaviconUri = missing5,
-    .GetFavicon = missing15,
-    .Print = missing16,
-    .ShowPrintUI = missing17,
-    .PrintToPdfStream = missing16,
-    .PostSharedBufferToScript = missing18,
+    .get_FaviconUri = missing3,
+    .GetFavicon = missing13,
+    .Print = missing14,
+    .ShowPrintUI = missing15,
+    .PrintToPdfStream = missing14,
+    .PostSharedBufferToScript = missing16,
     .add_LaunchingExternalUriScheme = Web_add_LaunchingExternalUriScheme,
     .remove_LaunchingExternalUriScheme = Web_remove_LaunchingExternalUriScheme,
     .get_MemoryUsageTargetLevel = Web_get_MemoryUsageTargetLevel,
     .put_MemoryUsageTargetLevel = Web_put_MemoryUsageTargetLevel,
-    .get_FrameId = missing19,
+    .get_FrameId = missing17,
     .ExecuteScriptWithResult = Web_ExecuteScriptWithResult,
     .AddWebResourceRequestedFilterWithRequestSourceKinds = Web_AddWebResourceRequestedFilterWithRequestSourceKinds,
     .RemoveWebResourceRequestedFilterWithRequestSourceKinds = Web_RemoveWebResourceRequestedFilterWithRequestSourceKinds,
@@ -937,7 +963,7 @@ static const WebTable vt_Web = { query, retain, release,
     .remove_NotificationReceived = Web_remove_NotificationReceived,
     .add_SaveAsUIShowing = Web_add_SaveAsUIShowing,
     .remove_SaveAsUIShowing = Web_remove_SaveAsUIShowing,
-    .ShowSaveAsUI = missing7,
+    .ShowSaveAsUI = missing5,
 };
 static const SettingsTable vt_Settings = { query, retain, release,
     .get_IsScriptEnabled = Settings_get_IsScriptEnabled,
@@ -982,7 +1008,7 @@ static const FailureTable vt_Failure = { query, retain, release,
     .get_Reason = Failure_get_Reason,
     .get_ExitCode = Failure_get_ExitCode,
     .get_ProcessDescription = Failure_get_ProcessDescription,
-    .get_FrameInfosForFailedProcess = missing1,
+    .get_FrameInfosForFailedProcess = missing0,
     .get_FailureSourceModulePath = Failure_get_FailureSourceModulePath,
 };
 static const DialogTable vt_Dialog = { query, retain, release,
@@ -998,10 +1024,10 @@ static const DialogTable vt_Dialog = { query, retain, release,
 static const CertificateErrorTable vt_CertificateError = { query, retain, release,
     .get_ErrorStatus = CertificateError_get_ErrorStatus,
     .get_RequestUri = CertificateError_get_RequestUri,
-    .get_ServerCertificate = missing1,
+    .get_ServerCertificate = missing0,
     .get_Action = CertificateError_get_Action,
     .put_Action = CertificateError_put_Action,
-    .GetDeferral = missing1,
+    .GetDeferral = missing0,
 };
 static const DeferredTable vt_Deferred = { query, retain, release,
     .Complete = Deferred_Complete,
@@ -1009,8 +1035,8 @@ static const DeferredTable vt_Deferred = { query, retain, release,
 static const OperationTable vt_Operation = { query, retain, release,
     .add_BytesReceivedChanged = Operation_add_BytesReceivedChanged,
     .remove_BytesReceivedChanged = Operation_remove_BytesReceivedChanged,
-    .add_EstimatedEndTimeChanged = missing20,
-    .remove_EstimatedEndTimeChanged = missing21,
+    .add_EstimatedEndTimeChanged = missing18,
+    .remove_EstimatedEndTimeChanged = missing19,
     .add_StateChanged = Operation_add_StateChanged,
     .remove_StateChanged = Operation_remove_StateChanged,
     .get_Uri = Operation_get_Uri,
@@ -1018,24 +1044,24 @@ static const OperationTable vt_Operation = { query, retain, release,
     .get_MimeType = Operation_get_MimeType,
     .get_TotalBytesToReceive = Operation_get_TotalBytesToReceive,
     .get_BytesReceived = Operation_get_BytesReceived,
-    .get_EstimatedEndTime = missing5,
+    .get_EstimatedEndTime = missing3,
     .get_ResultFilePath = Operation_get_ResultFilePath,
     .get_State = Operation_get_State,
-    .get_InterruptReason = missing22,
+    .get_InterruptReason = missing20,
     .Cancel = Operation_Cancel,
-    .Pause = missing12,
-    .Resume = missing12,
+    .Pause = missing10,
+    .Resume = missing10,
     .get_CanResume = Operation_get_CanResume,
 };
 static const OptionsArgTable vt_OptionsArg = { query, retain, release,
-    .get_AdditionalBrowserArguments = missing5,
-    .put_AdditionalBrowserArguments = missing23,
-    .get_Language = missing5,
-    .put_Language = missing23,
-    .get_TargetCompatibleBrowserVersion = missing5,
-    .put_TargetCompatibleBrowserVersion = missing23,
-    .get_AllowSingleSignOnUsingOSPrimaryAccount = missing13,
-    .put_AllowSingleSignOnUsingOSPrimaryAccount = missing24,
+    .get_AdditionalBrowserArguments = missing3,
+    .put_AdditionalBrowserArguments = missing21,
+    .get_Language = missing3,
+    .put_Language = missing21,
+    .get_TargetCompatibleBrowserVersion = missing3,
+    .put_TargetCompatibleBrowserVersion = missing21,
+    .get_AllowSingleSignOnUsingOSPrimaryAccount = missing11,
+    .put_AllowSingleSignOnUsingOSPrimaryAccount = missing22,
 };
 static const DomTable vt_Dom = { query, retain, release,
     .get_NavigationId = Dom_get_NavigationId,
@@ -1054,7 +1080,7 @@ static const StartTable vt_Start = { query, retain, release,
     .put_Cancel = Start_put_Cancel,
     .get_NavigationId = Start_get_NavigationId,
     .get_AdditionalAllowedFrameAncestors = Start_get_AdditionalAllowedFrameAncestors,
-    .put_AdditionalAllowedFrameAncestors = missing23,
+    .put_AdditionalAllowedFrameAncestors = missing21,
     .get_NavigationKind = Start_get_NavigationKind,
 };
 static const DoneTable vt_Done = { query, retain, release,
@@ -1086,7 +1112,7 @@ static const PopupTable vt_Popup = { query, retain, release,
     .GetDeferral = Popup_GetDeferral,
     .get_WindowFeatures = Popup_get_WindowFeatures,
     .get_Name = Popup_get_Name,
-    .get_OriginalSourceFrameInfo = missing1,
+    .get_OriginalSourceFrameInfo = missing0,
 };
 static const PermissionTable vt_Permission = { query, retain, release,
     .get_Uri = Permission_get_Uri,
@@ -1232,16 +1258,16 @@ static const ProfileTable vt_Profile = { query, retain, release,
     .ClearBrowsingDataAll = Profile_ClearBrowsingDataAll,
     .get_PreferredTrackingPreventionLevel = Profile_get_PreferredTrackingPreventionLevel,
     .put_PreferredTrackingPreventionLevel = Profile_put_PreferredTrackingPreventionLevel,
-    .SetPermissionState = missing25,
-    .GetNonDefaultPermissionSettings = missing7,
+    .SetPermissionState = missing23,
+    .GetNonDefaultPermissionSettings = missing5,
     .get_CookieManager = Profile_get_CookieManager,
     .get_IsPasswordAutosaveEnabled = Profile_get_IsPasswordAutosaveEnabled,
     .put_IsPasswordAutosaveEnabled = Profile_put_IsPasswordAutosaveEnabled,
     .get_IsGeneralAutofillEnabled = Profile_get_IsGeneralAutofillEnabled,
     .put_IsGeneralAutofillEnabled = Profile_put_IsGeneralAutofillEnabled,
-    .AddBrowserExtension = missing26,
-    .GetBrowserExtensions = missing7,
-    .Delete = missing12,
+    .AddBrowserExtension = missing24,
+    .GetBrowserExtensions = missing5,
+    .Delete = missing10,
     .add_Deleted = Profile_add_Deleted,
     .remove_Deleted = Profile_remove_Deleted,
 };
@@ -1344,6 +1370,27 @@ static const ProcessesTable vt_Processes = { query, retain, release,
     .get_Count = Processes_get_Count,
     .GetValueAtIndex = Processes_GetValueAtIndex,
 };
+static const FaceTable vt_Face = { query, retain, release,
+    .get_RootVisualTarget = Face_get_RootVisualTarget,
+    .put_RootVisualTarget = Face_put_RootVisualTarget,
+    .SendMouseInput = Face_SendMouseInput,
+    .SendPointerInput = Face_SendPointerInput,
+    .get_Cursor = Face_get_Cursor,
+    .get_SystemCursorId = Face_get_SystemCursorId,
+    .add_CursorChanged = Face_add_CursorChanged,
+    .remove_CursorChanged = Face_remove_CursorChanged,
+    .get_AutomationProvider = missing25,
+    .DragEnter = Face_DragEnter,
+    .DragLeave = Face_DragLeave,
+    .DragOver = Face_DragOver,
+    .Drop = Face_Drop,
+    .GetNonClientRegionAtPoint = Face_GetNonClientRegionAtPoint,
+    .QueryNonClientRegion = missing26,
+    .add_NonClientRegionChanged = Face_add_NonClientRegionChanged,
+    .remove_NonClientRegionChanged = Face_remove_NonClientRegionChanged,
+    .add_DragStarting = Face_add_DragStarting,
+    .remove_DragStarting = Face_remove_DragStarting,
+};
 static const void *const tables[Kinds] = {
     [Env] = &vt_Env,
     [Ctl] = &vt_Ctl,
@@ -1387,6 +1434,7 @@ static const void *const tables[Kinds] = {
     [ScriptError] = &vt_ScriptError,
     [Print] = &vt_Print,
     [Processes] = &vt_Processes,
+    [Face] = &vt_Face,
 };
 static BOOL supports(enum Kind k, REFIID iid) {
     switch (k) {
@@ -1584,6 +1632,13 @@ static BOOL supports(enum Kind k, REFIID iid) {
         return FALSE;
     case Processes:
         if (IsEqualIID(iid, &id_Processes_ProcessInfoCollection)) return TRUE;
+        return FALSE;
+    case Face:
+        if (IsEqualIID(iid, &id_Face_CompositionController5)) return TRUE;
+        if (IsEqualIID(iid, &id_Face_CompositionController4)) return TRUE;
+        if (IsEqualIID(iid, &id_Face_CompositionController3)) return TRUE;
+        if (IsEqualIID(iid, &id_Face_CompositionController2)) return TRUE;
+        if (IsEqualIID(iid, &id_Face_CompositionController)) return TRUE;
         return FALSE;
     default: return FALSE;
     }

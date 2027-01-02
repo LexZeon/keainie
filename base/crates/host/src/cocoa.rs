@@ -1581,6 +1581,7 @@ mod dock;
 pub(crate) mod edit;
 mod file_drop;
 pub(crate) mod hotkey;
+pub(crate) mod images;
 mod incoming;
 pub(crate) mod macfeel;
 pub(crate) mod media;

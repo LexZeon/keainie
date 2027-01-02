@@ -175,3 +175,20 @@ DevToys 还差地区名 `sr-SP` 那一处，是另一件活；试的时候借了
 
 用法看了这几家的开源代码：[wry](https://github.com/tauri-apps/wry)（MIT/Apache-2.0）、
 [go-webview2](https://github.com/wailsapp/go-webview2)（MIT）、[DevToys](https://github.com/DevToys-app/DevToys)（MIT）。
+
+# 画进合成画面的那种开法（2027-01-01）
+
+`CreateCoreWebView2CompositionController`：宿主不给网页留子窗口，给一块可视块，鼠标由宿主转进来。WinUI 3 的网页控件只走这条路，
+以前我们答没做，这类软件里有网页的地方全是空白。
+
+- 看得见的东西还是那个 WKWebView，摆在宿主窗口里 `Bounds` 说的位置。WinUI 3 在 `Bounds` 里写的就是控件在窗口里的真实位置，
+  先在一扇临时窗口上建，再 `put_ParentWindow` 换过去，跟着搬。
+- 没给可视块（`put_RootVisualTarget`）时页面当自己藏着，给空的就从画面上拿掉，照公开文档。
+- `SendMouseInput`、`SendPointerInput` 只应声：视图自己收得到鼠标，转交的那份不再送一遍。光标总答箭头，视图自己换。
+- 非客户区总答「客户区」，拖放答不收。
+
+题是 `base/tests/webview-face.c`，两种位数各 30 行，和别的网页题一起在夜里跑。真软件：WinUI 3 的小窗口里开一页，点、打字、滚都对；
+Starward 的更新说明整页画得出来。台子的 `click`、`wheel` 落在网页上时也交给网页了，以后不用开真窗口就能点网页。
+
+还没有的：宿主自己的弹层盖不到网页上面（视图在画面之上）；只靠可视块定位置、`Bounds` 从零起的宿主；拿画面捕捉抓网页的
+（WPF 的合成版控件）；`CreateCoreWebView2PointerInfo`、`GetAutomationProviderForWindow`。登在 BACKLOG 的 B329。

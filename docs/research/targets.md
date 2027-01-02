@@ -116,7 +116,8 @@ CrossOver 或者公开的 Windows 实测数字（写明出处）。
 | 第七批二十款 | 2027-01-01，v5-131 | 16 / 20 | 没分开数 | 19 / 20 开得到，十八款做成一件平常的事（v5-132）；PCSX2 没有 BIOS 只到主界面；剩 Playnite 要 Windows PowerShell 的程序集（B320） |
 | 第八批二十款 | 2027-01-01，v5-132 | 18 / 20 | 没分开数 | 19 / 20 开得到，十七款做成一件平常的事（v5-133）；Cemu、mGBA 没有游戏只到主界面；剩 LibreHardwareMonitor 要重编 Mono 的类库（B326） |
 | 第九批二十款 | 2027-01-01，v5-133 | 20 / 20 | 15 / 20 | 二十款都开到主界面，十七款做成一件平常的事（v5-134）；头一次 TigerVNC 收不到鼠标、OpenTTD 一开局就崩；Betaflight 没有飞控、UAD-ng 没有手机、Kodi 没有片库，没做成事，算没过 |
-| 第十批二十款 | 2027-01-01，v5-134 | 18 / 20 | 16 / 20 | 修后十九款开得到主界面，十八款做成一件平常的事（v5-135）；头一次 Simutrans 没有字、Ditto 双击没反应、ContextMenuManager 弹框的按钮空白、Starward 卡在欢迎页；PDF 补丁丁、Motrix 停在条款那一步，换了别的 |
+| 第十批二十款 | 2027-01-01，v5-134 | 18 / 20 | 16 / 20 | 二十款都开得到、每款做成一件平常的事（v5-135 十八款，v5-136 加 Starward、ContextMenuManager）；头一次 Simutrans 没有字、Ditto 双击没反应、ContextMenuManager 弹框的按钮空白、Starward 卡在欢迎页；PDF 补丁丁、Motrix 停在条款那一步，换了别的 |
+| 第十一批二十款 | 2027-01-01，v5-136 | 20 / 20 | 19 / 20 | 没过的是 GitHub Desktop：仓库建好了、提交也成，可一进去就弹报错框（它带的 git-lfs 一启动就问「Negotiate」安全包，我们没有）；Collapse Launcher、OpenToonz 停在条款那一步，换了别的 |
 
 ## 测量记录
 
@@ -261,7 +262,32 @@ Rio 终端打得了命令（它默认开 PowerShell，成品里没有引擎，�
 九批合起来：头一次 9/14、14/20、17/20、16/20、16/20、18/20、16/20、18/20、20/20。最近三批开得到的 54/60，正好九成。
 **这还不是 M14 的验收。** 验收看的是「头一次就做得完平常的一件事、没有明显做错的」那一列：第九批 15/20，第七、八批当时没分开数，补不回来。
 从第十批起两列都在动手修以前记好，挑的时候避开没有设备、没有账号就做不成事的。
-**按验收那把尺子数：第九批 15/20、第十批 16/20，合起来 31/40，还差五款到九成。** 第十批做不完的四款都是我们的毛病，不是缺设备。
+**按验收那把尺子数：第九批 15/20、第十批 16/20、第十一批 19/20，合起来 50/60，还差四款到九成（54）。** 往后滚着数：第十二批头一次要 19/20 以上，第十、十一、十二批合起来才到 54。
+
+第十一批各做了什么（头一次，都在动手修以前记）：
+
+| 软件 | 画界面用的 | 做了什么 |
+| --- | --- | --- |
+| XnView MP | Qt | 开一夹图，缩略图带 HEIC、WebP，看大图 |
+| Obsidian | Electron | 建一个库、写笔记、看关系图 |
+| MarkText | Electron | 写几行 Markdown 存盘 |
+| GitHub Desktop | Electron、git | 建仓库、提交两次；进去时弹报错框，算没过 |
+| Anki | PyQt6 网页引擎 | 加一张卡、背一遍 |
+| SMPlayer | Qt6、mpv | 放一段自己造的片 |
+| Kate | KDE 6 | 打字存盘 |
+| Meld | GTK 3、Python | 照双击 msi 装好，比两份文件 |
+| Scribus | Qt5 | 排一个文本框、打字 |
+| ImageGlass | .NET WinForms | 开图、转图 |
+| TuxGuitar | Java SWT | 放几个音符存下来 |
+| Butterfly | Flutter | 手写几笔，自动存 |
+| Wox | Go、Flutter | Alt+空格叫出来，搜到记事本打开 |
+| Dungeon Crawl | SDL，32 位 | 开一局，自动探索几步 |
+| AkelPad | 老式 Win32 | 打字存盘 |
+| TreeSheets | wxWidgets | 加几格存盘 |
+| raddebugger | 自己画、Direct3D 11 | 加目标、停在 main、单步 |
+| klogg | Qt6 | 开一份日志，滤出 ERROR |
+| Sonic Visualiser | Qt | 看一段声音的波形 |
+| Teeworlds | SDL、OpenGL | 连自己本机的局，走、跳、开枪 |
 
 每次一段：版本、来源、摘要核没核、哪条路、到了几档、卡在哪。
 

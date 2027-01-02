@@ -322,6 +322,38 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.stage_words(line).unwrap_or_else(|| "不认识\n".into())
     }
 
+    /// 鼠标落在网页上：真窗口上由 Mac 那扇视图自己收，Windows 这边看不到，这里照样
+    fn on_page(&self, words: &[&str], point: impl Fn(&str, &str) -> Option<(i32, i32)>) -> bool {
+        static LAST: std::sync::Mutex<(i32, i32)> = std::sync::Mutex::new((0, 0));
+        let send = |(x, y): (i32, i32), kind, n| {
+            let mut next = self.windows.window_at(x, y);
+            while let Some((hwnd, w)) =
+                next.and_then(|h| Some((h, self.windows.with(h.into(), |w| (w.client, w.parent))?)))
+            {
+                if crate::cocoa::webview::mouse(hwnd, x - w.0.left, y - w.0.top, kind, n) {
+                    return true;
+                }
+                next = (w.1 != 0).then_some(w.1);
+            }
+            false
+        };
+        let (kinds, at): (&[(i32, i32)], _) = match words {
+            ["move", x, y] => (&[(0, 0)], point(x, y)),
+            ["click", x, y] => (&[(0, 0), (1, 1), (2, 1)], point(x, y)),
+            ["double", x, y] => (&[(0, 0), (1, 1), (2, 1), (1, 2), (2, 2)], point(x, y)),
+            ["left", "down", x, y] => (&[(0, 0), (1, 1)], point(x, y)),
+            ["left", "up", x, y] => (&[(2, 1)], point(x, y)),
+            [how @ ("wheel" | "hwheel"), n] => {
+                let last = *LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                return n.parse().is_ok_and(|n| send(last, if *how == "wheel" { 3 } else { 4 }, n));
+            }
+            _ => return false,
+        };
+        let Some(at) = at else { return false };
+        *LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = at;
+        kinds.iter().fold(false, |hit, &(kind, n)| send(at, kind, n) || hit)
+    }
+
     /// 不认识的答 None，什么也不做
     fn stage_words(&self, line: &str) -> Option<String> {
         let words: Vec<&str> = line.split_whitespace().collect();
@@ -335,6 +367,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 base_nt::metrics::point_in(p, self.stage_scale(), s)
             })
         };
+        if self.on_page(&words, point) {
+            return Some(String::new());
+        }
         Some(match words.as_slice() {
             ["resume"] => {
                 crate::cocoa::sleep::stage_resume();

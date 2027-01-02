@@ -477,7 +477,7 @@ impl Ears {
 }
 
 /// CoreFoundation 的对象，用完放一次
-struct Owned(Id, unsafe extern "C" fn(Id));
+pub(super) struct Owned(pub(super) Id, unsafe extern "C" fn(Id));
 
 impl Drop for Owned {
     fn drop(&mut self) {
@@ -486,7 +486,27 @@ impl Drop for Owned {
     }
 }
 
-fn find(name: &CStr) -> Option<*mut c_void> {
+/// Create、Copy 来的收进来，空的是 None
+pub(super) unsafe fn own(made: Id) -> Option<Owned> {
+    let release = graphics()?.release;
+    (!made.is_null()).then(|| Owned(made, release))
+}
+
+/// 一张图的 CGImageSource（`CGImageSource.h`），字节抄一份归它
+pub(super) unsafe fn source(bytes: &[u8]) -> Option<Owned> {
+    type MakeData = unsafe extern "C" fn(Id, *const u8, isize) -> Id;
+    type MakeSource = unsafe extern "C" fn(Id, Id) -> Id;
+    let io = c"/System/Library/Frameworks/ImageIO.framework/ImageIO";
+    if libc::dlopen(io.as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL).is_null() {
+        return None;
+    }
+    let make_data = std::mem::transmute::<*mut c_void, MakeData>(find(c"CFDataCreate")?);
+    let make_source = std::mem::transmute::<*mut c_void, MakeSource>(find(c"CGImageSourceCreateWithData")?);
+    let data = own(make_data(std::ptr::null_mut(), bytes.as_ptr(), bytes.len() as isize))?;
+    own(make_source(data.0, std::ptr::null_mut()))
+}
+
+pub(super) fn find(name: &CStr) -> Option<*mut c_void> {
     // 安全：名字以 0 结尾
     let found = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
     (!found.is_null()).then_some(found)
@@ -572,7 +592,7 @@ pub(crate) fn as_png(bytes: &[u8]) -> Option<Vec<u8>> {
 // Apple CGImageSourceCopyPropertiesAtIndex、kCGImagePropertyOrientation。
 // 和取像素一样只问第 0 页。没有方向时照原图画。
 // 安全：source 是 with_image 持有的 CGImageSource，属性字典活到读完数字。
-unsafe fn orientation(source: Id) -> Option<i32> {
+pub(super) unsafe fn orientation(source: Id) -> Option<i32> {
     type Copy = unsafe extern "C" fn(Id, usize, Id) -> Id;
     type Get = unsafe extern "C" fn(Id, Id) -> Id;
     type TypeOf = unsafe extern "C" fn(Id) -> usize;
@@ -601,7 +621,7 @@ unsafe fn orientation(source: Id) -> Option<i32> {
 // Apple CGImageSourceCreateThumbnailAtIndex。Always 从原图生成，不用相机内嵌的小图。
 // WithTransform 处理旋转和镜像。最长边给原长，调用处再核对两边都没缩。
 // 安全：source 在调用期间有效，字典用 CoreFoundation 的回调持有键和值。
-unsafe fn upright(source: Id, longest: usize) -> Option<Owned> {
+pub(super) unsafe fn upright(source: Id, longest: usize) -> Option<Owned> {
     type Number = unsafe extern "C" fn(Id, isize, *const i64) -> Id;
     type Dict = unsafe extern "C" fn(Id, *const Id, *const Id, isize, Id, Id) -> Id;
     type Create = unsafe extern "C" fn(Id, usize, Id) -> Id;
@@ -635,26 +655,15 @@ fn with_image<T>(
     limit: usize,
     read: impl FnOnce(ImageInput, Id, usize, usize) -> Option<T>,
 ) -> Option<T> {
-    type MakeData = unsafe extern "C" fn(Id, *const u8, isize) -> Id;
-    type MakeSource = unsafe extern "C" fn(Id, Id) -> Id;
     type ImageAt = unsafe extern "C" fn(Id, usize, Id) -> Id;
     type Size = unsafe extern "C" fn(Id) -> usize;
-    let graphics = graphics()?;
-    let io = c"/System/Library/Frameworks/ImageIO.framework/ImageIO";
     // 安全：路径以 0 结尾；函数照 `CGImageSource.h`、`CGBitmapContext.h`、`CGContext.h` 的样子取，Create 来的用 Owned 放
     unsafe {
-        if libc::dlopen(io.as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL).is_null() {
-            return None;
-        }
-        let own = |made: Id| (!made.is_null()).then(|| Owned(made, graphics.release));
-        let make_data = std::mem::transmute::<*mut c_void, MakeData>(find(c"CFDataCreate")?);
-        let make_source = std::mem::transmute::<*mut c_void, MakeSource>(find(c"CGImageSourceCreateWithData")?);
+        let source = source(bytes)?;
         let image_at = std::mem::transmute::<*mut c_void, ImageAt>(find(c"CGImageSourceCreateImageAtIndex")?);
         let (width, height) = (find(c"CGImageGetWidth")?, find(c"CGImageGetHeight")?);
         let [width, height] = [width, height].map(|f| std::mem::transmute::<*mut c_void, Size>(f));
         let null = std::ptr::null_mut();
-        let data = own(make_data(null, bytes.as_ptr(), bytes.len() as isize))?;
-        let source = own(make_source(data.0, null))?;
         let image = own(image_at(source.0, 0, null))?;
         let (w, h) = (width(image.0), height(image.0));
         w.checked_mul(h).filter(|&n| n > 0 && n <= limit)?;

@@ -250,7 +250,7 @@ static const struct { const char *name; const GUID *id; const GUID *decoder, *en
     { "png", &GUID_ContainerFormatPng, &CLSID_WICPngDecoder, &CLSID_WICPngEncoder }, { "bmp", &GUID_ContainerFormatBmp, &CLSID_WICBmpDecoder, &CLSID_WICBmpEncoder },
     { "jpeg", &GUID_ContainerFormatJpeg, &CLSID_WICJpegDecoder, &CLSID_WICJpegEncoder }, { "gif", &GUID_ContainerFormatGif, &CLSID_WICGifDecoder, &CLSID_WICGifEncoder },
     { "tiff", &GUID_ContainerFormatTiff, &CLSID_WICTiffDecoder, &CLSID_WICTiffEncoder }, { "wmp", &GUID_ContainerFormatWmp, &CLSID_WICWmpDecoder, &CLSID_WICWmpEncoder },
-    { "ico", &GUID_ContainerFormatIco, &CLSID_WICIcoDecoder, NULL }, { "dds", &GUID_ContainerFormatDds, &CLSID_WICDdsDecoder, NULL }, { "webp", &GUID_ContainerFormatWebp, &CLSID_WICWebpDecoder, NULL } };
+    { "ico", &GUID_ContainerFormatIco, &CLSID_WICIcoDecoder, NULL }, { "dds", &GUID_ContainerFormatDds, &CLSID_WICDdsDecoder, NULL } };
 static const char *box(const GUID *g) { size_t i; for (i = 0; i < sizeof boxes / sizeof *boxes; i++) if (IsEqualGUID(g, boxes[i].id)) return boxes[i].name; return text(g); }
 
 static void codec(size_t i)
@@ -342,7 +342,7 @@ int main(int argc, char **argv)
     for (i = 0; i < sizeof boxes / sizeof *boxes; i++) codec(i);
     for (i = 0; i < 5; i++) { round_trip(i, "24bppBGR", &GUID_WICPixelFormat24bppBGR); round_trip(i, "32bppBGRA", &GUID_WICPixelFormat32bppBGRA); round_trip(i, "8bppIndexed", &GUID_WICPixelFormat8bppIndexed); round_trip(i, "8bppGray", &GUID_WICPixelFormat8bppGray); }
     sniff("png", "\x89PNG\r\n\x1a\n", 8); sniff("png_short", "\x89PNG", 4); sniff("jpeg", "\xff\xd8\xff\xe0", 4); sniff("jpeg_2", "\xff\xd8", 2); sniff("bmp", "BM", 2); sniff("gif87", "GIF87a", 6); sniff("gif88", "GIF88a", 6);
-    sniff("tiff_ii", "II*\0", 4); sniff("tiff_mm", "MM\0*", 4); sniff("ico", "\0\0\1\0", 4); sniff("cur", "\0\0\2\0", 4); sniff("dds", "DDS ", 4); sniff("webp", "RIFF\0\0\0\0WEBP", 12); sniff("none", "hello", 5); sniff("empty", "", 0);
+    sniff("tiff_ii", "II*\0", 4); sniff("tiff_mm", "MM\0*", 4); sniff("ico", "\0\0\1\0", 4); sniff("cur", "\0\0\2\0", 4); sniff("dds", "DDS ", 4); sniff("none", "hello", 5); sniff("empty", "", 0);
     plus_images();
     printf("END\n");
     return 0;

@@ -1862,7 +1862,35 @@ void keainie_web_scale(NSView *parent,int scale) {
     }
 }
 
-// 台子的 js 命令：鼠标键盘走 Windows 那边，进不了网页，自动试软件时从这里点、从这里读。
+// 台子的鼠标：真窗口上点在网页上的由视图自己收、Windows 那边看不到，不开窗口时照样。x、y 是那扇窗口客户区里的像素。
+// kind：0 挪，1、2 左键按下、放开，3 竖着滚，4 横着滚；n 是第几下、滚几行。右键会真弹出菜单，不送。
+int keainie_web_mouse(unsigned hwnd,int x,int y,int kind,int n) {
+    for (NSNumber *key in [views.allKeys sortedArrayUsingSelector:@selector(compare:)].reverseObjectEnumerator) {
+        KWeb *s=views[key];
+        if (!s.stage || s.page.hidden || s.hwnd!=hwnd || !NSPointInRect(NSMakePoint(x,y),s.pixels)) continue;
+        NSPoint at=NSMakePoint((double)x/s.scale,s.stage.contentView.bounds.size.height-(double)y/s.scale);
+        if (kind>2) {
+            // NSEvent 没有造滚轮的，从 CGEvent 来。没有窗口的事件，位置按主屏左上角往下数。
+            CGEventRef wheel=CGEventCreateScrollWheelEvent(NULL,kCGScrollEventUnitLine,2,kind==3?n:0,kind==4?-n:0);
+            if (!wheel) return 0;
+            CGEventSetLocation(wheel,CGPointMake(at.x,CGDisplayBounds(CGMainDisplayID()).size.height-at.y));
+            [s.page scrollWheel:[NSEvent eventWithCGEvent:wheel]];
+            CFRelease(wheel);
+            return 1;
+        }
+        NSEventType type=kind==0?NSEventTypeMouseMoved:kind==1?NSEventTypeLeftMouseDown:NSEventTypeLeftMouseUp;
+        NSEvent *event=[NSEvent mouseEventWithType:type location:at modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+            windowNumber:s.stage.windowNumber context:nil eventNumber:0 clickCount:kind?n:0 pressure:kind==1];
+        if (kind==1) [s.stage makeFirstResponder:s.page];
+        if (kind==0) [s.page mouseMoved:event];
+        else if (kind==1) [s.page mouseDown:event];
+        else [s.page mouseUp:event];
+        return 1;
+    }
+    return 0;
+}
+
+// 台子的 js 命令：自动试软件时从这里读、从这里改。
 int keainie_web_script(unsigned hwnd,const char *code,void *ctx,void (*reply)(void *,const char *)) {
     for (NSNumber *key in [views.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
         KWeb *s=views[key];

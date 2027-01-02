@@ -157,12 +157,19 @@ HR Env_CreateCoreWebView2ControllerOptions(Obj *o,Obj **out)
     *out=make(ViewOptions);
     return *out?S_OK:E_OUTOFMEMORY;
 }
-HR Env_CreateCoreWebView2Controller(Obj *o,HWND parent,Handler *h) { return create_view(o,parent,NULL,FALSE,h); }
+HR Env_CreateCoreWebView2Controller(Obj *o,HWND parent,Handler *h) { return create_view(o,parent,NULL,FALSE,FALSE,h); }
+HR Env_CreateCoreWebView2CompositionController(Obj *o,HWND parent,Handler *h) { return create_view(o,parent,NULL,FALSE,TRUE,h); }
 HR Env_CreateCoreWebView2ControllerWithOptions(Obj *o,HWND parent,Obj *options,Handler *h)
 {
     CHECK(o);
     if (!options || options->v!=tables[ViewOptions]) return E_INVALIDARG;
-    return create_view(o,parent,options->text[0],options->visible,h);
+    return create_view(o,parent,options->text[0],options->visible,FALSE,h);
+}
+HR Env_CreateCoreWebView2CompositionControllerWithOptions(Obj *o,HWND parent,Obj *options,Handler *h)
+{
+    CHECK(o);
+    if (!options || options->v!=tables[ViewOptions]) return E_INVALIDARG;
+    return create_view(o,parent,options->text[0],options->visible,TRUE,h);
 }
 
 // Controller3。Bounds 和缩放比的关系照 BoundsMode 的说明。没有自己改过时和换屏以前一样。

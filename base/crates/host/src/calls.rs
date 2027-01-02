@@ -223,6 +223,7 @@ mod hover;
 mod identity;
 pub(crate) use identity::sequence;
 mod idle;
+mod images;
 mod imc;
 mod layout;
 mod loading;

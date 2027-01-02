@@ -1,0 +1,444 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs: WebP、HEIF、AVIF、JPEG XL 的解码器，交给底座解
+
+客户端的 Windows 自带 WebP、HEIF 的图像组件，软件拿来就用；我们一直答「组件没能初始化」，Starward 就弹框
+请人去装扩展。这里不带编解码库：组件读完整个文件，经 `NtPowerInformation` 的自有号 4b494d47 交给底座，由 Mac
+自己的 ImageIO 解出像素。扩展名、类型、字节花样、每种交什么像素格式照真机组件自己说的（wic.c info）。
+
+HEIF、JPEG XL 里的转向是解码的一部分，像素摆正再交；带着不是 sRGB 的色彩配置时给一份颜色上下文。
+没有底座（默认运行时）时组件建不出来，和以前一样答 88982f8b。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windowscodecs/Makefile.in
++++ b/dlls/windowscodecs/Makefile.in
+@@ -23,6 +23,7 @@
+ 	libjpeg.c \
+ 	libpng.c \
+ 	libtiff.c \
++	mac.c \
+ 	main.c \
+ 	metadatahandler.c \
+ 	metadataquery.c \
+--- a/dlls/windowscodecs/clsfactory.c
++++ b/dlls/windowscodecs/clsfactory.c
+@@ -59,6 +59,9 @@
+     {&CLSID_WICTiffDecoder, TiffDecoder_CreateInstance},
+     {&CLSID_WICTiffEncoder, TiffEncoder_CreateInstance},
+     {&CLSID_WICDdsDecoder, DdsDecoder_CreateInstance},
++    {&CLSID_WICWebpDecoder, WebpDecoder_CreateInstance},
++    {&CLSID_WICHeifDecoder, HeifDecoder_CreateInstance},
++    {&CLSID_WICJpegXLDecoder, JpegXLDecoder_CreateInstance},
+     {&CLSID_WICDdsEncoder, DdsEncoder_CreateInstance},
+     {&CLSID_WICDefaultFormatConverter, FormatConverter_CreateInstance},
+     {&CLSID_WICFormatConverterHighColor, FormatConverter_CreateInstance},
+--- /dev/null
++++ b/dlls/windowscodecs/mac.c
+@@ -0,0 +1,252 @@
++/*
++ * Decoders for WebP, HEIF/AVIF and JPEG XL, read by the host system
++ *
++ * Copyright 2026 Keainie contributors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* 客户端的 Windows 自带 WebP、HEIF 的解码器，JPEG XL 的在商店里。这里不带编解码库，
++ * 字节交给底座，由 Mac 自己的 ImageIO 解（base 的 nt/src/images.rs 写着来回的样子）。
++ * 每种交什么像素格式照真机的组件自己说的（codecs.c 的 more 段）：WebP 是 RGBA，HEIF 是 BGR，JPEG XL 是 24 位 RGB。
++ * 没有底座时组件建不出来，答 WINCODEC_ERR_COMPONENTINITIALIZEFAILURE，和没装扩展的真机一样。 */
++
++#include <stdarg.h>
++
++#include "ntstatus.h"
++#define WIN32_NO_STATUS
++#define COBJMACROS
++#include "windef.h"
++#include "winbase.h"
++#include "winternl.h"
++#include "objbase.h"
++
++#include "wincodecs_private.h"
++
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(wincodecs);
++
++#define KEAINIE_IMAGES 0x4b494d47
++#define MAX_FILE (512u * 1024 * 1024)
++
++enum { ASK_READY, ASK_SHOWN, ASK_PROFILE, ASK_PIXELS };
++
++/* 两种位数一样宽 */
++struct ask
++{
++    UINT what, frame, turn, spare;
++    ULONG64 data, size;
++};
++
++struct shown
++{
++    UINT frames, width, height, alpha, profile, spare;
++};
++
++struct kind
++{
++    const GUID *container;
++    const CLSID *clsid;
++    const GUID *format;
++    UINT bytes;
++    BOOL turn;      /* 转向是这种文件解码的一部分 */
++    BOOL one;       /* 只有头一帧 */
++};
++
++static const struct kind webp = { &GUID_ContainerFormatWebp, &CLSID_WICWebpDecoder, &GUID_WICPixelFormat32bppRGBA, 4, FALSE, FALSE };
++static const struct kind heif = { &GUID_ContainerFormatHeif, &CLSID_WICHeifDecoder, &GUID_WICPixelFormat32bppBGR, 4, TRUE, TRUE };
++static const struct kind jpegxl = { &GUID_ContainerFormatJpegXL, &CLSID_WICJpegXLDecoder, &GUID_WICPixelFormat24bppRGB, 3, TRUE, FALSE };
++
++struct mac_decoder
++{
++    struct decoder decoder;
++    const struct kind *kind;
++    BYTE *file;
++    UINT size;
++    BYTE *pixels;
++    UINT frame;         /* pixels 是哪一帧的 */
++    struct shown shown;
++};
++
++static inline struct mac_decoder *impl_from_decoder(struct decoder *iface)
++{
++    return CONTAINING_RECORD(iface, struct mac_decoder, decoder);
++}
++
++static HRESULT ask(struct mac_decoder *This, UINT what, UINT frame, void *out, ULONG size)
++{
++    struct ask ask = { what, frame, This->kind->turn, 0, (ULONG_PTR)This->file, This->size };
++    NTSTATUS status = NtPowerInformation(KEAINIE_IMAGES, &ask, sizeof(ask), out, size);
++
++    if (!status) return S_OK;
++    WARN("%u of frame %u, status %#lx\n", what, frame, status);
++    return status == STATUS_NO_MEMORY ? E_OUTOFMEMORY : WINCODEC_ERR_BADIMAGE;
++}
++
++static HRESULT CDECL mac_decoder_initialize(struct decoder *iface, IStream *stream, struct decoder_stat *st)
++{
++    struct mac_decoder *This = impl_from_decoder(iface);
++    ULONGLONG size;
++    ULONG read;
++    HRESULT hr;
++
++    if (FAILED(hr = stream_getsize(stream, &size))) return hr;
++    if (!size) return WINCODEC_ERR_BADHEADER;
++    if (size > MAX_FILE) return E_OUTOFMEMORY;
++    if (FAILED(hr = stream_seek(stream, 0, STREAM_SEEK_SET, NULL))) return hr;
++    if (!(This->file = malloc(size))) return E_OUTOFMEMORY;
++    hr = stream_read(stream, This->file, size, &read);
++    if (FAILED(hr)) return hr;
++    if (read != size) return WINCODEC_ERR_STREAMREAD;
++    This->size = size;
++
++    if (FAILED(hr = ask(This, ASK_SHOWN, 0, &This->shown, sizeof(This->shown)))) return hr;
++    This->frame = ~0u;
++    st->flags = WICBitmapDecoderCapabilityCanDecodeAllImages | WICBitmapDecoderCapabilityCanDecodeSomeImages;
++    st->frame_count = This->kind->one ? 1 : This->shown.frames;
++    return S_OK;
++}
++
++static HRESULT CDECL mac_decoder_get_frame_info(struct decoder *iface, UINT frame, struct decoder_frame *info)
++{
++    struct mac_decoder *This = impl_from_decoder(iface);
++    struct shown shown = This->shown;
++    HRESULT hr;
++
++    if (frame && FAILED(hr = ask(This, ASK_SHOWN, frame, &shown, sizeof(shown)))) return hr;
++    info->pixel_format = *This->kind->format;
++    info->width = shown.width;
++    info->height = shown.height;
++    info->bpp = This->kind->bytes * 8;
++    info->dpix = info->dpiy = 96.0;
++    info->num_color_contexts = shown.profile ? 1 : 0;
++    info->num_colors = 0;
++    return S_OK;
++}
++
++static HRESULT CDECL mac_decoder_get_decoder_palette(struct decoder *iface, UINT frame, WICColor *colors, UINT *num_colors)
++{
++    return WINCODEC_ERR_PALETTEUNAVAILABLE;
++}
++
++static HRESULT CDECL mac_decoder_copy_pixels(struct decoder *iface, UINT frame, const WICRect *prc,
++    UINT stride, UINT buffersize, BYTE *buffer)
++{
++    struct mac_decoder *This = impl_from_decoder(iface);
++    struct decoder_frame info;
++    HRESULT hr;
++
++    if (FAILED(hr = mac_decoder_get_frame_info(iface, frame, &info))) return hr;
++    if (!This->pixels || This->frame != frame)
++    {
++        ULONGLONG count = (ULONGLONG)info.width * info.height, i;
++        BYTE *pixels, *to, swap;
++
++        if (count > MAXLONG / 4 || !(pixels = malloc(count * 4))) return E_OUTOFMEMORY;
++        if (FAILED(hr = ask(This, ASK_PIXELS, frame, pixels, count * 4)))
++        {
++            free(pixels);
++            return hr;
++        }
++        if (This->kind->format == &GUID_WICPixelFormat32bppBGR)
++            for (i = 0, to = pixels; i < count; i++, to += 4) 
++            {
++                swap = to[0];
++                to[0] = to[2];
++                to[2] = swap;
++                to[3] = 0xff;
++            }
++        if (This->kind->bytes == 3)
++            for (i = 0, to = pixels; i < count; i++, to += 3) memmove(to, pixels + i * 4, 3);
++        free(This->pixels);
++        This->pixels = pixels;
++        This->frame = frame;
++    }
++    return copy_pixels(info.bpp, This->pixels, info.width, info.height, info.width * This->kind->bytes,
++        prc, stride, buffersize, buffer);
++}
++
++static HRESULT CDECL mac_decoder_get_metadata_blocks(struct decoder *iface, UINT frame, UINT *count, struct decoder_block **blocks)
++{
++    *count = 0;
++    *blocks = NULL;
++    return S_OK;
++}
++
++static HRESULT CDECL mac_decoder_get_color_context(struct decoder *iface, UINT frame, UINT num, BYTE **data, DWORD *datasize)
++{
++    struct mac_decoder *This = impl_from_decoder(iface);
++    struct shown shown = This->shown;
++    HRESULT hr;
++
++    if (frame && FAILED(hr = ask(This, ASK_SHOWN, frame, &shown, sizeof(shown)))) return hr;
++    if (!(*data = malloc(shown.profile))) return E_OUTOFMEMORY;
++    if (FAILED(hr = ask(This, ASK_PROFILE, frame, *data, shown.profile))) free(*data);
++    *datasize = shown.profile;
++    return hr;
++}
++
++static void CDECL mac_decoder_destroy(struct decoder *iface)
++{
++    struct mac_decoder *This = impl_from_decoder(iface);
++
++    free(This->pixels);
++    free(This->file);
++    free(This);
++}
++
++static const struct decoder_funcs mac_decoder_vtable =
++{
++    mac_decoder_initialize,
++    mac_decoder_get_frame_info,
++    mac_decoder_get_decoder_palette,
++    mac_decoder_copy_pixels,
++    mac_decoder_get_metadata_blocks,
++    mac_decoder_get_color_context,
++    mac_decoder_destroy
++};
++
++static HRESULT create(const struct kind *kind, REFIID iid, void **ppv)
++{
++    struct decoder_info info = { *kind->container, *kind->container, *kind->clsid };
++    struct mac_decoder *This;
++
++    *ppv = NULL;
++    if (!(This = calloc(1, sizeof(*This)))) return E_OUTOFMEMORY;
++    This->decoder.vtable = &mac_decoder_vtable;
++    This->kind = kind;
++    if (FAILED(ask(This, ASK_READY, 0, NULL, 0)))
++    {
++        free(This);
++        return WINCODEC_ERR_COMPONENTINITIALIZEFAILURE;
++    }
++    return CommonDecoder_CreateInstance(&This->decoder, &info, iid, ppv);
++}
++
++HRESULT WebpDecoder_CreateInstance(REFIID iid, void **ppv)
++{
++    return create(&webp, iid, ppv);
++}
++
++HRESULT HeifDecoder_CreateInstance(REFIID iid, void **ppv)
++{
++    return create(&heif, iid, ppv);
++}
++
++HRESULT JpegXLDecoder_CreateInstance(REFIID iid, void **ppv)
++{
++    return create(&jpegxl, iid, ppv);
++}
+--- a/dlls/windowscodecs/regsvr.c
++++ b/dlls/windowscodecs/regsvr.c
+@@ -1475,6 +1475,68 @@
+     {0}
+ };
+ 
++/* codecs.c 的 more 段：真机说它认的花样和格式 */
++static const BYTE webp_magic[] = {'R','I','F','F',0,0,0,0,'W','E','B','P'};
++static const BYTE webp_mask[] = {0xff,0xff,0xff,0xff,0,0,0,0,0xff,0xff,0xff,0xff};
++
++static GUID const * const webp_formats[] = {
++    &GUID_WICPixelFormat32bppRGBA,
++    NULL
++};
++
++static struct decoder_pattern const webp_patterns[] = {
++    {12,0,webp_magic,webp_mask,0},
++    {0}
++};
++
++static const BYTE heif_magic[][12] = {
++    {0,0,0,0,'f','t','y','p','h','e','i','c'},
++    {0,0,0,0,'f','t','y','p','m','i','f','1'},
++    {0,0,0,0,'f','t','y','p','a','v','c','i'},
++    {0,0,0,0,'f','t','y','p','h','e','v','c'},
++    {0,0,0,0,'f','t','y','p','h','e','i','s'},
++    {0,0,0,0,'f','t','y','p','h','e','i','x'},
++    {0,0,0,0,'f','t','y','p','j','p','e','g'},
++    {0,0,0,0,'f','t','y','p','a','v','i','f'},
++    {0,0,0,0,'f','t','y','p','a','v','i','s'},
++    {0,0,0,0,'f','t','y','p','m','s','f','1'},
++};
++static const BYTE heif_mask[] = {0xff,0xff,0xff,0,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff};
++
++static GUID const * const heif_formats[] = {
++    &GUID_WICPixelFormat32bppBGR,
++    NULL
++};
++
++static struct decoder_pattern const heif_patterns[] = {
++    {12,0,heif_magic[0],heif_mask,0},
++    {12,0,heif_magic[1],heif_mask,0},
++    {12,0,heif_magic[2],heif_mask,0},
++    {12,0,heif_magic[3],heif_mask,0},
++    {12,0,heif_magic[4],heif_mask,0},
++    {12,0,heif_magic[5],heif_mask,0},
++    {12,0,heif_magic[6],heif_mask,0},
++    {12,0,heif_magic[7],heif_mask,0},
++    {12,0,heif_magic[8],heif_mask,0},
++    {12,0,heif_magic[9],heif_mask,0},
++    {0}
++};
++
++static const BYTE jpegxl_magic_box[] = {0,0,0,12,'J','X','L',' ',13,10,0x87,10,0,0,0,0,'f','t','y','p','j','x','l',' '};
++static const BYTE jpegxl_mask_box[] = {0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0,0,0,0,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff};
++static const BYTE jpegxl_magic[] = {0xff,10};
++
++static GUID const * const jpegxl_formats[] = {
++    &GUID_WICPixelFormat24bppRGB,
++    NULL
++};
++
++static struct decoder_pattern const jpegxl_patterns[] = {
++    {24,0,jpegxl_magic_box,jpegxl_mask_box,0},
++    {2,0,jpegxl_magic,mask_all,0},
++    {0}
++};
++
+ static const BYTE tiff_magic_le[] = {0x49,0x49,42,0};
+ static const BYTE tiff_magic_be[] = {0x4d,0x4d,0,42};
+ 
+@@ -1565,6 +1627,39 @@
+         jpeg_formats,
+         jpeg_patterns
+     },
++    {   &CLSID_WICWebpDecoder,
++        "The Wine Project",
++        "WebP Decoder",
++        "1.0.0.0",
++        &GUID_VendorMicrosoft,
++        &GUID_ContainerFormatWebp,
++        "image/webp",
++        ".webp",
++        webp_formats,
++        webp_patterns
++    },
++    {   &CLSID_WICHeifDecoder,
++        "The Wine Project",
++        "HEIF Decoder",
++        "1.0.0.0",
++        &GUID_VendorMicrosoft,
++        &GUID_ContainerFormatHeif,
++        "image/heic,image/heif,image/avif",
++        ".heic,.heif,.hif,.avci,.heics,.heifs,.avcs,.avif,.avifs",
++        heif_formats,
++        heif_patterns
++    },
++    {   &CLSID_WICJpegXLDecoder,
++        "The Wine Project",
++        "JPEG XL Decoder",
++        "1.0.0.0",
++        &GUID_VendorMicrosoft,
++        &GUID_ContainerFormatJpegXL,
++        "image/jxl",
++        ".jxl",
++        jpegxl_formats,
++        jpegxl_patterns
++    },
+     {   &CLSID_WICWmpDecoder,
+ 	"The Wine Project",
+ 	"WMPhoto Decoder",
+--- a/dlls/windowscodecs/wincodecs_private.h
++++ b/dlls/windowscodecs/wincodecs_private.h
+@@ -150,6 +150,9 @@
+ extern HRESULT GifEncoder_CreateInstance(REFIID iid, void** ppv);
+ extern HRESULT IcoDecoder_CreateInstance(REFIID iid, void** ppv);
+ extern HRESULT JpegDecoder_CreateInstance(REFIID iid, void** ppv);
++extern HRESULT WebpDecoder_CreateInstance(REFIID iid, void** ppv);
++extern HRESULT HeifDecoder_CreateInstance(REFIID iid, void** ppv);
++extern HRESULT JpegXLDecoder_CreateInstance(REFIID iid, void** ppv);
+ extern HRESULT JpegEncoder_CreateInstance(REFIID iid, void** ppv);
+ extern HRESULT TiffDecoder_CreateInstance(REFIID iid, void** ppv);
+ extern HRESULT TiffEncoder_CreateInstance(REFIID iid, void** ppv);
+--- a/dlls/wow64/system.c
++++ b/dlls/wow64/system.c
+@@ -240,8 +240,9 @@
+     ULONG out_len = get_ulong( &args );
+ 
+     /* Keainie: PowerCreateRequest 那三个，见 kernelbase/sync.c，全是 32 位的数 */
+-    /* 0x4b4d4544：正在播放的，见 windows.media.mediacontrol 的 struct shown，两种位数一样宽 */
+-    if (level == 0x4b505752 || level == 0x4b4d4544) return NtPowerInformation( level, in_buf, in_len, out_buf, out_len );
++    /* 0x4b4d4544：正在播放的，见 windows.media.mediacontrol 的 struct shown，两种位数一样宽；
++     * 0x4b494d47：交给 Mac 解的图，见 windowscodecs/mac.c 的 struct ask */
++    if (level == 0x4b505752 || level == 0x4b4d4544 || level == 0x4b494d47) return NtPowerInformation( level, in_buf, in_len, out_buf, out_len );
+ 
+     switch (level)
+     {
+--- a/include/wincodec.idl
++++ b/include/wincodec.idl
+@@ -1270,6 +1270,7 @@
+ cpp_quote("DEFINE_GUID(CLSID_WICHeifEncoder, 0x0dbecec1,0x9eb3,0x4860,0x9c,0x6f,0xdd,0xbe,0x86,0x63,0x45,0x75);")
+ 
+ cpp_quote("DEFINE_GUID(CLSID_WICWebpDecoder, 0x7693e886,0x51c9,0x4070,0x84,0x19,0x9f,0x70,0x73,0x8e,0xc8,0xfa);")
++cpp_quote("DEFINE_GUID(CLSID_WICJpegXLDecoder, 0xfc6ceece,0xaef5,0x4a23,0x96,0xec,0x59,0x84,0xff,0xb4,0x86,0xd9);")
+ cpp_quote("DEFINE_GUID(CLSID_WICRAWDecoder, 0x41945702,0x8302,0x44a6,0x94,0x45,0xac,0x98,0xe8,0xaf,0xa0,0x86);")
+ 
+ cpp_quote("DEFINE_GUID(CLSID_WICDefaultFormatConverter, 0x1a3f11dc,0xb514,0x4b17,0x8c,0x5f,0x21,0x54,0x51,0x38,0x52,0xf1);")
+@@ -1289,6 +1290,7 @@
+ cpp_quote("DEFINE_GUID(GUID_ContainerFormatAdng, 0xf3ff6d0d,0x38c0,0x41c4,0xb1,0xfe,0x1f,0x38,0x24,0xf1,0x7b,0x84);")
+ cpp_quote("DEFINE_GUID(GUID_ContainerFormatHeif, 0xe1e62521,0x6787,0x405b,0xa3,0x39,0x50,0x07,0x15,0xb5,0x76,0x3f);")
+ cpp_quote("DEFINE_GUID(GUID_ContainerFormatWebp, 0xe094b0e2,0x67f2,0x45b3,0xb0,0xea,0x11,0x53,0x37,0xca,0x7c,0xf3);")
++cpp_quote("DEFINE_GUID(GUID_ContainerFormatJpegXL, 0xfec14e3f,0x427a,0x4736,0xaa,0xe6,0x27,0xed,0x84,0xf6,0x93,0x22);")
+ cpp_quote("DEFINE_GUID(GUID_ContainerFormatRaw,  0xfe99ce60,0xf19c,0x433c,0xa3,0xae,0x00,0xac,0xef,0xa9,0xca,0x21);")
+ 
+ cpp_quote("DEFINE_GUID(GUID_VendorMicrosoft, 0xf0e749ca,0xedef,0x4589,0xa7,0x3a,0xee,0x0e,0x62,0x6a,0x2a,0x2b);")

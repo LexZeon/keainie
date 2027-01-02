@@ -939,7 +939,7 @@ def gpu_jobs():
 
 
 def web_jobs():
-    more = command(*PYTHON, "base/tests/webview-more.py", "BASE", RT, "webview-set", "webview-disk", "webview-site", "webview-static", seconds=180)
+    more = command(*PYTHON, "base/tests/webview-more.py", "BASE", RT, "webview-set", "webview-disk", "webview-site", "webview-static", "webview-face", seconds=210)
     return [[("WebView2 --real", web), ("WebView2 设置、请求和静态加载器", more)],
             [("接口分档", direct(*PYTHON, "base/tests/webview-order.py")),
              ("网页消息", direct("node", "base/tests/webview-js.mjs")),

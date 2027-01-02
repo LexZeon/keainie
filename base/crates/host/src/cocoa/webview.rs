@@ -13,12 +13,14 @@ type Reply = unsafe extern "C" fn(Id, *const u32, usize);
 type Shot = unsafe extern "C" fn(u32, u32, u32, Id, Reply) -> i32;
 type Said = unsafe extern "C" fn(Id, *const libc::c_char);
 type Script = unsafe extern "C" fn(u32, *const libc::c_char, Id, Said) -> i32;
+type Mouse = unsafe extern "C" fn(u32, i32, i32, i32, i32) -> i32;
 struct Api {
     call: Call,
     key: Key,
     scale: Scale,
     shot: Shot,
     script: Option<Script>,
+    mouse: Option<Mouse>,
 }
 static API: OnceLock<Option<Api>> = OnceLock::new();
 
@@ -112,6 +114,7 @@ fn load() -> Option<Api> {
             scale: std::mem::transmute::<Id, Scale>(scale),
             shot: std::mem::transmute::<Id, Shot>(shot),
             script: std::mem::transmute::<Id, Option<Script>>(libc::dlsym(lib, c"keainie_web_script".as_ptr())),
+            mouse: std::mem::transmute::<Id, Option<Mouse>>(libc::dlsym(lib, c"keainie_web_mouse".as_ptr())),
         })
     }
 }
@@ -207,6 +210,13 @@ unsafe extern "C" fn said(ctx: Id, text: *const libc::c_char) {
     // 安全：keainie_web_script 接单才接走这个 Box，恰好回答一次
     let sender = Box::from_raw(ctx.cast::<std::sync::mpsc::Sender<String>>());
     let _ = sender.send(std::ffi::CStr::from_ptr(text).to_string_lossy().into_owned());
+}
+
+/// 台子的鼠标落在这扇窗口的网页上没有，落上了就交给它。`x`、`y` 是客户区里的像素，`kind` 见 webview.m
+pub(crate) fn mouse(hwnd: u32, x: i32, y: i32, kind: i32, n: i32) -> bool {
+    let Some(send) = API.get().and_then(Option::as_ref).and_then(|api| api.mouse) else { return false };
+    // 安全：签名见 webview.m，只带数
+    on_main(move |_| unsafe { send(hwnd, x, y, kind, n) != 0 }).unwrap_or(false)
 }
 
 /// 台子的 `js`：在这扇窗口（0 是随便哪扇）的网页里跑一段。这个进程没有网页的答 None

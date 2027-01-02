@@ -1,0 +1,13 @@
+Package.Current 工厂 00000000 得 80073d54 给 空
+AppInfo.Current 工厂 00000000 得 80073d57 给 没动
+ApplicationData.Current 工厂 00000000 得 80073d54 给 空
+GetCurrentPackageFullName 15700 长 300 首字 23
+GetCurrentPackageFullName 空 15700 长 0
+GetCurrentPackageFamilyName 15700 长 300 首字 23
+GetCurrentPackageFamilyName 空 15700 长 0
+GetCurrentPackagePath 15700 长 300 首字 23
+GetCurrentPackagePath 空 15700 长 0
+GetCurrentApplicationUserModelId 15703 长 300 首字 23
+GetCurrentApplicationUserModelId 空 15703 长 0
+GetCurrentPackageId 15700 长 300
+GetCurrentPackageInfo 15700 长 300 个 77
