@@ -1,0 +1,52 @@
+made / inside got size(0,100,80) move(40,30) show(1,0) guest finds itself 1, the other 1, by its title 1, itself after it 1, nothing 1; paint(0,0,100,80) 
+made: inside at 40,30 100x80 visible 1, looks ..... .ii.. ....o 
+first child of pane own, next inside, top of pane own
+find any own, after inside -, after own inside
+find by class inside, other case inside, by title inside, by both inside, wrong title -, own class own, A inside
+item 77 inside, item 6 own
+children of top pane own inside 
+at inside inside, at own own, at pane pane; real inside; skipping disabled inside
+under the point inside
+move it 1
+moved / inside got paint(0,0,180,120) move(0,0) size(0,180,120) 
+moved: inside at 0,0 180x120 visible 1, looks iii.. iii.. ....o 
+move top 1
+top moved / inside got -
+top moved: inside at 0,0 180x120 visible 1, looks iii.. iii.. ....o 
+move pane 1
+pane moved / inside got -
+pane moved: inside at 0,0 180x120 visible 1, looks iii.. iii.. ....o 
+size pane 1
+pane sized / inside got -
+pane sized: inside at 0,0 180x120 visible 1, looks iii.. iii.. ....o 
+pane invalid / inside got -
+redraw all / inside got paint(0,0,180,120) 
+redraw top now / inside got paint(0,0,180,120) 
+scrolled / inside got move(10,15) 
+scrolled: inside at 10,15 180x120 visible 1, looks ..... iii.. iii.. 
+deferred 1
+deferred / inside got move(5,5) size(0,150,100) 
+deferred: inside at 5,5 150x100 visible 1, looks iii.. iii.. ..... 
+printed / inside got print(1e) 
+printed: in it ffffff, in own ffffff
+ui state / inside got uistate(10001) 
+language / inside got language 
+pane hidden / inside got -
+pane hidden: inside at 5,5 150x100 visible 0, looks ..... ..... ..... 
+pane shown / inside got paint(0,0,150,100) 
+pane shown: inside at 5,5 150x100 visible 1, looks iii.. iii.. ..... 
+raise own 1
+own over / inside got -
+own over: inside at 5,5 150x100 visible 1, looks iii.. iio.. ..... 
+first own
+raise inside 1
+inside over / inside got -
+inside over: inside at 5,5 150x100 visible 1, looks iii.. iio.. ..... 
+first inside
+map 2949155 45,55
+ancestor pane root top parent pane is child 1
+inside hidden / inside got show(0,0) 
+inside hidden: inside at 5,5 150x100 visible 0, looks ..... ..o.. ..... 
+inside shown / inside got show(1,0) paint(0,0,150,100) 
+pane destroyed / inside got destroy 
+inside alive 0

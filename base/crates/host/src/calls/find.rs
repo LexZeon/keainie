@@ -127,19 +127,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             HWND_MESSAGE => self.windows.message_windows(desktop),
             p if p as u32 == DESKTOP => self.windows.on_desktop(desktop),
-            p => match self.windows.full(p) {
-                Some(p) => self.windows.children(p),
+            p => match self.windows.full(p).or_else(|| self.windows.see(p, |w| w.hwnd)) {
+                // 别的进程摆在里头的也算（twenty/embedded.c 的 find any）
+                Some(p) => self.windows.family(p),
                 None => return Status(0),
             },
         };
         let start = match after {
             0 => 0,
-            child => match self.windows.full(child).and_then(|c| list.iter().position(|&h| h == c)) {
+            child => match self.windows.see(child, |w| w.hwnd).and_then(|c| list.iter().position(|&h| h == c)) {
                 Some(at) => at + 1,
                 None => return Status(0),
             },
         };
         let mut named_tray = false;
+        // 别的进程的窗口照名字比：没注册过的类在这边没有号
+        let mut class_name = Vec::new();
         let class = match a.get(2) {
             0 => None,
             at => {
@@ -149,10 +152,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 let buffer = u64::from_le_bytes(head[8..16].try_into().unwrap());
                 if buffer < 0x10000 {
+                    class_name = self.user_atoms.basic(buffer as u16).map_or(Vec::new(), |b| fold(&b.name));
                     Some(buffer as u16)
                 } else {
                     let Ok(name) = self.unicode_string(at) else { return Status(0) };
-                    named_tray = name.len() == tray::CLASS.len() && fold(&name) == fold(&units(tray::CLASS));
+                    class_name = fold(&name);
+                    named_tray = name.len() == tray::CLASS.len() && class_name == fold(&units(tray::CLASS));
                     // 这个进程没注册过的类：这边没有（没有哪个窗口的类是 0），别的进程里还要找
                     Some(self.user_atoms.find(&name).ok().filter(|_| !name.is_empty()).unwrap_or(0))
                 }
@@ -167,10 +172,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         let found = list[start.min(list.len())..].iter().copied().find(|&h| {
             // 类名不看版本（真 Windows 的 `Window/cv_find_*`）
-            self.windows.with(u64::from(h), |w| {
+            let here = self.windows.with(u64::from(h), |w| {
                 class.is_none_or(|c| c == w.class || c == self.classes.base(w.class))
                     && title.as_ref().is_none_or(|t| *t == fold(&w.text))
-            }) == Some(true)
+            });
+            here.unwrap_or_else(|| self.called_abroad(h, class.is_some().then_some(&class_name[..]), title.as_deref()))
         });
         // 这边没有的，别的进程里找（`find`、`find_message`）
         let everywhere = after == 0 && (parent == 0 || parent == HWND_MESSAGE || parent as u32 == DESKTOP);
@@ -744,7 +750,7 @@ fn units(text: &str) -> Vec<u16> {
 }
 
 /// 不分大小写比的样子（文档「FindWindowW」没说，真 Windows 的 `find_top` 的 case）
-fn fold(text: &[u16]) -> Vec<u16> {
+pub(super) fn fold(text: &[u16]) -> Vec<u16> {
     char::decode_utf16(text.iter().copied())
         .flat_map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER).to_lowercase())
         .flat_map(|c| {

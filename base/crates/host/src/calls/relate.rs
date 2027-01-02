@@ -63,12 +63,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if self.windows.with(parent, |w| w.has(x, y)) != Some(true) {
             return Status(0);
         }
-        let found = self.windows.children(full).into_iter().find(|&child| {
+        let found = self.windows.family(full).into_iter().find(|&child| {
             let hit = |w: &mut Held| {
                 let (x, y) = base_nt::metrics::point_in((x, y), scale, w.scale());
                 w.has(x, y) && !skip(w.style, w.ex_style, w.class)
             };
-            self.windows.with(u64::from(child), hit) == Some(true)
+            // 别的进程的只看牌：矩形、样式（twenty/embedded.c 的 at inside）。它的类没有号，不会是分组框
+            let card = || {
+                let card = self.windows.raw_card(child.into())?.viewed(scale);
+                let r = card.window;
+                let inside = x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+                Some(inside && !skip(card.style, card.ex_style, 0))
+            };
+            self.windows.with(u64::from(child), hit).or_else(card) == Some(true)
         });
         Status(found.unwrap_or(full))
     }

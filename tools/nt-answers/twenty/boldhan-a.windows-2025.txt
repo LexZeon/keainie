@@ -1,0 +1,27 @@
+Yu Gothic 600: same letters 1, same number of ideographs 1
+Yu Gothic 700: same letters 1, same number of ideographs 1
+Yu Gothic 900: same letters 1, same number of ideographs 1
+Yu Gothic UI 600: same letters 1, same number of ideographs 1
+Yu Gothic UI 700: same letters 1, same number of ideographs 1
+Yu Gothic UI 900: same letters 1, same number of ideographs 1
+MS Gothic 600: same letters 1, same number of ideographs 1
+MS Gothic 700: same letters 1, same number of ideographs 1
+MS Gothic 900: same letters 1, same number of ideographs 1
+Microsoft YaHei 600: same letters 1, same number of ideographs 1
+Microsoft YaHei 700: same letters 1, same number of ideographs 1
+Microsoft YaHei 900: same letters 1, same number of ideographs 1
+Microsoft JhengHei 600: same letters 1, same number of ideographs 1
+Microsoft JhengHei 700: same letters 1, same number of ideographs 1
+Microsoft JhengHei 900: same letters 1, same number of ideographs 1
+Malgun Gothic 600: same letters 1, same number of ideographs 1
+Malgun Gothic 700: same letters 1, same number of ideographs 1
+Malgun Gothic 900: same letters 1, same number of ideographs 1
+SimSun 600: same letters 1, same number of ideographs 1
+SimSun 700: same letters 1, same number of ideographs 1
+SimSun 900: same letters 1, same number of ideographs 1
+Segoe UI 600: same letters 1, same number of ideographs 1
+Segoe UI 700: same letters 1, same number of ideographs 1
+Segoe UI 900: same letters 1, same number of ideographs 1
+Arial 600: same letters 1, same number of ideographs 1
+Arial 700: same letters 1, same number of ideographs 1
+Arial 900: same letters 1, same number of ideographs 1

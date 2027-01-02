@@ -70,7 +70,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_PARAMETER);
             return Err(Status(0));
         }
-        Ok(self.placement(WindowPos {
+        let asked = WindowPos {
             hwnd: full.into(),
             after: a.get(start + 1),
             x: a.u32(start + 2) as i32,
@@ -78,7 +78,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             cx: a.u32(start + 4) as i32,
             cy: a.u32(start + 5) as i32,
             flags,
-        }))
+        };
+        Ok(if self.windows.full(full.into()).is_some() { self.placement(asked) } else { asked })
     }
 
     fn deferred(&self) -> std::sync::MutexGuard<'_, base_nt::window::Deferred> {
@@ -106,9 +107,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 标志 SetWindowPos 不收的 1004，只有 SetWindowPos 收的 87（`Window/out_bits`）
     pub(super) fn defer_window_pos(&self, a: &Arguments) -> Status {
         let handle = a.get(0) as u32;
-        let full = match self.real_window(a.get(1)) {
-            Ok(full) => full,
-            Err(status) => return status,
+        // 别的进程的也攒（twenty/embedded.c 的 deferred）：数原样留着，摆的时候由那边照程序的单位换
+        let away = self.windows.full(a.get(1)).is_none() && self.home_of(a.get(1) as u32).is_some();
+        let full = if away {
+            a.get(1) as u32
+        } else {
+            match self.real_window(a.get(1)) {
+                Ok(full) => full,
+                Err(status) => return status,
+            }
         };
         let pos = match self.position_args::<true>(full, a) {
             Ok(pos) => pos,
@@ -131,11 +138,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_DWP_HANDLE);
             return Status(0);
         };
-        let list: Vec<_> = list.into_iter().filter(|pos| self.windows.full(pos.hwnd).is_some()).collect();
-        let mut parents = list.iter().filter_map(|pos| self.windows.with(pos.hwnd, |w| w.parent));
+        let list: Vec<_> = list.into_iter().filter(|pos| self.windows.see(pos.hwnd, |_| ()).is_some()).collect();
+        let mut parents = list.iter().filter_map(|pos| self.windows.see(pos.hwnd, |w| w.parent));
         let first = parents.next();
         if parents.all(|parent| Some(parent) == first) {
-            self.place_all(&list);
+            let (here, away): (Vec<_>, Vec<_>) =
+                list.into_iter().partition(|pos| self.windows.full(pos.hwnd).is_some());
+            self.place_all(&here);
+            for p in away {
+                self.place_abroad(&p);
+            }
         }
         Status(1)
     }

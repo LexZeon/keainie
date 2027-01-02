@@ -491,9 +491,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if flags & PRF_CHILDREN == 0 {
             return 1;
         }
-        for child in self.windows.children(hwnd) {
+        for child in self.windows.family(hwnd) {
             let shown = |w: &Window| (w.style & WS_VISIBLE != 0).then_some(w.window);
-            let Some(at) = self.windows.with(u64::from(child), |w| shown(w)).flatten() else { continue };
+            let Some(at) = self.windows.with(u64::from(child), |w| shown(w)) else {
+                // 别的进程的照样收到，画布到那边用不了（twenty/embedded.c 的 printed）
+                if self.windows.see(child.into(), |w| w.style & WS_VISIBLE != 0) == Some(true) {
+                    let _ = self.family_message(child, WM_PRINT, hdc, flags | PRF_ERASEBKGND | PRF_NONCLIENT);
+                }
+                continue;
+            };
+            let Some(at) = at else { continue };
             let place = at.seen_from(window.left, window.top);
             self.with_origin(hdc, (place.left, place.top), Some(place), || {
                 let _ = self.send(child, WM_PRINT, hdc, flags | PRF_ERASEBKGND | PRF_NONCLIENT);

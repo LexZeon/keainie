@@ -16,6 +16,7 @@
 //! 还没做的：SendMessageCallback、
 //! 给没开窗口的进程的线程投递消息、问它（GetGUIThreadInfo 答没有这条线程）、前台窗口归别的进程时问得到它。
 
+use super::find::fold;
 use super::*;
 use crate::wine::*;
 use base_nt::duplicate::{Elsewhere, ReplyWait};
@@ -392,8 +393,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         match a.get(2) {
             0 if matches!(a.get(5), 1 | 2) && self.is_child(parent.into(), hwnd.into()) => {
                 self.windows.with(hwnd.into(), |w| {
-                    if w.parent == parent {
-                        return self.follow_parent(hwnd, w);
+                    // 挪的是更外面那层的，直接的父窗口已经跟着挪过、牌也换了：照它补，记着的那一份才对得上，
+                    // 下一回不会多挪（twenty/embedded.c 的 top moved 以后 pane moved）
+                    if self.follow_parent(hwnd, w) {
+                        return;
                     }
                     let (dx, dy) =
                         base_nt::metrics::point_in((a.u32(3) as i32, a.u32(4) as i32), a.u32(5) as i32, w.scale());
@@ -466,6 +469,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     #[inline(never)]
     fn forward_window_call(&self, process: u32, name: &str, a: &Arguments) -> Option<Status> {
         let hwnd = a.get(0);
+        // 里头还有再别的进程的（也可能是这边自己的）：只有这边两样都看得到，在这边找
+        if name == FIND && self.windows.has_guests(hwnd) {
+            return None;
+        }
+        // 输入连着的（一扇摆在另一扇里头）焦点给得过去，谁都能给（twenty/embfocus.c 的 outer focuses inside）
+        if name == "NtUserSetFocus" && self.joined_to(hwnd as u32) {
+            return Some(Status(self.focus(hwnd as u32)));
+        }
         let values = |kinds: &[Kind]| (0..kinds.len()).map(|which| a.get(which)).collect::<Vec<_>>();
         let outcome = match way(name, a)? {
             Way::Ask(kinds) => self.ask_abroad(process, name, kinds, &values(kinds)),
@@ -753,6 +764,42 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let found =
             |process: u32| elsewhere.run_in(process, FIND, &parcel, ReplyWait::Quick).ok().map(|found| found.status.0);
         elsewhere.with_windows().into_iter().filter_map(found).find(|&hwnd| hwnd != 0).unwrap_or(0)
+    }
+
+    /// 摆别的进程的一扇窗口，数是程序给的原样：等它摆完
+    pub(super) fn place_abroad(&self, p: &base_nt::window::WindowPos) {
+        let Some(process) = self.home_of(p.hwnd as u32) else { return };
+        // 换成那边的单位，和直接叫 SetWindowPos 的一样（[`Calls::on_anothers_window`]）
+        let (from, to) = (self.caller_scale(), self.recipient_scale(p.hwnd));
+        let number = |v: i32| base_nt::metrics::in_scale(v, from, to) as i64 as u64;
+        let values = [p.hwnd, p.after, number(p.x), number(p.y), number(p.cx), number(p.cy), p.flags.into()];
+        let _ = self.do_abroad(process, "NtUserSetWindowPos", &[Kind::Value; 7], &values, None);
+    }
+
+    /// 别的进程的窗口 `hwnd` 是不是这个类、这个标题（都折过大小写，没给的不看）：FindWindowEx 在一扇窗口里头找的时候用
+    /// （twenty/embedded.c 的 find by class、by title）
+    pub(super) fn called_abroad(&self, hwnd: u32, class: Option<&[u16]>, title: Option<&[u16]>) -> bool {
+        let Some(process) = self.home_of(hwnd) else { return false };
+        // 类名最多 256 个字（文档「WNDCLASSEXW」）
+        let same_class = |wanted: &[u16]| {
+            let mut text = [0u16; 260];
+            let mut name = [u64::from((text.len() * 2) as u16) << 16, text.as_mut_ptr() as u64];
+            let values = [hwnd.into(), 0, name.as_mut_ptr() as u64];
+            let kinds = [Kind::Value, Kind::Value, Kind::Name];
+            let answer = self.ask_abroad(process, "NtUserGetClassName", &kinds, &values);
+            let got = answer.map_or(0, |answer| answer.status.0 as usize);
+            text.get(..got).is_some_and(|text| fold(text) == wanted)
+        };
+        let same_title = |wanted: &[u16]| {
+            // 多备一格放末尾的 0，再多一格看得出更长的
+            let mut text = vec![0u16; wanted.len() + 2];
+            let values = [hwnd.into(), text.as_mut_ptr() as u64, text.len() as u64];
+            let kinds = [Kind::Value, Kind::OutUnits(2), Kind::Value];
+            let answer = self.ask_abroad(process, "NtUserInternalGetWindowText", &kinds, &values);
+            let got = answer.map_or(0, |answer| answer.status.0 as usize);
+            text.get(..got).is_some_and(|text| fold(text) == wanted)
+        };
+        class.is_none_or(same_class) && title.is_none_or(same_title)
     }
 
     /// 给别的进程的线程投递消息（文档「PostThreadMessageW」）：按线程号找，不要求开过窗口。

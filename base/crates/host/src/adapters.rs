@@ -6,6 +6,7 @@
 //! sys/proc_info.h）读进程的套接字。结构里哪个偏移放什么是拿公开的头文件编出来的。都不发包、不要权限。
 
 use crate::engine::{self, next_number, Watched};
+use crate::parked::Parked;
 use crate::request::Request;
 use base_nt::adapters::{
     rows, Card, CardKind, Connection, Endpoint, Local, Machine, Neighbour, Row, Table, Traffic, Way,
@@ -409,6 +410,8 @@ struct State {
 pub struct Changes {
     id: u64,
     state: Mutex<State>,
+    /// 发出去等着回音的（[`crate::echo`]）
+    pub echoes: Arc<Parked>,
 }
 
 /// 那张表现在的样子。收发了多少一直在变，不算
@@ -420,7 +423,7 @@ fn look(table: Table) -> Vec<Row> {
 
 impl Changes {
     pub fn new() -> Arc<Changes> {
-        Arc::new(Changes { id: next_number(), state: Mutex::default() })
+        Arc::new(Changes { id: next_number(), state: Mutex::default(), echoes: Arc::default() })
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -461,12 +464,12 @@ impl Changes {
 
     /// 撤掉（文档「CancelIPChangeNotify」，Adapters/notify_cancel）：答撤了几个
     pub fn cancel(&self, wanted: impl Fn(&Request) -> bool) -> usize {
-        self.end(|waiting| wanted(&waiting.request), base_nt::socket::status::CANCELLED)
+        self.echoes.cancel(&wanted) + self.end(|waiting| wanted(&waiting.request), base_nt::socket::status::CANCELLED)
     }
 
     /// 最后一个句柄关了
     pub fn close(&self) {
-        self.end(|_| true, base_nt::socket::status::CANCELLED);
+        self.cancel(|_| true);
     }
 
     fn end(&self, which: impl FnMut(&Waiting) -> bool, status: Status) -> usize {

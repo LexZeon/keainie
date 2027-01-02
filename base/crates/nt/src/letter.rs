@@ -71,6 +71,8 @@ pub enum Act {
     Parent(u32),
     /// 真 Windows farchild 的 drop/main：孩子摘回桌面，父线程接回焦点。
     TakeFocus(u32),
+    /// 里头那扇在别的进程、输入连着：它被点了、要焦点，先把外面这扇激活（WM_ACTIVATE 的 wParam、是不是 SetFocus 引起的）
+    Front(u32, bool),
     /// 父窗口已经从这个换好了（藏着的窗口），剩下的摆一下、发消息
     Parented(u32),
     /// DestroyWindow：主人销毁时连带关弹窗，父窗口销毁时分两遍收孩子（ADR 0355）。

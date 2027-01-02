@@ -209,6 +209,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Act::Show(_) => 0,
             Act::Style(ex, _) => [style, ex_style][usize::from(*ex)],
             Act::Parent(_) if seen => return None,
+            Act::Front(..) => return None,
             Act::Parent(_) if parent == 0 => DESKTOP,
             Act::Parent(_) => parent,
         };
@@ -269,6 +270,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.take_back_focus(hwnd, *child);
                 0
             }
+            Act::Front(how, by_set_focus) => u32::from(self.set_foreground_how(hwnd, *how, *by_set_focus)),
             Act::Parented(old) => {
                 self.move_in(hwnd, *old, asker);
                 0

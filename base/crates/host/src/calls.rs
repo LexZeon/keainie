@@ -81,6 +81,12 @@ impl Arguments {
 /// 程序给自己起的名字最多几个字，连结尾的 0（文档「Application User Model IDs」：不超过 128 个字）
 const APP_ID_MOST: usize = 128;
 
+/// 从消息里的时刻 `time` 到现在 `now` 过了几毫秒。别的进程发来的，那边的钟可能比这边快一格：算刚刚，不是绕了一整圈
+/// （twenty/embfocus.c 的 clicked inside from second，机器忙时）
+fn since(now: u64, time: u32) -> u64 {
+    u64::try_from((now as u32).wrapping_sub(time) as i32).unwrap_or(0)
+}
+
 /// 两个 16 位拼成一个 lParam，低的在前（文档「MAKELPARAM」）；负数取它的低 16 位
 fn low_high(low: i32, high: i32) -> u64 {
     u64::from(low as u16) | u64::from(high as u16) << 16
@@ -6870,6 +6876,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn key_home(&self) -> (u32, Option<u32>) {
         let Some((foreground, thread, home)) = self.front_window() else { return (0, None) };
         let focus = if home.is_none() { self.input.of(thread).focus } else { 0 };
+        if self.has_family() {
+            // 焦点在摆进来的、别的进程的那扇里：交到那边；前台在那边、焦点在摆进去的这扇里：就是这边的
+            // （twenty/embfocus.c 的 key J 到 key O）
+            if home.is_none() && !self.is_there(focus) && focus != 0 {
+                return (focus, self.home_of(focus));
+            }
+            if let Some(focus) = home.and_then(|_| self.focus_inside(thread)) {
+                return (focus, None);
+            }
+        }
         (if focus != 0 { focus } else { foreground }, home)
     }
 
@@ -7212,8 +7228,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let answer = self.send(hwnd, WM_MOUSEACTIVATE, u64::from(top), code).unwrap_or(MA_ACTIVATE);
                 // 按下以后前台又换给了别的进程，这条线程迟迟没来取的，不再抢回来（two/fore.c 的 `key9`）
                 let now = Self::now();
-                let late = self.home_of(front).is_some()
-                    && self.input.desk().front_for(now) < u64::from((now as u32).wrapping_sub(m.time));
+                let late = self.home_of(front).is_some() && self.input.desk().front_for(now) < since(now, m.time);
                 if top != front && !late && !matches!(answer, MA_NOACTIVATE | MA_NOACTIVATEANDEAT) {
                     self.set_foreground_how(top, WA_CLICKACTIVE, false);
                     self.mouse_move_here(Came::made_up());
@@ -7954,8 +7969,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             0x50 if lparam != 0 => i64::from(self.switch_layout(lparam, 0, full) != 0),
             0x51 if lparam != 0 => {
-                for child in self.windows.children(full) {
-                    self.send(child, message, wparam, lparam);
+                for child in self.windows.family(full) {
+                    self.family_message(child, message, wparam, lparam);
                 }
                 1
             }
@@ -9333,6 +9348,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `thread` 激活自己的窗口到不了前台：前台不在它这边，到前台来的那一回也用掉了
     fn held_back(&self, thread: u64) -> bool {
         match self.front_window() {
+            // 输入连着的算一边（twenty/embfocus.c 的 inside focused itself from second）
+            Some((_, front, Some(_))) if self.joined_threads(thread, front) => false,
             Some((_, _, Some(_))) => !self.input.may_return() || self.front_locked(),
             _ => !self.in_front(thread) && !self.input.may_come_front(thread),
         }
@@ -10961,6 +10978,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if how == base_nt::window::WA_CLICKACTIVE {
             self.input.desk().unlock();
         }
+        if let Some(done) = self.front_joined(hwnd, how, by_set_focus) {
+            return done;
+        }
         let from = self.move_front(hwnd, target);
         if !self.input.linked(target, me) {
             self.push_front_event(hwnd, target, Event::Activate { hwnd, from });
@@ -11315,18 +11335,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
         }
         // 激活到一半它没了（`Window/seam_killed_focus`）、它的窗口过程又激活了别人（`Activating/setfocus_8`）
-        if self.windows.full(u64::from(hwnd)).is_none() || self.input.of(me).active != top {
+        if self.windows.see(u64::from(hwnd), |_| ()).is_none() || self.input.of(me).active != top {
             self.set_last_error(base_nt::class::ERROR_INVALID_PARAMETER);
             return 0;
         }
         self.change_focus(hwnd)
     }
 
+    /// 样式、父窗口；别的进程的看牌
+    fn style_and_parent(&self, hwnd: u32) -> Option<(u32, u32)> {
+        let here = self.windows.with(u64::from(hwnd), |w| (w.style, w.parent));
+        here.or_else(|| self.windows.see(u64::from(hwnd), |w| (w.style, w.parent)))
+    }
+
     /// 焦点给 `hwnd` 要先激活谁：换进别的窗口里的弹窗是它自己（真 Windows 2025 的 `Window/out_popup_in_active`），只有子窗口（WS_CHILD）往上找
     fn focus_top(&self, hwnd: u32) -> u32 {
         let mut top = hwnd;
         while let Some((true, up)) =
-            self.windows.with(u64::from(top), |w| (w.style & base_nt::window::WS_CHILD != 0, w.parent))
+            self.style_and_parent(top).map(|(style, up)| (style & base_nt::window::WS_CHILD != 0, up))
         {
             if up == 0 {
                 break;
@@ -11341,7 +11367,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn takes_focus(&self, hwnd: u32) -> bool {
         use base_nt::window::{WS_CHILD, WS_DISABLED, WS_MINIMIZE};
         let mut at = hwnd;
-        while let Some((style, up)) = self.windows.with(u64::from(at), |w| (w.style, w.parent)) {
+        while let Some((style, up)) = self.style_and_parent(at) {
             if style & (WS_DISABLED | WS_MINIMIZE) != 0 {
                 return false;
             }
@@ -11381,14 +11407,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 没有焦点了的也报，窗口是 0（真 Windows 2025 的 `Events/top` 的 off），在原来的收到以前（`Again/focus_none_*`）
             report();
         }
-        if alive(old) {
-            let _ = self.send(old, WM_KILLFOCUS, u64::from(hwnd), 0);
-        } else if old != 0 && self.has_family() {
-            self.family_message(old, WM_KILLFOCUS, hwnd.into(), 0);
-        }
-        if alive(old) {
-            let _ = self.send(old, WM_IME_SETCONTEXT, 0, ISC_SHOWUIALL);
-        }
+        // 里头那扇在别的进程的照样收到（twenty/embfocus.c）
+        let tell = |to: u32, message: u32, wparam: u64, lparam: u64| {
+            if alive(to) {
+                let _ = self.send(to, message, wparam, lparam);
+            } else if to != 0 && self.has_family() {
+                let _ = self.family_message(to, message, wparam, lparam);
+            }
+        };
+        tell(old, WM_KILLFOCUS, hwnd.into(), 0);
+        tell(old, WM_IME_SETCONTEXT, 0, ISC_SHOWUIALL);
         // 答原来的，它在这中间没了的答 0（`Again/edit_focus_moves`）
         let before = || {
             if alive(old) || old != 0 && self.has_family() && self.windows.raw_card(old.into()).is_some() {
@@ -11400,24 +11428,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if self.input.of(Self::thread_id()).focus != hwnd {
             return before();
         }
-        if alive(hwnd) {
-            let _ = self.send(hwnd, WM_IME_SETCONTEXT, 1, ISC_SHOWUIALL);
-        }
+        tell(hwnd, WM_IME_SETCONTEXT, 1, ISC_SHOWUIALL);
         if old != hwnd {
-            if alive(old) {
-                let _ = self.send(old, WM_IME_NOTIFY, IMN_CLOSESTATUSWINDOW, 0);
-            }
-            if alive(hwnd) {
-                let _ = self.send(hwnd, WM_IME_NOTIFY, IMN_OPENSTATUSWINDOW, 0);
-            }
+            tell(old, WM_IME_NOTIFY, IMN_CLOSESTATUSWINDOW, 0);
+            tell(hwnd, WM_IME_NOTIFY, IMN_OPENSTATUSWINDOW, 0);
         }
         if old != hwnd && hwnd != 0 {
             // 原来的 WM_KILLFOCUS 里做的事在前，新的 WM_SETFOCUS 里做的在后（`Events/edit`）
             report();
         }
-        if alive(hwnd) {
-            let _ = self.send(hwnd, WM_SETFOCUS, u64::from(old), 0);
-        }
+        tell(hwnd, WM_SETFOCUS, old.into(), 0);
         if self.input.of(Self::thread_id()).focus == hwnd {
             self.edit_focus(hwnd);
         }
@@ -11485,8 +11505,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(old)
     }
 
-    /// `NtUserSetForegroundWindow(窗口)`（文档「SetForegroundWindow」，ADR 0273）：子窗口换成它的顶层窗口；窗口是 0、不在答 FALSE、
-    /// 错误码 1400（真 Windows 的 `Window/foreground_null`、`foreground_bad`）；已经是前台的答 TRUE、什么也不发。
+    /// `NtUserSetForegroundWindow(窗口)`（文档「SetForegroundWindow」，ADR 0273）：子窗口（WS_CHILD）当不成前台，答 FALSE、
+    /// 错误码不动；换进别人里头的弹窗是它自己到前台（twenty/fgchild.c）。窗口是 0、不在答 FALSE、错误码 1400（真 Windows 的 `Window/foreground_null`、`foreground_bad`）；已经是前台的答 TRUE、什么也不发。
     /// 别的进程的窗口也行（two/fore.c 的 `give`）。前台锁（后台的程序不许抢前台）两边都有：Windows 的规矩见 [`Calls::may_take_front`]，
     /// Mac 那一边程序不在前台时只请 Mac 让出来、不硬抢（[`crate::cocoa::Window::bring_forward`]）
     fn set_foreground_call(&self, a: &Arguments) -> Status {
@@ -11501,10 +11521,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if a.get(0) as u32 == base_nt::window::SHELL && self.windows.card(a.get(0)).is_some() {
             return self.front_to_shell();
         }
-        let Some((top, abroad)) = self.windows.root(a.get(0)).and_then(there) else {
+        let Some((top, abroad)) = self.windows.see(a.get(0), |w| w.hwnd).and_then(there) else {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
+        if self.focus_top(top) != top {
+            return Status(0);
+        }
         // 别的进程的窗口已经在前台的，许不许都答 TRUE、什么也不动（`deaf`、`theirs`）
         if abroad && self.input.foreground() == top {
             return Status(1);
@@ -13789,6 +13812,13 @@ pub(crate) fn quiet_standing() -> base_nt::session::Standing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 两个进程的钟差一格、毫秒数满 32 位绕回去，都不算晚到
+    #[test]
+    fn a_click_is_not_late_because_clocks_differ() {
+        assert_eq!((since(1000, 1000), since(1016, 1000), since(1000, 1016)), (0, 16, 0));
+        assert_eq!((since(0x1_0000_0005, 0xffff_fff5), since(0x2_0000_0000, 0xffff_ffff)), (16, 1));
+    }
 
     /// 真机 edit/breakclass 的 regA infoA makeW 和 regW infoW makeA：
     /// 过程版本由登记决定，断词与文字句柄看建窗版本。换过程不能改掉建窗记录。

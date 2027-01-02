@@ -118,6 +118,8 @@ pub trait Pages {
     fn unshare(&self, at: u64, size: u64, access: Access) -> bool;
     /// 这几页里改过的写回 `source`，写完再返回（`NtFlushVirtualMemory`）。没有要写回的（共享内存）什么都不做
     fn flush(&self, at: u64, size: u64, source: &Self::Source);
+    /// `at` 所在的那一页现在能写也能执行：原样写一个字节，只为让 Mac 知道这一页的代码变过（[`Space::code_changed`]）
+    fn touch(&self, at: u64);
 }
 
 /// 一块内存是怎么来的（文档「MEMORY_BASIC_INFORMATION」的 Type）。
@@ -1666,6 +1668,67 @@ impl<P: Pages> Space<P> {
         Ok((range, old))
     }
 
+    /// `at` 起 `size` 字节的代码变过（`FlushInstructionCache`；`at` 是 0 就是全部）：以后执行的要是新的。
+    ///
+    /// x86 的处理器自己看得见改过的指令，Rosetta 也守这条规矩，靠的是拦住写那一页。同一份内存映射了两份、从能写的那份改、
+    /// 在能跑的那份执行的（即时编译的语言和模拟器为了不让一页又能写又能跑，常这么做），写的不是那一页，它不知道：存着的
+    /// 翻译照跑旧的，改 2000 次错 1999 次。所以在能跑的那份上动一下：只能跑的临时加上「能写」再收回去，一直都能跑，正在
+    /// 里头的线程不受打扰；本来就能写的原样写一个字节。只有映射来的才会有两份，别的不用管
+    pub fn code_changed(&self, at: u64, size: u64) {
+        let regions = self.lock();
+        let all = at == 0;
+        let asked =
+            if all { 0..HIGHEST } else { down(at, PAGE)..up(at.saturating_add(size.max(1)).min(HIGHEST), PAGE) };
+        let first = region_at(&regions, asked.start).map_or(asked.start, |(start, _)| start);
+        for (start, region) in regions.range(first..asked.end) {
+            let Some(view) = region.view.as_ref().filter(|_| region.kind == Kind::Mapped) else { continue };
+            let part = asked.start.max(*start)..asked.end.min(region.end);
+            if all || Access::of(region.protect_at(part.start)).execute {
+                self.code_changed_in(&regions, part);
+                continue;
+            }
+            // 给的是改的那份：同一段内容映射在别处、能跑的那几份
+            let from = view.offset + (part.start - start);
+            let wanted = from..from + (part.end - part.start);
+            for (start, other) in regions.iter() {
+                let Some(twin) = other.view.as_ref().filter(|v| Arc::ptr_eq(&v.section, &view.section)) else {
+                    continue;
+                };
+                let here = twin.offset..twin.offset + (other.end - start);
+                let (from, to) = (wanted.start.max(here.start), wanted.end.min(here.end));
+                if from < to {
+                    self.code_changed_in(&regions, start + (from - here.start)..start + (to - here.start));
+                }
+            }
+        }
+    }
+
+    /// [`Space::code_changed`] 的一段：`part` 里能执行的页各动一下
+    fn code_changed_in(&self, regions: &Regions<P::Source>, part: Range<u64>) {
+        let mac = self.pages.page_size();
+        // 一个 Mac 页里有几个 Windows 页的，和 [`Space::change`] 一样照最宽的算；做得了同样的事的挨着的一起动
+        let access = |page: u64| {
+            let inside = (page..page + mac).step_by(PAGE as usize);
+            let each = inside.filter_map(|p| region_at(regions, p).map(|(_, r)| Access::of(r.protect_at(p))));
+            each.fold(Access::default(), Access::or)
+        };
+        let mut runs: Vec<(Range<u64>, Access)> = Vec::new();
+        for page in (down(part.start, mac)..part.end).step_by(mac as usize) {
+            let now = access(page);
+            match runs.last_mut() {
+                Some((run, same)) if *same == now => run.end = page + mac,
+                _ => runs.push((page..page + mac, now)),
+            }
+        }
+        for (run, now) in runs.into_iter().filter(|(_, now)| now.execute) {
+            if now.write {
+                (run.start..run.end).step_by(PAGE as usize).for_each(|page| self.pages.touch(page));
+            } else if self.pages.allow(run.start, run.end - run.start, Access { write: true, ..now }) {
+                self.pages.allow(run.start, run.end - run.start, now);
+            }
+        }
+    }
+
     /// 整张表里的内存都还给 Mac，表就不能再用了。只给分出去的 Mac 进程叫：它不跑程序，可是父进程走了以后，
     /// 分出去时共着的内存算在它头上，程序占过几 GB 就一直占着几 GB。表正锁着的（锁它的线程没跟过来）不动
     pub fn abandon(&self) {
@@ -2264,6 +2327,10 @@ mod tests {
         refuse_views: Cell<bool>,
         /// 写回过的几段
         flushed: RefCell<Vec<(u64, u64)>>,
+        /// 原样写过一个字节的页（[`Pages::touch`]）
+        touched: RefCell<Vec<u64>>,
+        /// 每一回 [`Pages::allow`]
+        allowed: RefCell<Vec<(u64, u64, Access)>>,
         /// 每一页是第几次映射来的；没有的是一开始就占着的
         mapped: RefCell<BTreeMap<u64, u64>>,
         times: Cell<u64>,
@@ -2388,6 +2455,7 @@ mod tests {
         fn allow(&self, at: u64, size: u64, access: Access) -> bool {
             let Some(left) = self.left.get().checked_sub(1) else { return false };
             self.left.set(left);
+            self.allowed.borrow_mut().push((at, size, access));
             for page in self.each(at, size) {
                 assert!(self.own.contains(&page) || self.pages.borrow().contains_key(&page), "没占就用 {page:#x}");
                 self.pages.borrow_mut().insert(page, access);
@@ -2421,6 +2489,10 @@ mod tests {
             let pages = (0..size).step_by(PAGE as usize).map(|page| (at + page, (source.clone(), offset + page)));
             self.shared.borrow_mut().extend(pages);
             Some(at)
+        }
+        fn touch(&self, at: u64) {
+            assert!(self.pages.borrow()[&down(at, self.page)] == Access { read: true, write: true, execute: true });
+            self.touched.borrow_mut().push(at);
         }
         fn unshare(&self, at: u64, size: u64, access: Access) -> bool {
             if self.left.get() == 0 {
@@ -2461,6 +2533,8 @@ mod tests {
             mac: RefCell::default(),
             refuse_views: Cell::new(false),
             flushed: RefCell::default(),
+            touched: RefCell::default(),
+            allowed: RefCell::default(),
             mapped: RefCell::default(),
             times: Cell::new(0),
         })
@@ -3349,6 +3423,45 @@ mod tests {
         let top = s.map_view(&shared, MapView { top_down: true, ..low }).unwrap().0;
         assert_eq!((top.start, s.read(top.start)), (0xe_0000 + 0x1_0000, Some(8)));
         assert_eq!(s.allocate(0x1_0000, 0, 1, BOTH, PAGE_READWRITE).map(|r| s.read(r.start)), Ok(Some(0)));
+    }
+
+    /// 说代码变过（[`Space::code_changed`]）：只动映射来的、能跑的那几页，只能跑的加上「能写」再收回，能写能跑的写一下；
+    /// 私有的、只能读写的、问到别处的都不动；0 是全部
+    #[test]
+    fn changed_code_is_noticed_where_it_runs() {
+        let (rx, rwx) =
+            (Access { read: true, write: false, execute: true }, Access { read: true, write: true, execute: true });
+        for mac in [0x1000, 0x4000] {
+            let (s, shared) = (space(mac), section(0x1_0000, PAGE_EXECUTE_READWRITE, false));
+            let w = view(&shared, &s, 0, 0, PAGE_READWRITE).start;
+            let x = view(&shared, &s, 0, 0, PAGE_EXECUTE_READ).start;
+            let both = view(&shared, &s, 0, 0, PAGE_EXECUTE_READWRITE).start;
+            let own = s.allocate(0, 0, 0x4000, BOTH, PAGE_EXECUTE_READ).unwrap().start;
+            let done = |at, size| {
+                s.pages.allowed.take();
+                s.code_changed(at, size);
+                (s.pages.allowed.take(), s.pages.touched.take())
+            };
+            // 跨两页的
+            assert_eq!(done(x + 0x3ffd, 6), {
+                let (at, size) = if mac == PAGE { (x + 0x3000, 0x2000) } else { (x, 0x8000) };
+                (vec![(at, size, rwx), (at, size, rx)], vec![])
+            });
+            let pages = |from: u64, to: u64| (from..to).step_by(0x1000).collect::<Vec<_>>();
+            let end = if mac == PAGE { 0x1000 } else { 0x4000 };
+            assert_eq!(done(both + 0x10, 0), (vec![], pages(both, both + end)));
+            // 给的是改的那份：能跑的两份都动
+            assert_eq!(done(w + 0x10, 4), {
+                let page = (x, mac);
+                (vec![(page.0, page.1, rwx), (page.0, page.1, rx)], pages(both, both + end))
+            });
+            for (at, size) in [(own, 0x100), (0x7000_0000, 0x100), (x + 0x1_0000, 0x100)] {
+                assert_eq!(done(at, size).0, [], "{at:#x}");
+            }
+            let all = done(0, 0);
+            assert_eq!(all, (vec![(x, 0x1_0000, rwx), (x, 0x1_0000, rx)], pages(both, both + 0x1_0000)));
+            s.consistent();
+        }
     }
 
     /// 刷新（答案 flush_*，2022、2025 不一样的照 2025）：从地址所在的页刷到 `at + size` 所在的页的末尾，大小是 0 就到视图末尾；

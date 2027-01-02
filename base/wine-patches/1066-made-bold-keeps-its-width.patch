@@ -1,0 +1,95 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus: 现做的粗体不再多拉宽两成，每个字体族什么样子都答有
+
+- 没有粗体文件的字体，粗体是从常规体现做的，每个字宽一点。以前先量出这个宽，再拿它去要一份「这么宽的字体」，
+  又宽一回，小字上多出两成：.NET 程序里的粗体标题挤在一起、伸出框外。现在只有画面真的横竖拉得不一样时才要指定的宽，
+  指定时用的是常规体的宽。
+- FontFamily.IsStyleAvailable：没有那种样子的文件，也能从有的那份现做，一律答有。
+
+答案来自真 Windows（tools/nt-answers/twenty/synbold.cpp，2022、2025 两份一样）。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/font.c
++++ b/dlls/gdiplus/font.c
+@@ -910,41 +910,19 @@
+     TRACE("%s => %u\n", debugstr_w(family->FamilyName), *LineSpacing);
+ 
+     return Ok;
+-}
+-
+-static INT CALLBACK font_has_style_proc(const LOGFONTW *elf,
+-                            const TEXTMETRICW *ntm, DWORD type, LPARAM lParam)
+-{
+-    INT fontstyle = FontStyleRegular;
+-
+-    if (!ntm) return 1;
+-
+-    if (ntm->tmWeight >= FW_BOLD) fontstyle |= FontStyleBold;
+-    if (ntm->tmItalic) fontstyle |= FontStyleItalic;
+-    if (ntm->tmUnderlined) fontstyle |= FontStyleUnderline;
+-    if (ntm->tmStruckOut) fontstyle |= FontStyleStrikeout;
+-
+-    return (INT)lParam != fontstyle;
+ }
+ 
+ GpStatus WINGDIPAPI GdipIsStyleAvailable(GDIPCONST GpFontFamily* family,
+         INT style, BOOL* IsStyleAvailable)
+ {
+-    HDC hdc;
+-
+     TRACE("%p %d %p\n", family, style, IsStyleAvailable);
+ 
+     if (!(family && IsStyleAvailable))
+         return InvalidParameter;
+ 
+-    *IsStyleAvailable = FALSE;
+-
+-    hdc = CreateCompatibleDC(0);
+-
+-    if(!EnumFontFamiliesW(hdc, family->FamilyName, font_has_style_proc, (LPARAM)style))
+-        *IsStyleAvailable = TRUE;
+-
+-    DeleteDC(hdc);
++    /* what a family has no file for is made from the one it has: every look is there
++     * (twenty/synbold.cpp, style) */
++    *IsStyleAvailable = TRUE;
+ 
+     return Ok;
+ }
+--- a/dlls/gdiplus/graphics.c
++++ b/dlls/gdiplus/graphics.c
+@@ -2796,7 +2796,32 @@
+     SelectObject(hdc, unscaled_font);
+     GetTextMetricsW(hdc, &textmet);
+ 
+-    lfw.lfWidth = gdip_round(textmet.tmAveCharWidth * rel_width / rel_height);
++    /* A width of its own only when the text is stretched.  A bold made from a regular face
++     * says an average one wider than what has to be asked for: asking for it again widens it
++     * by a fifth at small sizes (twenty/synbold.cpp, width). */
++    if (fabs(rel_width / rel_height - 1.0) > 0.005)
++    {
++        int average = textmet.tmAveCharWidth;
++        LOGFONTW plain = lfw;
++        HFONT regular;
++
++        if (lfw.lfWeight > FW_MEDIUM)
++        {
++            TEXTMETRICW other;
++            WCHAR face[LF_FACESIZE], regular_face[LF_FACESIZE];
++
++            plain.lfWeight = FW_NORMAL;
++            regular = CreateFontIndirectW(&plain);
++            GetTextFaceW(hdc, ARRAY_SIZE(face), face);
++            SelectObject(hdc, regular);
++            if (GetTextMetricsW(hdc, &other) && GetTextFaceW(hdc, ARRAY_SIZE(regular_face), regular_face) &&
++                !wcsicmp(face, regular_face) && other.tmAveCharWidth == average - 1 && other.tmMaxCharWidth == textmet.tmMaxCharWidth - 1)
++                average = other.tmAveCharWidth;
++            SelectObject(hdc, unscaled_font);
++            DeleteObject(regular);
++        }
++        lfw.lfWidth = gdip_round(average * rel_width / rel_height);
++    }
+     lfw.lfEscapement = lfw.lfOrientation = gdip_round((angle / M_PI) * 1800.0);
+ 
+     *hfont = CreateFontIndirectW(&lfw);

@@ -111,4 +111,7 @@ impl crate::space::Pages for NoPages {
     fn flush(&self, _: u64, _: u64, _: &Block) {
         match *self {}
     }
+    fn touch(&self, _: u64) {
+        match *self {}
+    }
 }

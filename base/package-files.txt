@@ -36,7 +36,7 @@ d3d12.so
 msauddecmft.so msmpeg2vdec.so
 
 [lib/wine/x86_64-unix 同名系统模块调用 Mac 的一半，包括选装组件的接口]
-avicap32.so bcrypt.so crypt32.so ctapi32.so dnsapi.so dwrite.so kerberos.so localspl.so mountmgr.so msv1_0.so
+avicap32.so bcrypt.so crypt32.so ctapi32.so dnsapi.so dwrite.so kerberos.so localspl.so mountmgr.so
 netapi32.so nsiproxy.so odbc32.so opengl32.so qcap.so secur32.so winebth.so winebus.so winecoreaudio.so
 winedmo.so winegstreamer.so wineps.so winevulkan.so winspool.so ws2_32.so
 

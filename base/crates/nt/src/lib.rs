@@ -34,6 +34,7 @@ pub mod dos;
 pub mod dotnet;
 pub mod duplicate;
 pub mod dxgk;
+pub mod echo;
 pub mod electric;
 pub mod exception;
 pub mod file;

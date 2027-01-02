@@ -56,6 +56,10 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 return changes.wait(table, self.request(file, a)?);
             }
+            base_nt::echo::ECHO => {
+                let echo = base_nt::echo::Echo::read(&input)?;
+                return crate::echo::send(&changes.echoes, echo, self.request(file, a)?, (output, room));
+            }
             _ => {
                 self.not_done("NtDeviceIoControlFile", code, Some("网卡那个设备的控制码"));
                 return Err(Status::NOT_SUPPORTED);

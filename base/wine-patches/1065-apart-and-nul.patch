@@ -1,0 +1,69 @@
+From: Keainie contributors
+Subject: [PATCH] msvcrt, kernelbase: 脱离开的程序不带三个标准文件，空设备上写控制台字照真机答
+
+- msvcrt：_spawn 一类用 _P_DETACH 开的程序，0、1、2 号文件一个也不交给它；以前照样交过去，它一写就写到开它的那个程序的
+  窗口里（tools/nt-answers/twenty/detach.c）。
+- kernelbase：标准输出接在 NUL、管道上时，WriteConsole 答 ERROR_INVALID_FUNCTION，问模式等仍答无效句柄
+  （twenty/nulcon.c）。
+
+答案来自真 Windows，2022、2025 和 32 位三份一样。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/kernelbase/console.c
++++ b/dlls/kernelbase/console.c
+@@ -109,8 +109,9 @@
+     case STATUS_INVALID_PARAMETER:
+         break;
+     default:
+-        /* conkeys 的 both/32：读输入记录要答 ERROR_INVALID_FUNCTION，问模式等仍答无效句柄。 */
+-        if (code == IOCTL_CONDRV_READ_INPUT && status == STATUS_INVALID_DEVICE_REQUEST) break;
++        /* conkeys 的 both/32、twenty/nulcon.c：读输入记录、写字要答 ERROR_INVALID_FUNCTION，问模式等仍答无效句柄。 */
++        if (status == STATUS_INVALID_DEVICE_REQUEST && (code == IOCTL_CONDRV_READ_INPUT ||
++                code == IOCTL_CONDRV_WRITE_CONSOLE || code == IOCTL_CONDRV_WRITE_FILE)) break;
+         status = STATUS_INVALID_HANDLE;
+         break;
+     }
+--- a/dlls/msvcrt/file.c
++++ b/dlls/msvcrt/file.c
+@@ -672,7 +672,7 @@
+  *      04      char    file flags (wxflag): repeated for each fd
+  *      4+NBFD  HANDLE  file handle: repeated for each fd
+  */
+-BOOL msvcrt_create_io_inherit_block(WORD *size, BYTE **block)
++BOOL msvcrt_create_io_inherit_block(WORD *size, BYTE **block, BOOL detached)
+ {
+   int         fd, last_fd;
+   char*       wxflag_ptr;
+@@ -699,7 +699,8 @@
+   {
+     /* to be inherited, we need it to be open, and that DONTINHERIT isn't set */
+     fdinfo = get_ioinfo_nolock(fd);
+-    if ((fdinfo->wxflag & (WX_OPEN | WX_DONTINHERIT)) == WX_OPEN)
++    /* a program started apart gets none of the three standard ones (twenty/detach.c) */
++    if ((fdinfo->wxflag & (WX_OPEN | WX_DONTINHERIT)) == WX_OPEN && !(detached && fd <= STDERR_FILENO))
+     {
+       *wxflag_ptr = fdinfo->wxflag;
+       *handle_ptr = fdinfo->handle;
+--- a/dlls/msvcrt/msvcrt.h
++++ b/dlls/msvcrt/msvcrt.h
+@@ -280,7 +280,7 @@
+ extern void msvcrt_free_scheduler_thread(void);
+ #endif
+ 
+-extern BOOL msvcrt_create_io_inherit_block(WORD*, BYTE**);
++extern BOOL msvcrt_create_io_inherit_block(WORD*, BYTE**, BOOL);
+ 
+ /* run-time error codes */
+ #define _RT_STACK       0
+--- a/dlls/msvcrt/process.c
++++ b/dlls/msvcrt/process.c
+@@ -150,7 +150,7 @@
+ 
+   memset(&si, 0, sizeof(si));
+   si.cb = sizeof(si);
+-  msvcrt_create_io_inherit_block(&si.cbReserved2, &si.lpReserved2);
++  msvcrt_create_io_inherit_block(&si.cbReserved2, &si.lpReserved2, flags == _P_DETACH);
+   if (flags == _P_DETACH) create_flags |= DETACHED_PROCESS;
+   if (!CreateProcessW(fullname, cmdline, NULL, NULL, TRUE,
+                       create_flags, env, NULL, &si, &pi))

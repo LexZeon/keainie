@@ -1582,6 +1582,11 @@ impl Windows {
         })
     }
 
+    /// 窗口里头摆没摆别的进程的子窗口（摆着它的窗口是谁的都行）
+    pub fn has_guests(&self, handle: u64) -> bool {
+        self.desk().guests(handle as u32)
+    }
+
     /// 「GetWindow」的同层次序。内部清理消息、销毁对象仍然只走 children。
     pub fn family(&self, parent: u32) -> Vec<u32> {
         // Window/destroy_tree。只在本进程的，核对父窗口时就取齐孩子。放开锁后才问别的进程。

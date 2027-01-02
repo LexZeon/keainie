@@ -162,7 +162,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some((client, scale)) = self.windows.with(u64::from(hwnd), |w| (w.client, w.scale())) else { return };
         let part = part.map(|r| offset(&r, client.left, client.top));
         let mut moved = Vec::new();
-        for child in self.windows.children(hwnd) {
+        for child in self.windows.family(hwnd) {
+            if !self.windows.has_block(child.into()) {
+                self.scroll_guest(hwnd, child, part, (dx, dy));
+                continue;
+            }
             let hit = self.windows.with(u64::from(child), |w| {
                 // DPI_HOSTING_BEHAVIOR_MIXED：滚动量和相交区域先换到子窗口。
                 if part.is_some_and(|r| is_empty(&intersect(&r.in_scale(scale, w.scale()), &w.window))) {
@@ -184,6 +188,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             for child in moved {
                 self.send_move(child);
             }
+        }
+    }
+
+    /// [`Calls::scroll_children`] 里别的进程的那一扇（twenty/embedded.c 的 scrolled）
+    fn scroll_guest(&self, hwnd: u32, child: u32, part: Option<Rect>, by: (i32, i32)) {
+        let scale = self.window_scale(hwnd.into());
+        let place = |h: u32| self.windows.see(h.into(), |w| w.parent).zip(self.windows.raw_card(h.into()));
+        let Some((_, card)) = place(child) else { return };
+        let card = card.viewed(scale);
+        if part.is_some_and(|r| is_empty(&intersect(&r, &card.window))) {
+            return;
+        }
+        self.shift_guest(hwnd, child, by);
+        if part.is_none() {
+            let Some(client) = self.windows.with(hwnd.into(), |w| w.client) else { return };
+            let at = (card.client.left + by.0 - client.left, card.client.top + by.1 - client.top);
+            let (x, y) = base_nt::metrics::point_in(at, scale, self.window_scale(child.into()));
+            let _ = self.family_message(child, base_nt::window::WM_MOVE, 0, base_nt::input::point_lparam(x, y));
         }
     }
 

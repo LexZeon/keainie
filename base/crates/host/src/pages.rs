@@ -490,6 +490,17 @@ impl Pages for MacPages {
         // 安全：这一段是视图占着的地方，msync 只把内容写回文件，不改内存
         unsafe { libc::msync(at as *mut _, size as usize, libc::MS_SYNC) };
     }
+
+    fn touch(&self, at: u64) {
+        // 用汇编写：编译器会把「原子加 0」换成只读一下，那样 Mac 不知道写过。只有 x86_64 的进程里有能执行的页
+        // 安全：调用的人锁着表，这一页现在能写；加 0 不改内容，别的线程同时写也不会丢
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            std::arch::asm!("lock add byte ptr [{}], 0", in(reg) at, options(nostack))
+        };
+        #[cfg(not(target_arch = "x86_64"))]
+        let _ = at;
+    }
 }
 
 #[cfg(test)]

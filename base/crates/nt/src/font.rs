@@ -894,8 +894,10 @@ impl Face {
             _ if self.fixed => FF_MODERN,
             _ => 0,
         };
-        // lfWidth 给了的：横着照它拉（平均宽正好是它）
-        let width = if self.average > 0 { lf.width.saturating_abs() } else { 0 };
+        // lfWidth 给了的：横着照它拉（平均宽正好是它）。给的就是不拉时的平均宽，等于没给：字宽照样用微调过的那份
+        // （真 Windows：twenty/synbold.cpp 的 width 段，Arial 十一像素高给 5，十个字还是 54，不是拉出来的 56）
+        let width = lf.width.saturating_abs();
+        let width = if self.average > 0 && width != s(self.average) { width } else { 0 };
         let across = |v: i32| scale(v, width, self.average);
         let widest = self.stand.as_ref().map_or(self.x_max - self.x_min, |stand| stand.widest);
         let pitch_and_family = self.stand.as_ref().and_then(|stand| stand.pitch_and_family);

@@ -1,0 +1,36 @@
+把手好1
+ping [-n 1 127.0.0.1] 退 0 约 0 秒 出有 TTL= 1 bytes= 1
+ping [-n 3 127.0.0.1] 退 0 约 2 秒 出有 TTL= 3 bytes= 3
+ping [127.0.0.1 -n 2] 退 0 约 1 秒 出有 TTL= 2 bytes= 2
+ping [/n 1 127.0.0.1] 退 0 约 0 秒 出有 TTL= 1 bytes= 1
+ping [-n 1 -l 100 127.0.0.1] 退 0 约 0 秒 出有 TTL= 1 bytes= 1
+ping [-n 1 -w 500 127.0.0.1] 退 0 约 0 秒 出有 TTL= 1 bytes= 1
+ping [-n 1 -i 9 127.0.0.1] 退 0 约 0 秒 出有 TTL= 1 bytes= 1
+ping [-n 1 -f 127.0.0.1] 退 0 约 0 秒 出有 TTL= 1 bytes= 1
+ping [-n 1 -4 localhost] 退 0 约 0 秒 出有 TTL= 1 bytes= 1
+ping [-n 1 -6 localhost] 退 0 约 0 秒 出有 TTL= 0 bytes= 0
+ping [-n 1 ::1] 退 0 约 0 秒 出有 TTL= 0 bytes= 0
+ping [-4 -n 1 ::1] 退 1 约 0 秒 出有 TTL= 0 bytes= 0
+ping [-n 1 -a 127.0.0.1] 退 0 约 0 秒 出有 TTL= 1 bytes= 1
+ping [-n 1 -S 127.0.0.1 127.0.0.1] 退 0 约 0 秒 出有 TTL= 1 bytes= 1
+ping [-n 1 -v 0 127.0.0.1] 退 0 约 0 秒 出有 TTL= 1 bytes= 1
+ping [-n 1 -j 127.0.0.1 127.0.0.1] 退 1 约 0 秒 出有 TTL= 0 bytes= 0
+ping [-n 1 -r 1 127.0.0.1] 退 0 约 0 秒 出有 TTL= 1 bytes= 1
+ping [] 退 1 约 0 秒 出有 TTL= 0 bytes= 0
+ping [-?] 退 0 约 0 秒 出有 TTL= 0 bytes= 0
+ping [/?] 退 0 约 0 秒 出有 TTL= 0 bytes= 0
+ping [-n] 退 1 约 0 秒 出有 TTL= 0 bytes= 0
+ping [-n 0 127.0.0.1] 退 1 约 0 秒 出有 TTL= 0 bytes= 0
+ping [-n x 127.0.0.1] 退 1 约 0 秒 出有 TTL= 0 bytes= 0
+ping [-l 65501 127.0.0.1] 退 1 约 0 秒 出有 TTL= 0 bytes= 0
+ping [-l 65500 -n 1 127.0.0.1] 退 0 约 0 秒 出有 TTL= 1 bytes= 1
+ping [-w 0 -n 1 127.0.0.1] 退 1 约 0 秒 出有 TTL= 0 bytes= 0
+ping [-i 0 127.0.0.1] 退 1 约 0 秒 出有 TTL= 0 bytes= 0
+ping [-i 256 127.0.0.1] 退 1 约 0 秒 出有 TTL= 0 bytes= 0
+ping [-zz 127.0.0.1] 退 1 约 0 秒 出有 TTL= 0 bytes= 0
+ping [-n 1 no-such-name.invalid] 退 1 约 0 秒 出有 TTL= 0 bytes= 0
+ping [127.0.0.1 127.0.0.2] 退 1 约 0 秒 出有 TTL= 0 bytes= 0
+ping [-n 1 0.0.0.0] 退 1 约 0 秒 出有 TTL= 0 bytes= 0
+ping [-n 2 -n 1 127.0.0.1] 退 0 约 0 秒 出有 TTL= 1 bytes= 1
+ping [-N 1 127.0.0.1] 退 1 约 0 秒 出有 TTL= 0 bytes= 0
+ping [-n1 127.0.0.1] 退 1 约 0 秒 出有 TTL= 0 bytes= 0

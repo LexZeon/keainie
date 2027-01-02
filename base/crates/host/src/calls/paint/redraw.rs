@@ -122,13 +122,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// 别的进程的父窗口要这扇子窗口（连它的子孙）把 `r`（屏幕坐标，这扇窗口的单位）里的重画
+    pub(in crate::calls) fn repaint_for_parent(&self, hwnd: u32, r: Rect) {
+        self.mark_within(hwnd, &Region::rect(r), Some(r), Mark::Paint { erase: true, frame: true }, Reach::All);
+    }
+
     /// [`Calls::mark_within`] 里子窗口那一半：`inside`（屏幕坐标，在 `seen` 里）压到的、看得见的
     fn mark_children(&self, hwnd: u32, inside: &Region, seen: Rect, how: Mark, reach: Reach) {
         let how = match how {
             Mark::Paint { .. } => Mark::Paint { erase: true, frame: true },
             other => other,
         };
-        for child in self.windows.children(hwnd) {
+        // 别的进程的：只传一层的那种，等这扇画的时候才补（[`Calls::repaint_family`]）
+        let paints = matches!(how, Mark::Paint { .. });
+        let children =
+            if reach == Reach::All && paints { self.windows.family(hwnd) } else { self.windows.children(hwnd) };
+        for child in children {
             let shown = |w: &mut Held| (w.style & WS_VISIBLE != 0).then_some(w.window);
             let (from, to) = (self.window_scale(hwnd.into()), self.window_scale(child.into()));
             let converted;
@@ -139,7 +148,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 &converted
             };
             let seen = seen.in_scale(from, to);
-            let Some(at) = self.windows.with(u64::from(child), shown).flatten() else { continue };
+            let Some(at) = self.windows.with(u64::from(child), shown) else {
+                let card = self.windows.raw_card(child.into()).filter(|w| w.style & WS_VISIBLE != 0);
+                let touched = card.map(|w| w.viewed(to).window).filter(|&at| inside.touches(at));
+                if let Some(at) = touched {
+                    // 交一个矩形过去：区域里头空着的那些多画一点，不少画
+                    self.repaint_guest(hwnd, child, intersect(&intersect(&inside.bounds(), &seen), &at));
+                }
+                continue;
+            };
+            let Some(at) = at else { continue };
             // 去掉的不挨着也算去掉过：边框以后给的是区域，不是 1（`Window/redraw_free_validate_part` 的 D）
             if !matches!(how, Mark::Paint { .. }) || inside.touches(at) {
                 self.mark_within(child, inside, Some(seen), how, reach);

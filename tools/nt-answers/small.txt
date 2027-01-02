@@ -2729,3 +2729,61 @@ twenty/pics.c	twenty/pics.expected.txt	17	-lole32 -lwindowscodecs -luuid
 twenty/pics.c	twenty/pics.expected.txt	17	-m32 -lole32 -lwindowscodecs -luuid
 twenty/nopkg.c	twenty/nopkg-a.windows-2025.txt	13	-lole32 -lruntimeobject	a
 twenty/nopkg.c	twenty/nopkg-a.windows-2025.txt	13	-m32 -lole32 -lruntimeobject	a
+twenty/logon.c	twenty/logon-loop.windows-2022.txt	66	-lsecur32 -lbcrypt -luser32 -ladvapi32	loop
+twenty/logon.c	twenty/logon-loop.windows-2022.txt	66	-m32 -lsecur32 -lbcrypt -luser32 -ladvapi32	loop
+twenty/logon.c	twenty/logon-nego.windows-2022.txt	56	-lsecur32 -lbcrypt -luser32 -ladvapi32	nego
+twenty/logon.c	twenty/logon-nego.windows-2022.txt	56	-m32 -lsecur32 -lbcrypt -luser32 -ladvapi32	nego
+twenty/logon.c	twenty/logon-first.windows-2022.txt	80	-lsecur32 -lbcrypt -luser32 -ladvapi32	first
+twenty/logon.c	twenty/logon-first.windows-2022.txt	80	-m32 -lsecur32 -lbcrypt -luser32 -ladvapi32	first
+twenty/logon.c	twenty/logon-attr.windows-2022.txt	23	-lsecur32 -lbcrypt -luser32 -ladvapi32	attr
+twenty/logon.c	twenty/logon-attr.windows-2022.txt	23	-m32 -lsecur32 -lbcrypt -luser32 -ladvapi32	attr
+twenty/logon.c	twenty/logon-pair.windows-2022.txt	6	-lsecur32 -lbcrypt -luser32 -ladvapi32	pair
+twenty/logon.c	twenty/logon-pair.windows-2022.txt	6	-m32 -lsecur32 -lbcrypt -luser32 -ladvapi32	pair
+twenty/logon.c	twenty/logon-krb.windows-2022.txt	14	-lsecur32 -lbcrypt -luser32 -ladvapi32	krb
+twenty/logon.c	twenty/logon-krb.windows-2022.txt	14	-m32 -lsecur32 -lbcrypt -luser32 -ladvapi32	krb
+twenty/logon.c	twenty/logon-wrong.windows-2022.txt	47	-lsecur32 -lbcrypt -luser32 -ladvapi32	wrong
+twenty/logon.c	twenty/logon-wrong.windows-2022.txt	47	-m32 -lsecur32 -lbcrypt -luser32 -ladvapi32	wrong
+twenty/logon.c	twenty/logon-answer.windows-2022.txt	183	-lsecur32 -lbcrypt -luser32 -ladvapi32	answer
+twenty/logon.c	twenty/logon-answer.windows-2022.txt	183	-m32 -lsecur32 -lbcrypt -luser32 -ladvapi32	answer
+twenty/logon.c	twenty/logon-negans.windows-2022.txt	30	-lsecur32 -lbcrypt -luser32 -ladvapi32	negans
+twenty/logon.c	twenty/logon-negans.windows-2022.txt	30	-m32 -lsecur32 -lbcrypt -luser32 -ladvapi32	negans
+twenty/logon.c	twenty/logon-neghear.windows-2022.txt	31	-lsecur32 -lbcrypt -luser32 -ladvapi32	neghear
+twenty/logon.c	twenty/logon-neghear.windows-2022.txt	31	-m32 -lsecur32 -lbcrypt -luser32 -ladvapi32	neghear
+twenty/logon.c	twenty/logon-misc.windows-2022.txt	28	-lsecur32 -lbcrypt -luser32 -ladvapi32	misc
+twenty/logon.c	twenty/logon-misc.windows-2022.txt	28	-m32 -lsecur32 -lbcrypt -luser32 -ladvapi32	misc
+twenty/logon.c	twenty/logon-want.windows-2022.txt	21	-lsecur32 -lbcrypt -luser32 -ladvapi32	want
+twenty/logon.c	twenty/logon-want.windows-2022.txt	21	-m32 -lsecur32 -lbcrypt -luser32 -ladvapi32	want
+twenty/logon.c	twenty/logon-hear.windows-2022.txt	91	-lsecur32 -lbcrypt -luser32 -ladvapi32	hear
+twenty/logon.c	twenty/logon-hear.windows-2022.txt	91	-m32 -lsecur32 -lbcrypt -luser32 -ladvapi32	hear
+twenty/logon.c	twenty/logon-offer.windows-2022.txt	60	-lsecur32 -lbcrypt -luser32 -ladvapi32	offer
+twenty/logon.c	twenty/logon-offer.windows-2022.txt	60	-m32 -lsecur32 -lbcrypt -luser32 -ladvapi32	offer
+twenty/echo.c	twenty/echo-send.windows-2025.txt	20	-liphlpapi -lws2_32	send
+twenty/echo.c	small32/echo-send.windows-2025.txt	20	-m32 -liphlpapi -lws2_32	send
+twenty/echo.c	twenty/echo-room.windows-2025.txt	15	-liphlpapi -lws2_32	room
+twenty/echo.c	small32/echo-room.windows-2025.txt	15	-m32 -liphlpapi -lws2_32	room
+twenty/echo.c	twenty/echo-wrong.windows-2025.txt	12	-liphlpapi -lws2_32	wrong
+twenty/echo.c	small32/echo-wrong.windows-2025.txt	12	-m32 -liphlpapi -lws2_32	wrong
+twenty/echo.c	twenty/echo-later.windows-2025.txt	11	-liphlpapi -lws2_32	later
+twenty/echo.c	small32/echo-later.windows-2025.txt	11	-m32 -liphlpapi -lws2_32	later
+twenty/echo.c	twenty/echo-six.windows-2025.txt	9	-liphlpapi -lws2_32	six
+twenty/echo.c	twenty/echo-six.windows-2025.txt	9	-m32 -liphlpapi -lws2_32	six
+twenty/echo.c	twenty/echo-ping.windows-2025.txt	36	-liphlpapi -lws2_32	ping
+twenty/echo.c	twenty/echo-ping.windows-2025.txt	36	-m32 -liphlpapi -lws2_32	ping
+twenty/boldhan.c	twenty/boldhan-a.windows-2025.txt	27	-lgdi32	a
+twenty/boldhan.c	twenty/boldhan-a.windows-2025.txt	27	-m32 -lgdi32	a
+twenty/alias.c	twenty/alias-a.windows-2025.txt	11	-lkernel32	a
+twenty/alias.c	twenty/alias-a.windows-2025.txt	11	-m32 -lkernel32	a
+twenty/detach.c	twenty/detach-a.windows-2025.txt	35	-lkernel32	a
+twenty/detach.c	twenty/detach-a.windows-2025.txt	35	-m32 -lkernel32	a
+twenty/nulcon.c	twenty/nulcon-ask.windows-2025.txt	146	-lkernel32	ask
+twenty/nulcon.c	twenty/nulcon-ask.windows-2025.txt	146	-m32 -lkernel32	ask
+twenty/nulcon.c	twenty/nulcon-kid.windows-2025.txt	5	-lkernel32	kid
+twenty/nulcon.c	twenty/nulcon-kid.windows-2025.txt	5	-m32 -lkernel32	kid
+twenty/embedded.c	twenty/embedded-a.windows-2025.txt	51	-lgdi32 -luser32	a
+twenty/embedded.c	twenty/embedded-a.windows-2025.txt	51	-m32 -lgdi32 -luser32	a
+twenty/embfocus.c	twenty/embfocus-a.windows-2025.txt	96	-luser32	a
+twenty/embfocus.c	twenty/embfocus-a.windows-2025.txt	96	-m32 -luser32	a
+twenty/fgchild.c	twenty/fgchild-a.windows-2025.txt	13	-luser32	a
+twenty/fgchild.c	twenty/fgchild-a.windows-2025.txt	13	-m32 -luser32	a
+twenty/synbold.cpp	twenty/synbold-width.windows-2025.txt	140	-lgdiplus -lgdi32 -luser32	width
+twenty/synbold.cpp	twenty/synbold-style.windows-2025.txt	11	-lgdiplus -lgdi32 -luser32	style

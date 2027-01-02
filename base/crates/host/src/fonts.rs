@@ -244,6 +244,8 @@ pub struct Known {
     /// 底座自己带的（[`ICONS`]）：整份字节，不读盘上的
     held: Option<&'static [u8]>,
     outline: OnceLock<Arc<Outline>>,
+    /// 有多少个字形（maxp），读不出的是 `None`
+    glyphs: OnceLock<Option<u16>>,
     /// 给程序看的 cmap 开头从文件第几个字节起、是什么；`None` 是照原样（[`font::microsoft_cmap`]）
     cmap: OnceLock<Option<(u64, Vec<u8>)>>,
 }
@@ -296,6 +298,7 @@ impl Known {
             signed,
             held: None,
             outline: OnceLock::new(),
+            glyphs: OnceLock::new(),
             cmap: OnceLock::new(),
         })
     }
@@ -307,6 +310,20 @@ impl Known {
         }
         let file = File::open(&self.path).ok()?;
         Some(Box::new(move |at, n| read_at(&file, at, n)))
+    }
+
+    /// 说自己写得了中日韩文字的（OS/2 的代码页位）
+    fn asian(&self) -> bool {
+        let [.., a, b, c, d, _, _, _, _] = self.signature;
+        u32::from_le_bytes([a, b, c, d]) & font::CSB_ASIAN != 0
+    }
+
+    fn glyphs(&self) -> Option<u16> {
+        *self.glyphs.get_or_init(|| {
+            let read = self.reader()?;
+            let maxp = table(&mut |at, n| read(at, n), &self.directory, b"maxp")?;
+            maxp.get(4..6).map(|n| u16::from_be_bytes([n[0], n[1]]))
+        })
     }
 
     /// 整个文件
@@ -766,7 +783,15 @@ fn ranked<T: Named>(all: &[T], family: &str, weight: i32, italic: bool) -> Optio
                 (i32::from(naming.italic != italic) * 10_000) + (naming.weight - weight).abs(),
             )
         };
-        called(all, &want, which).into_iter().min_by_key(|&i| (far(i), all[i].tie(&want, which))).map(|i| (far(i), i))
+        let mut found = called(all, &want, which);
+        // 一家有好几档粗细的，里头可能混着字少的：冬青黑体的 W0、W7 到 W9 没有「你」「們」，顶「Yu Gothic」的粗体时
+        // 平常写得出的字一加粗就没了。真 Windows 的粗体和常规体字一样多（twenty/boldhan.c），字少一截的不挑。
+        // 西文的家族不用比，也就不用为它多开几份文件
+        if found.len() > 1 && found.iter().all(|&i| all[i].known().asian()) {
+            let most = found.iter().filter_map(|&i| all[i].known().glyphs()).max().unwrap_or(0);
+            found.retain(|&i| all[i].known().glyphs().is_none_or(|n| n >= most / 4 * 3));
+        }
+        found.into_iter().min_by_key(|&i| (far(i), all[i].tie(&want, which))).map(|i| (far(i), i))
     };
     among(Called::Family).or_else(|| among(Called::Typographic))
 }
@@ -1977,7 +2002,7 @@ const WINDOWS_FILES: &[(&str, &str)] = &[
     ("msgothic.ttc", "ヒラギノ角ゴシック W4.ttc"),
     ("YuGothR.ttc", "ヒラギノ角ゴシック W4.ttc"),
     ("YuGothM.ttc", "ヒラギノ角ゴシック W4.ttc"),
-    ("YuGothB.ttc", "ヒラギノ角ゴシック W7.ttc"),
+    ("YuGothB.ttc", "ヒラギノ角ゴシック W6.ttc"),
     ("malgun.ttf", "AppleSDGothicNeo.ttc"),
     ("malgunbd.ttf", "AppleSDGothicNeo.ttc"),
     ("gulim.ttc", "AppleSDGothicNeo.ttc"),
@@ -2880,6 +2905,7 @@ mod tests {
             signed: false,
             held: None,
             outline: OnceLock::new(),
+            glyphs: OnceLock::new(),
             cmap: OnceLock::new(),
         }
     }
@@ -2989,6 +3015,9 @@ mod tests {
         assert!(thin.is_some() && thin != bold);
         let family = |face: &str| choose(&named(face, -12)).map(|c| known()[c.main.index].naming.family.clone());
         assert_eq!(family("MS Gothic").as_deref(), Some("Hiragino Sans W4"));
+        // 粗的不拿字少一截的顶（W7 到 W9 没有「你」）
+        let bold = known()[member("Hiragino Sans", 700, false).unwrap()].naming.family.clone();
+        assert_eq!(bold, "Hiragino Sans W6");
     }
 
     /// 字体名从登记表里找得到文件，文件在 Fonts 文件夹里开得了

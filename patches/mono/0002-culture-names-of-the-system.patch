@@ -1,0 +1,287 @@
+From: Keainie contributors
+Subject: [PATCH] culture: take the names the system takes
+
+.NET Framework on Windows 10 and later takes every well formed culture name; the
+tables here only have what CLDR lists.  WPF asks for the language of each name
+inside a font, so one font with a Punjabi name ("pa-in") was enough to stop a
+program while it was drawing.  Ask the system about names and numbers that are
+not in the tables and take the formats of the closest culture that is; take the
+current culture by its whole name.
+
+
+--- a/mono/culture/locales.c
++++ b/mono/culture/locales.c
+@@ -40,6 +40,15 @@
+ #include <CoreFoundation/CoreFoundation.h>
+ #endif
+ #include <mono/metadata/icall-decl.h>
++#ifdef HOST_WIN32
++#include <windows.h>
++#ifndef LOCALE_INEUTRAL
++#define LOCALE_INEUTRAL 0x00000071
++#endif
++#ifndef LOCALE_ALLOW_NEUTRAL_NAMES
++#define LOCALE_ALLOW_NEUTRAL_NAMES 0x08000000
++#endif
++#endif
+ 
+ #undef DEBUG
+ 
+@@ -92,6 +101,42 @@
+ 	return ret;
+ }
+ 
++static const CultureInfoEntry*
++culture_info_entry_from_name (const char *name)
++{
++	const CultureInfoNameEntry *ne = (const CultureInfoNameEntry *)mono_binary_search (name, culture_name_entries,
++			NUM_CULTURE_ENTRIES, sizeof (CultureInfoNameEntry), culture_name_locator);
++
++	return ne ? &culture_entries [ne->culture_entry_index] : NULL;
++}
++
++#ifdef HOST_WIN32
++
++/*
++ * Whose formats a culture takes that is not in the tables: those of its language, where it is spoken first ("zh-hans-us"
++ * from "zh-CN", "en-cn" from "en-US").  The tables have no formats of a language alone.  American English for the rest.
++ */
++static const CultureInfoEntry*
++closest_culture_info_entry (const char *asked)
++{
++	const CultureInfoEntry *closest, *spoken = NULL;
++	gchar *name = g_ascii_strdown (asked, -1), *cut;
++	gunichar2 *wide;
++
++	while (!(closest = culture_info_entry_from_name (name)) && (cut = strrchr (name, '-')))
++		*cut = 0;
++	if (closest && closest->territory == 0 && (wide = g_utf8_to_utf16 (name, -1, NULL, NULL, NULL))) {
++		spoken = culture_info_entry_from_lcid (LocaleNameToLCID ((LPCWSTR)wide, 0));
++		g_free (wide);
++	}
++	g_free (name);
++	if (spoken)
++		return spoken;
++	return closest ? closest : culture_info_entry_from_lcid (0x0409);
++}
++
++#endif
++
+ static MonoArrayHandle
+ create_names_array_idx (const guint16 *names, int ml, MonoError *error)
+ {
+@@ -157,19 +202,20 @@
+ 	MonoArrayHandle arr;
+ 	MonoStringHandle s;
+ 	const DateTimeFormatEntry *dfe;
+-	const CultureInfoNameEntry *ne;
+ 	const CultureInfoEntry *ci;
+ 	char *n;
+ 
+ 	n = mono_string_handle_to_utf8 (name, error);
+ 	return_val_if_nok (error, FALSE);
+-	ne = (const CultureInfoNameEntry *)mono_binary_search (n, culture_name_entries, NUM_CULTURE_ENTRIES,
+-			sizeof (CultureInfoNameEntry), culture_name_locator);
++	ci = culture_info_entry_from_name (n);
++#ifdef HOST_WIN32
++	if (ci == NULL)
++		ci = closest_culture_info_entry (n);
++#endif
+ 	g_free (n);
+-	if (ne == NULL)
++	if (ci == NULL)
+ 		return FALSE;
+ 
+-	ci = &culture_entries [ne->culture_entry_index];
+ 	dfe = &datetime_format_entries [ci->datetime_format_index];
+ 
+ 	domain = mono_domain_get ();
+@@ -490,7 +536,15 @@
+ 	char *p, *ret;
+ 		
+ #ifdef HOST_WIN32
+-	locale = g_win32_getlocale ();
++	/* the whole name: "zh-Hans-US" is not "zh-US" */
++	{
++		gunichar2 name [LOCALE_NAME_MAX_LENGTH];
++
++		if (GetUserDefaultLocaleName ((LPWSTR)name, G_N_ELEMENTS (name)) && name [0])
++			locale = g_utf16_to_utf8 (name, -1, NULL, NULL, NULL);
++		else
++			locale = g_win32_getlocale ();
++	}
+ #elif defined (__APPLE__)	
+ 	locale = get_darwin_locale ();
+ 	if (!locale)
+@@ -533,8 +587,126 @@
+ 	g_free (locale);
+ 
+ 	return ret;
++}
++
++
++#ifdef HOST_WIN32
++
++static gchar*
++system_locale_text (const gunichar2 *name, LCTYPE what)
++{
++	gunichar2 text [LOCALE_NAME_MAX_LENGTH * 4];
++
++	if (!GetLocaleInfoEx ((LPCWSTR)name, what, (LPWSTR)text, G_N_ELEMENTS (text)))
++		return NULL;
++	return g_utf16_to_utf8 (text, -1, NULL, NULL, NULL);
++}
++
++/*
++ * The framework takes every name the system takes, and since Windows 10 that is every well formed one: the languages of
++ * the names inside a font ("pa-in"), a language and a region nobody put together before ("en-CN", "zh-Hans-US").  The
++ * tables above only have what CLDR lists.  For the rest ask the system who it is, and take the formats of the closest
++ * culture in the tables: the same language, else American English.
++ */
++static MonoBoolean
++construct_culture_from_system (MonoCultureInfoHandle this_obj, const char *asked, MonoError *error)
++{
++	const CultureInfoEntry *closest = NULL;
++	gunichar2 *name, parent [LOCALE_NAME_MAX_LENGTH];
++	gchar *text;
++	DWORD neutral = 0;
++	int lcid, parent_lcid = 0x7F, i;
++	MonoBoolean result = FALSE;
++	HANDLE_FUNCTION_ENTER ();
++	MonoDomain *domain = mono_domain_get ();
++
++	name = g_utf8_to_utf16 (asked, -1, NULL, NULL, NULL);
++	if (!name || !(lcid = LocaleNameToLCID ((LPCWSTR)name, LOCALE_ALLOW_NEUTRAL_NAMES)))
++		goto leave;
++
++	closest = closest_culture_info_entry (asked);
++	if (!closest || !construct_culture (this_obj, closest, error))
++		goto leave;
++
++	GetLocaleInfoEx ((LPCWSTR)name, LOCALE_INEUTRAL | LOCALE_RETURN_NUMBER, (LPWSTR)&neutral, sizeof (neutral) / sizeof (WCHAR));
++
++	/* up to the first one that has a number: the parent is looked up by it */
++	if (GetLocaleInfoEx ((LPCWSTR)name, LOCALE_SPARENT, (LPWSTR)parent, G_N_ELEMENTS (parent))) {
++		for (i = 0; i < 4 && parent [0]; i++) {
++			gunichar2 next [LOCALE_NAME_MAX_LENGTH];
++			int number = LocaleNameToLCID ((LPCWSTR)parent, LOCALE_ALLOW_NEUTRAL_NAMES);
++
++			if (number && number != 0x1000 && number != lcid) {
++				parent_lcid = number;
++				break;
++			}
++			if (!GetLocaleInfoEx ((LPCWSTR)parent, LOCALE_SPARENT, (LPWSTR)next, G_N_ELEMENTS (next)))
++				break;
++			memcpy (parent, next, sizeof (parent));
++		}
++	}
++
++	mono_handle_setval (this_obj, lcid, lcid);
++	mono_handle_setval (this_obj, parent_lcid, parent_lcid);
++
++#define SET_SYSTEM_FIELD(field,what) do {								\
++	text = system_locale_text (name, (what));							\
++	if (text) {												\
++		MonoString *_str = mono_string_new_checked (domain, text, error);				\
++		g_free (text);											\
++		goto_if_nok (error, leave);									\
++		MONO_HANDLE_SETRAW (this_obj, field, _str);							\
++	}													\
++	} while (0)
++
++	SET_SYSTEM_FIELD (name, LOCALE_SNAME);
++	SET_SYSTEM_FIELD (englishname, LOCALE_SENGLISHDISPLAYNAME);
++	SET_SYSTEM_FIELD (nativename, LOCALE_SNATIVEDISPLAYNAME);
++	SET_SYSTEM_FIELD (win3lang, LOCALE_SABBREVLANGNAME);
++	SET_SYSTEM_FIELD (iso3lang, LOCALE_SISO639LANGNAME2);
++	SET_SYSTEM_FIELD (iso2lang, LOCALE_SISO639LANGNAME);
++	/* null says it is a neutral one */
++	if (neutral)
++		MONO_HANDLE_SETRAW (this_obj, territory, NULL);
++	else
++		SET_SYSTEM_FIELD (territory, LOCALE_SISO3166CTRYNAME);
++#undef SET_SYSTEM_FIELD
++	result = TRUE;
++leave:
++	g_free (name);
++	HANDLE_FUNCTION_RETURN_VAL (result);
+ }
+ 
++static MonoBoolean
++construct_culture_from_system_lcid (MonoCultureInfoHandle this_obj, int lcid, MonoError *error)
++{
++	gunichar2 name [LOCALE_NAME_MAX_LENGTH];
++	gchar *text, *lower;
++	MonoBoolean result;
++
++	switch (lcid) {
++	case 0: /* LOCALE_NEUTRAL */
++	case LOCALE_USER_DEFAULT:
++	case LOCALE_SYSTEM_DEFAULT:
++	case 0x0C00: /* LOCALE_CUSTOM_DEFAULT */
++	case 0x1000: /* LOCALE_CUSTOM_UNSPECIFIED */
++	case 0x1400: /* LOCALE_CUSTOM_UI_DEFAULT */
++		return FALSE;
++	}
++	if (!LCIDToLocaleName (lcid, (LPWSTR)name, G_N_ELEMENTS (name), 0) || !name [0])
++		return FALSE;
++	text = g_utf16_to_utf8 (name, -1, NULL, NULL, NULL);
++	if (!text)
++		return FALSE;
++	lower = g_ascii_strdown (text, -1);
++	g_free (text);
++	result = construct_culture_from_system (this_obj, lower, error);
++	g_free (lower);
++	return result;
++}
++
++#endif
++
+ MonoBoolean
+ ves_icall_System_Globalization_CultureInfo_construct_internal_locale_from_lcid (MonoCultureInfoHandle this_obj,
+ 																				int lcid, MonoError *error)
+@@ -543,7 +715,11 @@
+ 	
+ 	ci = culture_info_entry_from_lcid (lcid);
+ 	if(ci == NULL)
++#ifdef HOST_WIN32
++		return construct_culture_from_system_lcid (this_obj, lcid, error);
++#else
+ 		return FALSE;
++#endif
+ 
+ 	return construct_culture (this_obj, ci, error);
+ }
+@@ -552,22 +728,22 @@
+ ves_icall_System_Globalization_CultureInfo_construct_internal_locale_from_name (MonoCultureInfoHandle this_obj,
+ 																				MonoStringHandle name, MonoError *error)
+ {
+-	const CultureInfoNameEntry *ne;
++	const CultureInfoEntry *ci;
++	MonoBoolean result = FALSE;
+ 	char *n;
+ 	
+ 	n = mono_string_handle_to_utf8 (name, error);
+ 	return_val_if_nok (error, FALSE);
+-	ne = (const CultureInfoNameEntry *)mono_binary_search (n, culture_name_entries, NUM_CULTURE_ENTRIES,
+-			sizeof (CultureInfoNameEntry), culture_name_locator);
+-
+-	if (ne == NULL) {
+-		/*g_print ("ne (%s) is null\n", n);*/
+-		g_free (n);
+-		return FALSE;
+-	}
++	ci = culture_info_entry_from_name (n);
++	if (ci)
++		result = construct_culture (this_obj, ci, error);
++#ifdef HOST_WIN32
++	else
++		result = construct_culture_from_system (this_obj, n, error);
++#endif
+ 	g_free (n);
+ 
+-	return construct_culture (this_obj, &culture_entries [ne->culture_entry_index], error);
++	return result;
+ }
+ 
+ MonoBoolean

@@ -51,9 +51,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 文档「FlushInstructionCache」：进程、从哪（空的是全部）、多少。x86 的处理器自己看得见改过的指令（Intel 手册卷 3
-    /// 「Self-Modifying Code」），真 Windows 的 x64 上什么都不查就答成功，句柄不对也是（`bad_handle`、`no_write_access`）；
-    /// Rosetta 也守 x86 的这条规矩，所以这里不用做什么
-    pub(super) fn flush_instruction_cache(&self, _: &Arguments) -> Status {
+    /// 「Self-Modifying Code」），真 Windows 的 x64 上什么都不查就答成功，句柄不对也是（`bad_handle`、`no_write_access`）。
+    /// Rosetta 也守 x86 的这条规矩，只有从另一份映射里改的它看不见（`twenty/alias.c`，[`base_nt::space::Space::code_changed`]）
+    pub(super) fn flush_instruction_cache(&self, a: &Arguments) -> Status {
+        let (at, size) = (a.get(1), a.get(2));
+        self.space.code_changed(at, size);
         Status::SUCCESS
     }
 

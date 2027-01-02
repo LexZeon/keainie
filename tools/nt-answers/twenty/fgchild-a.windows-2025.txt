@@ -1,0 +1,13 @@
+front, kid, from second: 0 error 77, front second active second focus second, got -
+front, kid, from top: 0 error 77, front top active top focus top, got -
+front, top, focus in kid: 1 error 77, front top active top focus kid, got -
+front, popup put inside, from second: 1 error 0, front slipped active slipped focus slipped, got second:active0 slipped:active1 second:blur slipped:focus
+front, popup put inside, from top: 1 error 0, front slipped active slipped focus slipped, got top:active0 slipped:active1 top:blur slipped:focus
+front, top, from second: 1 error 0, front top active top focus top, got second:active0 top:active1 second:blur top:focus
+active, kid, from second: 1 error 77, front second active second focus second, got -
+top, kid, from second: 1 error 77, front second active second focus second, got -
+switch to kid, from second: 0 error 77, front second active second focus second, got -
+focus, kid, from second: 1 error 0, front top active top focus kid, got second:active0 top:active1 second:blur top:focus top:blur kid:focus
+front, kid of a hidden one: 0 error 77, front second active second focus second, got -
+front, hidden kid: 0 error 77, front second active second focus second, got -
+front, message window: 1 error 0, front other active other focus other, got second:active0 other:active1 second:blur other:focus

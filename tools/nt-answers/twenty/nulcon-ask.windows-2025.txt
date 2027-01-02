@@ -1,0 +1,146 @@
+console 1
+nul type 2
+nul GetConsoleMode: 0 error 6
+nul SetConsoleMode: 0 error 6
+nul WriteConsoleW: 0 error 1
+nul WriteConsoleA: 0 error 1
+nul GetConsoleScreenBufferInfo: 0 error 6
+nul GetConsoleCursorInfo: 0 error 6
+nul SetConsoleCursorPosition: 0 error 6
+nul SetConsoleTextAttribute: 0 error 6
+nul FillConsoleOutputCharacterW: 0 error 6
+nul GetNumberOfConsoleInputEvents: 0 error 6
+nul PeekConsoleInputW: 0 error 6
+nul FlushConsoleInputBuffer: 0 error 6
+nul SetConsoleActiveScreenBuffer: 0 error 6
+nul GetLargestConsoleWindowSize: 0 error 6
+nul ReadConsoleOutputCharacterW: 0 error 6
+nul both type 2
+nul both GetConsoleMode: 0 error 6
+nul both SetConsoleMode: 0 error 6
+nul both WriteConsoleW: 0 error 1
+nul both WriteConsoleA: 0 error 1
+nul both GetConsoleScreenBufferInfo: 0 error 6
+nul both GetConsoleCursorInfo: 0 error 6
+nul both SetConsoleCursorPosition: 0 error 6
+nul both SetConsoleTextAttribute: 0 error 6
+nul both FillConsoleOutputCharacterW: 0 error 6
+nul both GetNumberOfConsoleInputEvents: 0 error 6
+nul both PeekConsoleInputW: 0 error 6
+nul both FlushConsoleInputBuffer: 0 error 6
+nul both SetConsoleActiveScreenBuffer: 0 error 6
+nul both GetLargestConsoleWindowSize: 0 error 6
+nul both ReadConsoleOutputCharacterW: 0 error 6
+file type 1
+file GetConsoleMode: 0 error 6
+file SetConsoleMode: 0 error 6
+file WriteConsoleW: 0 error 6
+file WriteConsoleA: 0 error 6
+file GetConsoleScreenBufferInfo: 0 error 6
+file GetConsoleCursorInfo: 0 error 6
+file SetConsoleCursorPosition: 0 error 6
+file SetConsoleTextAttribute: 0 error 6
+file FillConsoleOutputCharacterW: 0 error 6
+file GetNumberOfConsoleInputEvents: 0 error 6
+file PeekConsoleInputW: 0 error 6
+file FlushConsoleInputBuffer: 0 error 6
+file SetConsoleActiveScreenBuffer: 0 error 6
+file GetLargestConsoleWindowSize: 0 error 6
+file ReadConsoleOutputCharacterW: 0 error 6
+pipe type 3
+pipe GetConsoleMode: 0 error 6
+pipe SetConsoleMode: 0 error 6
+pipe WriteConsoleW: 0 error 1
+pipe WriteConsoleA: 0 error 1
+pipe GetConsoleScreenBufferInfo: 0 error 6
+pipe GetConsoleCursorInfo: 0 error 6
+pipe SetConsoleCursorPosition: 0 error 6
+pipe SetConsoleTextAttribute: 0 error 6
+pipe FillConsoleOutputCharacterW: 0 error 6
+pipe GetNumberOfConsoleInputEvents: 0 error 6
+pipe PeekConsoleInputW: 0 error 6
+pipe FlushConsoleInputBuffer: 0 error 6
+pipe SetConsoleActiveScreenBuffer: 0 error 6
+pipe GetLargestConsoleWindowSize: 0 error 6
+pipe ReadConsoleOutputCharacterW: 0 error 6
+event type 0
+event GetConsoleMode: 0 error 6
+event SetConsoleMode: 0 error 6
+event WriteConsoleW: 0 error 6
+event WriteConsoleA: 0 error 6
+event GetConsoleScreenBufferInfo: 0 error 6
+event GetConsoleCursorInfo: 0 error 6
+event SetConsoleCursorPosition: 0 error 6
+event SetConsoleTextAttribute: 0 error 6
+event FillConsoleOutputCharacterW: 0 error 6
+event GetNumberOfConsoleInputEvents: 0 error 6
+event PeekConsoleInputW: 0 error 6
+event FlushConsoleInputBuffer: 0 error 6
+event SetConsoleActiveScreenBuffer: 0 error 6
+event GetLargestConsoleWindowSize: 0 error 6
+event ReadConsoleOutputCharacterW: 0 error 6
+no handle type 0
+no handle GetConsoleMode: 0 error 6
+no handle SetConsoleMode: 0 error 6
+no handle WriteConsoleW: 0 error 6
+no handle WriteConsoleA: 0 error 6
+no handle GetConsoleScreenBufferInfo: 0 error 6
+no handle GetConsoleCursorInfo: 0 error 6
+no handle SetConsoleCursorPosition: 0 error 6
+no handle SetConsoleTextAttribute: 0 error 6
+no handle FillConsoleOutputCharacterW: 0 error 6
+no handle GetNumberOfConsoleInputEvents: 0 error 6
+no handle PeekConsoleInputW: 0 error 6
+no handle FlushConsoleInputBuffer: 0 error 6
+no handle SetConsoleActiveScreenBuffer: 0 error 6
+no handle GetLargestConsoleWindowSize: 0 error 6
+no handle ReadConsoleOutputCharacterW: 0 error 6
+invalid type 0
+invalid GetConsoleMode: 0 error 6
+invalid SetConsoleMode: 0 error 6
+invalid WriteConsoleW: 0 error 6
+invalid WriteConsoleA: 0 error 6
+invalid GetConsoleScreenBufferInfo: 0 error 6
+invalid GetConsoleCursorInfo: 0 error 6
+invalid SetConsoleCursorPosition: 0 error 6
+invalid SetConsoleTextAttribute: 0 error 6
+invalid FillConsoleOutputCharacterW: 0 error 6
+invalid GetNumberOfConsoleInputEvents: 0 error 6
+invalid PeekConsoleInputW: 0 error 6
+invalid FlushConsoleInputBuffer: 0 error 6
+invalid SetConsoleActiveScreenBuffer: 0 error 6
+invalid GetLargestConsoleWindowSize: 0 error 6
+invalid ReadConsoleOutputCharacterW: 0 error 6
+output type 2
+output GetConsoleMode: 1 error 0
+output SetConsoleMode: 1 error 0
+output WriteConsoleW: 1 error 0
+output WriteConsoleA: 1 error 0
+output GetConsoleScreenBufferInfo: 1 error 0
+output GetConsoleCursorInfo: 1 error 0
+output SetConsoleCursorPosition: 1 error 0
+output SetConsoleTextAttribute: 1 error 0
+output FillConsoleOutputCharacterW: 1 error 0
+output GetNumberOfConsoleInputEvents: 0 error 6
+output PeekConsoleInputW: 0 error 6
+output FlushConsoleInputBuffer: 0 error 6
+output SetConsoleActiveScreenBuffer: 1 error 0
+output GetLargestConsoleWindowSize: 1 error 0
+output ReadConsoleOutputCharacterW: 1 error 0
+input type 2
+input GetConsoleMode: 1 error 0
+input SetConsoleMode: 1 error 0
+input WriteConsoleW: 0 error 6
+input WriteConsoleA: 0 error 6
+input GetConsoleScreenBufferInfo: 0 error 6
+input GetConsoleCursorInfo: 0 error 6
+input SetConsoleCursorPosition: 0 error 6
+input SetConsoleTextAttribute: 0 error 6
+input FillConsoleOutputCharacterW: 0 error 6
+input GetNumberOfConsoleInputEvents: 1 error 0
+input PeekConsoleInputW: 1 error 0
+input FlushConsoleInputBuffer: 1 error 0
+input SetConsoleActiveScreenBuffer: 0 error 6
+input GetLargestConsoleWindowSize: 0 error 6
+input ReadConsoleOutputCharacterW: 0 error 6
+write nul 1 3

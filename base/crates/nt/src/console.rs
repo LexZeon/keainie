@@ -200,13 +200,14 @@ pub fn is_console_code(code: u32) -> bool {
     code >> 16 == 0x50
 }
 
-/// Console/mode_disk_file 和 conkeys 的 both/06、both/32：问模式答错误 6，
-/// 只有 NUL 读输入记录答错误 1。用 Wine 的状态表交给 kernelbase 补丁 0214 转换。
+/// 拿不是控制台的句柄做控制台的事（Console/mode_disk_file、conkeys 的 both/06 和 both/32、`twenty/nulcon.c`）：一般答错误 6；
+/// 往 NUL、管道写字，从 NUL 读输入记录答错误 1。用 Wine 的状态表交给 kernelbase 补丁 0214 转换。
 pub fn non_console(kind: crate::file::Kind, code: u32) -> Status {
-    if kind == crate::file::Kind::Stream(crate::file::Stream::Null) && code == READ_INPUT {
-        Status::INVALID_DEVICE_REQUEST
-    } else {
-        Status::INVALID_HANDLE
+    use crate::file::{Kind, Stream};
+    match (kind, code) {
+        (Kind::Stream(Stream::Null), READ_INPUT | WRITE_CONSOLE | WRITE_FILE)
+        | (Kind::Stream(Stream::Pipe), WRITE_CONSOLE | WRITE_FILE) => Status::INVALID_DEVICE_REQUEST,
+        _ => Status::INVALID_HANDLE,
     }
 }
 
@@ -431,6 +432,13 @@ mod tests {
         use crate::file::{Kind, Stream};
         let nul = Kind::Stream(Stream::Null);
         assert_eq!(non_console(nul, READ_INPUT), Status::INVALID_DEVICE_REQUEST);
+        let pipe = Kind::Stream(Stream::Pipe);
+        for kind in [nul, pipe] {
+            for code in [WRITE_CONSOLE, WRITE_FILE] {
+                assert_eq!(non_console(kind, code), Status::INVALID_DEVICE_REQUEST);
+            }
+        }
+        assert_eq!(non_console(pipe, READ_INPUT), Status::INVALID_HANDLE);
         for code in [GET_MODE, SET_MODE, FLUSH, WRITE_INPUT, GET_INPUT_COUNT] {
             assert_eq!(non_console(nul, code), Status::INVALID_HANDLE);
         }

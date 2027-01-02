@@ -117,7 +117,8 @@ CrossOver 或者公开的 Windows 实测数字（写明出处）。
 | 第八批二十款 | 2027-01-01，v5-132 | 18 / 20 | 没分开数 | 19 / 20 开得到，十七款做成一件平常的事（v5-133）；Cemu、mGBA 没有游戏只到主界面；剩 LibreHardwareMonitor 要重编 Mono 的类库（B326） |
 | 第九批二十款 | 2027-01-01，v5-133 | 20 / 20 | 15 / 20 | 二十款都开到主界面，十七款做成一件平常的事（v5-134）；头一次 TigerVNC 收不到鼠标、OpenTTD 一开局就崩；Betaflight 没有飞控、UAD-ng 没有手机、Kodi 没有片库，没做成事，算没过 |
 | 第十批二十款 | 2027-01-01，v5-134 | 18 / 20 | 16 / 20 | 二十款都开得到、每款做成一件平常的事（v5-135 十八款，v5-136 加 Starward、ContextMenuManager）；头一次 Simutrans 没有字、Ditto 双击没反应、ContextMenuManager 弹框的按钮空白、Starward 卡在欢迎页；PDF 补丁丁、Motrix 停在条款那一步，换了别的 |
-| 第十一批二十款 | 2027-01-01，v5-136 | 20 / 20 | 19 / 20 | 没过的是 GitHub Desktop：仓库建好了、提交也成，可一进去就弹报错框（它带的 git-lfs 一启动就问「Negotiate」安全包，我们没有）；Collapse Launcher、OpenToonz 停在条款那一步，换了别的 |
+| 第十一批二十款 | 2027-01-01，v5-136 | 20 / 20 | 19 / 20 | 没过的是 GitHub Desktop：仓库建好了、提交也成，可一进去就弹报错框（它带的 git-lfs 一启动就问「Negotiate」安全包，我们没有；v5-137 写好以后二十款全做成）；Collapse Launcher、OpenToonz 停在条款那一步，换了别的 |
+| 第十二批二十款 | 2027-01-02，v5-137 | 16 / 20 | 13 / 20 | 十八款开得到，十八款做成一件平常的事：Pale Moon 的粗体中文、mRemoteNG 的属性表和里头的 PuTTY、electerm 的终端、Dependencies、TiddlyDesktop 都好了（TiddlyDesktop「建一个空库」会退，真 Windows 上一样，是它自己的毛病，改成加一个现成的库、写一条）；剩 PDF4QT 要朗读（B340）、Wings 3D（B341）；Money Manager Ex 停在条款、AssaultCube 要先装的 OpenAL 带条款，换了别的 |
 
 ## 测量记录
 
@@ -262,7 +263,8 @@ Rio 终端打得了命令（它默认开 PowerShell，成品里没有引擎，�
 九批合起来：头一次 9/14、14/20、17/20、16/20、16/20、18/20、16/20、18/20、20/20。最近三批开得到的 54/60，正好九成。
 **这还不是 M14 的验收。** 验收看的是「头一次就做得完平常的一件事、没有明显做错的」那一列：第九批 15/20，第七、八批当时没分开数，补不回来。
 从第十批起两列都在动手修以前记好，挑的时候避开没有设备、没有账号就做不成事的。
-**按验收那把尺子数：第九批 15/20、第十批 16/20、第十一批 19/20，合起来 50/60，还差四款到九成（54）。** 往后滚着数：第十二批头一次要 19/20 以上，第十、十一、十二批合起来才到 54。
+**按验收那把尺子数：第九批 15/20、第十批 16/20、第十一批 19/20，合起来 50/60，还差四款到九成（54）。** 
+**第十二批头一次 13/20，第十、十一、十二批合起来 48/60，离 54 差六款，没过。** 往后滚：第十一、十二、十三批最多 52，所以要第十三、十四两批都好才够。
 
 第十一批各做了什么（头一次，都在动手修以前记）：
 
@@ -288,6 +290,31 @@ Rio 终端打得了命令（它默认开 PowerShell，成品里没有引擎，�
 | klogg | Qt6 | 开一份日志，滤出 ERROR |
 | Sonic Visualiser | Qt | 看一段声音的波形 |
 | Teeworlds | SDL、OpenGL | 连自己本机的局，走、跳、开枪 |
+
+第十二批各做了什么（头一次，都在动手修以前记）：
+
+| 软件 | 画界面用的 | 做了什么 |
+| --- | --- | --- |
+| Detect It Easy | Qt 5 | 认一个 exe 是什么编的 |
+| RawTherapee | GTK 3 | 开一张照片、导出 |
+| Logseq | Electron | 写两条带链接的笔记 |
+| Spek | wxWidgets、ffmpeg | 看一段声音的频谱 |
+| Furnace | SDL、ImGui | 填几个音，导出 wav |
+| ImageJ | Java AWT | 开图、量一块 |
+| PDF Arranger | GTK 3、Python | 两份 PDF 合成五页 |
+| QEMU | GTK 3 | 虚拟机的 BIOS 走完，里头联了网 |
+| TurboWarp | Electron、WebGL | 搭几块积木跑起来 |
+| Lagrange | SDL | 上网看一个 Gemini 页 |
+| En Croissant | Tauri | 走几步棋 |
+| muCommander | Java Swing | 两栏之间复制一个文件（便携包要另给 Java，真机也一样） |
+| OpenTyrian | SDL | 开一局，打了几下 |
+| Pale Moon | 自己的引擎 | 开本地网页、点链接；「你好」少了「你」，算没过 |
+| mRemoteNG | WinForms、嵌 PuTTY | 属性表左边一栏整块黑，算没过 |
+| electerm | Electron | 新标签一闪就没，算没过 |
+| PDF4QT | Qt 6 | 没开：问朗读声音，答成功却给空的 |
+| Dependencies | WPF | 没开：Mono 说没有 `pa-IN` |
+| Wings 3D | Erlang、wxWidgets、OpenGL | 没开：同一段代码映射两份，改了看不见（B341） |
+| TiddlyDesktop | NW.js | 没有窗口 |
 
 每次一段：版本、来源、摘要核没核、哪条路、到了几档、卡在哪。
 

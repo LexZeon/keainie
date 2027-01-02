@@ -1,0 +1,17 @@
+From: Keainie contributors
+Subject: [PATCH] shell32: 桌面底下不再挂一个「/」
+
+真 Windows 没有这一项。Mac 的文件在 Z 盘里照样找得到；没有它，老式文件框的「查找范围」也就照真机把盘一个个列出来。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/shell32/shell32.rgs
++++ b/dlls/shell32/shell32.rgs
+@@ -36,7 +36,6 @@
+                             {
+                                 '{450D8FBA-AD25-11D0-98A8-0800361B1103}' = s 'My Documents'
+                                 '{645FF040-5081-101B-9F08-00AA002F954E}' = s 'Recycle Bin'
+-                                '{9D20AAE8-0625-44B0-9CA7-71889C2254D9}' = s '/'
+                             }
+                         }
+                         NoRemove MyComputer

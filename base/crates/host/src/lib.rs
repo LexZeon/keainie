@@ -43,6 +43,7 @@ mod conpty;
 mod debug;
 #[cfg(target_arch = "x86_64")]
 mod dotnet;
+pub mod echo;
 mod engine;
 pub mod files;
 pub mod fonts;

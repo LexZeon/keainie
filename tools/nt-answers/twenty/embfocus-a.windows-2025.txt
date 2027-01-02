@@ -1,0 +1,96 @@
+made: front top, outer active top focus own, inner active top focus own
+   outer got pane:told1
+   inner got -
+   key A: outer own:keyA, inner -
+outer makes inside front 0
+handed over: front top, outer active top focus own, inner active top focus own
+   outer got -
+   inner got -
+   key B: outer own:keyB, inner -
+outer takes focus back: front top, outer active top focus own, inner active top focus own
+   outer got -
+   inner got -
+   key C: outer own:keyC, inner -
+outer makes own front 0
+own made front: front top, outer active top focus own, inner active top focus own
+   outer got -
+   inner got -
+   key D: outer own:keyD, inner -
+second in front: front second, outer active second focus second, inner active second focus second
+   outer got top:frame0 top:active0 second:frame1 second:active1 own:blur second:focus
+   inner got -
+   key E: outer second:keyE, inner -
+outer makes inside front 0
+handed over from second: front second, outer active second focus second, inner active second focus second
+   outer got -
+   inner got -
+   key F: outer second:keyF, inner -
+second again: front second, outer active second focus second, inner active second focus second
+   outer got -
+   inner got -
+outer makes own front 0
+own front from second: front second, outer active second focus second, inner active second focus second
+   outer got -
+   inner got -
+   key G: outer second:keyG, inner -
+outer makes pane front 0
+pane made front: front second, outer active second focus second, inner active second focus second
+   outer got -
+   inner got -
+   key H: outer second:keyH, inner -
+clicked inside: front top, outer active top focus own, inner active top focus own
+   outer got pane:told201 top:told201 pane:ask(top) top:ask(top)
+   inner got inside:ask(other) inside:down inside:up
+   key I: outer own:keyI, inner -
+clicked inside that takes focus: front top, outer active top focus inside, inner active top focus inside
+   outer got pane:told201 top:told201 pane:ask(top) top:ask(top) own:blur
+   inner got inside:ask(other) inside:down inside:focus inside:up
+   key J: outer -, inner inside:keyJ
+clicked own: front top, outer active top focus inside, inner active top focus inside
+   outer got pane:told201 top:told201 own:ask(top) pane:ask(top) top:ask(top) own:down own:up
+   inner got -
+   key K: outer -, inner inside:keyK
+own focused: front top, outer active top focus own, inner active top focus own
+   outer got own:focus
+   inner got inside:blur
+   key L: outer own:keyL, inner -
+inside makes itself front 0
+inside made itself front: front top, outer active top focus own, inner active top focus own
+   outer got -
+   inner got -
+   key M: outer own:keyM, inner -
+inside focuses itself 1
+inside focused itself: front top, outer active top focus inside, inner active top focus inside
+   outer got own:blur
+   inner got inside:focus
+   key N: outer -, inner inside:keyN
+outer focuses inside 1 error 0
+outer focused inside: front top, outer active top focus inside, inner active top focus inside
+   outer got own:blur
+   inner got inside:focus
+   key O: outer -, inner inside:keyO
+clicked inside from second: front top, outer active top focus top, inner active top focus top
+   outer got pane:told201 top:told201 pane:ask(top) top:ask(top) second:frame0 second:active0 top:frame1 top:active2 second:blur top:focus
+   inner got inside:ask(other) inside:down inside:up
+   key P: outer top:keyP, inner -
+inside makes itself front 0
+inside made itself front from second: front second, outer active second focus second, inner active second focus second
+   outer got -
+   inner got -
+   key Q: outer second:keyQ, inner -
+clicked inside that takes focus from second: front top, outer active top focus inside, inner active top focus inside
+   outer got pane:told201 top:told201 pane:ask(top) top:ask(top) second:frame0 second:active0 top:frame1 top:active2 second:blur top:focus top:blur
+   inner got inside:ask(other) inside:down inside:focus inside:up
+   key R: outer -, inner inside:keyR
+second over the focused inside: front second, outer active second focus second, inner active second focus second
+   outer got -
+   inner got -
+top back after inside had focus: front top, outer active top focus top, inner active top focus top
+   outer got second:frame0 second:active0 top:frame1 top:active1 second:blur top:focus
+   inner got -
+   key S: outer top:keyS, inner -
+inside focuses itself 1
+inside focused itself from second: front top, outer active top focus inside, inner active top focus inside
+   outer got second:frame0 second:active0 top:frame1 top:active1 second:blur top:focus top:blur
+   inner got inside:focus
+   key T: outer -, inner inside:keyT

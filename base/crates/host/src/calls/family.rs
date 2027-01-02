@@ -17,6 +17,15 @@ const BARE: u64 = 9;
 const REPAINT: u64 = 10;
 const TAKE_FOCUS: u64 = 11;
 const YIELD_FOCUS: u64 = 12;
+/// 父窗口滚了，孩子跟着挪（[`Calls::shift_guest`]）
+const SHIFT: u64 = 13;
+/// 里头那扇要外面的先激活（[`Calls::front_joined`]）
+const FRONT: u64 = 14;
+
+/// 一个点装进一格
+fn corner(x: i32, y: i32) -> u64 {
+    (x as u32 as u64) | ((y as u32 as u64) << 32)
+}
 
 #[derive(Clone, Copy)]
 struct Pair {
@@ -186,17 +195,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     // Window/layout_parent_moved、CreateWindowExW：孩子按父客户区的原点摆。
     // 建窗读过原点以后，父亲可能已挪完，也可能还没把移动交过来。每次只补尚未跟上的距离。
     // 已持有本地窗口表，只读共享牌，不向对方发问。先取窗口表再取父子表。
-    pub(super) fn follow_parent(&self, child: u32, w: &mut base_nt::window::Held) {
-        let Some(card) = self.windows.last_seen(w.parent.into()) else { return };
+    // 答有没有这一对：父窗口不在别的进程的（挪的是更外面那层），由调的人照给的距离挪。
+    pub(super) fn follow_parent(&self, child: u32, w: &mut base_nt::window::Held) -> bool {
+        let Some(card) = self.windows.last_seen(w.parent.into()) else { return false };
         let now = card.viewed(w.scale()).client;
         let mut pairs = self.family.pairs.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(p) = pairs.iter_mut().find(|p| !p.raising && p.child == child && p.parent == w.parent) else { return };
-        let Some(old) = p.last.replace(now) else { return };
+        let Some(p) = pairs.iter_mut().find(|p| !p.raising && p.child == child && p.parent == w.parent) else {
+            return false;
+        };
+        let Some(old) = p.last.replace(now) else { return true };
         let (dx, dy) = (now.left.saturating_sub(old.left), now.top.saturating_sub(old.top));
         if (dx, dy) != (0, 0) {
             w.window = base_nt::paint::offset(&w.window, dx, dy);
             w.client = base_nt::paint::offset(&w.client, dx, dy);
         }
+        true
     }
 
     pub(super) fn join_family(&self, child: u32, thread: u64, parent: u32, origin: Option<(i32, i32)>) {
@@ -287,6 +300,36 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.focus(parent);
     }
 
+    /// 顶层窗口 `top` 在别的进程、里头摆着这条线程的窗口（输入连着）：请它那条线程激活，等它做完、两边的活动窗口对上再
+    /// 答成没成（twenty/embfocus.c 的 clicked inside from second、inside focused itself from second）。不是这种的答 None
+    pub(super) fn front_joined(&self, top: u32, how: u32, by_set_focus: bool) -> Option<bool> {
+        let me = Self::thread_id();
+        let outer =
+            |p: &Pair| !p.raising && p.count > 0 && p.here == me && self.windows.root(p.parent.into()) == Some(top);
+        let p = self.family.list().into_iter().find(outer)?;
+        let pid = self.home_of(top)?;
+        let values = [p.child.into(), p.parent.into(), FRONT, how.into(), by_set_focus.into(), 0];
+        let done = self.do_abroad(pid, abroad::BRANCH, abroad::BRANCH_SHAPE, &values, None).ok()?;
+        Some(done.status.0 != 0)
+    }
+
+    /// 这个进程的线程 `here` 和别的进程的线程 `there`，输入是不是连着
+    pub(super) fn joined_threads(&self, here: u64, there: u64) -> bool {
+        self.family.list().iter().any(|p| p.count > 0 && (p.here, p.there) == (here, there))
+    }
+
+    /// 输入和别的进程的线程 `there` 连着的那些线程里，焦点落在这个进程自己的窗口上的那扇
+    pub(super) fn focus_inside(&self, there: u64) -> Option<u32> {
+        let joined = self.family.list().into_iter().filter(|p| p.count > 0 && p.there == there);
+        joined.map(|p| self.input.of(p.here).focus).find(|&focus| focus != 0 && self.is_there(focus))
+    }
+
+    /// 别的进程的窗口 `hwnd` 的线程，输入是不是和这条线程连着
+    pub(super) fn joined_to(&self, hwnd: u32) -> bool {
+        let Some(there) = self.windows.see(hwnd.into(), |w| u64::from(w.thread)) else { return false };
+        self.joined_threads(Self::thread_id(), there)
+    }
+
     pub(super) fn joined_parent(&self, child: u32, parent: u32) -> bool {
         self.family.list().iter().any(|p| !p.raising && p.child == child && p.parent == parent && p.count > 0)
     }
@@ -323,7 +366,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     // farchild 的 busy/main：只让父窗口欠一次重画，父线程不取消息时照样能返回。
     pub(super) fn expose_family(&self, child: u32, r: Rect) {
-        let corner = |x: i32, y: i32| (x as u32 as u64) | ((y as u32 as u64) << 32);
         if let Some(p) = self.family.list().into_iter().find(|p| !p.raising && p.child == child) {
             self.family_exchange(p, BARE, corner(r.left, r.top), corner(r.right, r.bottom));
         }
@@ -334,6 +376,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if p.raising && p.parent == parent {
                 self.family_exchange(p, REPAINT, 0, 0);
             }
+        }
+    }
+
+    /// 别的进程的孩子 `child` 把 `r`（屏幕坐标，它的单位）里的重画，连它的子孙（twenty/embedded.c 的 redraw all）
+    pub(super) fn repaint_guest(&self, parent: u32, child: u32, r: Rect) {
+        if let Some(p) = self.family.list().into_iter().find(|p| p.raising && (p.parent, p.child) == (parent, child)) {
+            self.family_exchange(p, REPAINT, corner(r.left, r.top), corner(r.right, r.bottom));
+        }
+    }
+
+    /// 别的进程的孩子 `child` 连它的子孙挪 `by`（父窗口的单位），不发消息
+    pub(super) fn shift_guest(&self, parent: u32, child: u32, by: (i32, i32)) {
+        let (dx, dy) =
+            base_nt::metrics::point_in(by, self.window_scale(parent.into()), self.window_scale(child.into()));
+        if let Some(p) = self.family.list().into_iter().find(|p| p.raising && (p.parent, p.child) == (parent, child)) {
+            self.family_exchange(p, SHIFT, corner(dx, dy), 0);
         }
     }
 
@@ -390,6 +448,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     self.take_back_focus(parent, child);
                 }
             }
+            FRONT if p.raising && p.count > 0 => {
+                let Some(top) = self.windows.root(parent.into()) else { return Status(0) };
+                let act = base_nt::letter::Act::Front(value as u32, a.get(4) != 0);
+                return Status(self.by_owner(top, act).unwrap_or(0));
+            }
             BARE if p.raising => {
                 let r = Rect {
                     left: value as i32,
@@ -398,6 +461,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     bottom: (a.get(4) >> 32) as i32,
                 };
                 self.expose(parent, &base_nt::region::Region::rect(r), child, paint::Edge::Own, None);
+            }
+            REPAINT if !p.raising && (value, a.get(4)) != (0, 0) => {
+                let r = Rect {
+                    left: value as i32,
+                    top: (value >> 32) as i32,
+                    right: a.u32(4) as i32,
+                    bottom: (a.get(4) >> 32) as i32,
+                };
+                self.repaint_for_parent(child, r);
+            }
+            SHIFT if !p.raising => {
+                let (dx, dy) = (value as i32, (value >> 32) as i32);
+                self.windows.with(child.into(), |w| {
+                    w.window = base_nt::paint::offset(&w.window, dx, dy);
+                    w.client = base_nt::paint::offset(&w.client, dx, dy);
+                });
+                self.shift_branch(child, dx, dy);
             }
             REPAINT if !p.raising => {
                 if let Some(r) = self.client_size(child.into()) {

@@ -1,0 +1,14 @@
+Kerberos 现成的 找 HTTP/localhost：拿 00000000 头一句 8009030e 属性 00000000
+Kerberos 现成的 找 HTTP/www.example.com：拿 00000000 头一句 8009030e 属性 00000000
+Kerberos 现成的 找 host/nowhere：拿 00000000 头一句 8009030e 属性 00000000
+Kerberos 现成的 找 (none)：拿 00000000 头一句 8009030e 属性 00000000
+Kerberos 给了人 找 HTTP/localhost：拿 00000000 头一句 80090311 属性 00000000
+Kerberos 给了人 找 HTTP/www.example.com：拿 00000000 头一句 80090311 属性 00000000
+Kerberos 给了人 找 host/nowhere：拿 00000000 头一句 80090311 属性 00000000
+Kerberos 给了人 找 (none)：拿 00000000 头一句 80090311 属性 00000000
+Kerberos
+  拿客户 00000000 到期有 拿服务 8009030e 到期有
+Kerberos 没目标
+  拿客户 00000000 到期有 拿服务 8009030e 到期有
+Kerberos 给了人
+  拿客户 00000000 到期有 拿服务 8009030e 到期有

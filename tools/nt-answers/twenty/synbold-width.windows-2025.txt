@@ -1,0 +1,168 @@
+width Microsoft Sans Serif -11 plain own: extent 54 m 8 n 6
+width Microsoft Sans Serif -11 plain own-2: average moves -2, extent 36 m 6 n 4
+width Microsoft Sans Serif -11 plain own-1: average moves -1, extent 47 m 8 n 5
+width Microsoft Sans Serif -11 plain own+0: average moves 0, extent 54 m 8 n 6
+width Microsoft Sans Serif -11 plain own+1: average moves 1, extent 72 m 11 n 8
+width Microsoft Sans Serif -11 plain own+2: average moves 2, extent 81 m 13 n 9
+width Microsoft Sans Serif -11 plain own+3: average moves 3, extent 91 m 15 n 10
+width Microsoft Sans Serif -11 bold own: extent 64 m 9 n 7
+width Microsoft Sans Serif -11 bold own-2: average moves -1, extent 57 m 9 n 6
+width Microsoft Sans Serif -11 bold own-1: average moves 0, extent 64 m 9 n 7
+width Microsoft Sans Serif -11 bold own+0: average moves 1, extent 82 m 12 n 9
+width Microsoft Sans Serif -11 bold own+1: average moves 2, extent 91 m 14 n 10
+width Microsoft Sans Serif -11 bold own+2: average moves 3, extent 101 m 16 n 11
+width Microsoft Sans Serif -11 bold own+3: average moves 4, extent 112 m 18 n 12
+width Microsoft Sans Serif -16 plain own: extent 81 m 13 n 9
+width Microsoft Sans Serif -16 plain own-2: average moves -2, extent 56 m 9 n 6
+width Microsoft Sans Serif -16 plain own-1: average moves -1, extent 72 m 11 n 8
+width Microsoft Sans Serif -16 plain own+0: average moves 0, extent 81 m 13 n 9
+width Microsoft Sans Serif -16 plain own+1: average moves 1, extent 91 m 15 n 10
+width Microsoft Sans Serif -16 plain own+2: average moves 2, extent 102 m 17 n 11
+width Microsoft Sans Serif -16 plain own+3: average moves 3, extent 116 m 19 n 13
+width Microsoft Sans Serif -16 bold own: extent 91 m 14 n 10
+width Microsoft Sans Serif -16 bold own-2: average moves -1, extent 82 m 12 n 9
+width Microsoft Sans Serif -16 bold own-1: average moves 0, extent 91 m 14 n 10
+width Microsoft Sans Serif -16 bold own+0: average moves 1, extent 101 m 16 n 11
+width Microsoft Sans Serif -16 bold own+1: average moves 2, extent 112 m 18 n 12
+width Microsoft Sans Serif -16 bold own+2: average moves 3, extent 126 m 20 n 14
+width Microsoft Sans Serif -16 bold own+3: average moves 4, extent 138 m 22 n 15
+width Microsoft Sans Serif -32 plain own: extent 162 m 27 n 18
+width Microsoft Sans Serif -32 plain own-2: average moves -2, extent 138 m 23 n 15
+width Microsoft Sans Serif -32 plain own-1: average moves -1, extent 147 m 25 n 16
+width Microsoft Sans Serif -32 plain own+0: average moves 0, extent 162 m 27 n 18
+width Microsoft Sans Serif -32 plain own+1: average moves 1, extent 173 m 28 n 19
+width Microsoft Sans Serif -32 plain own+2: average moves 2, extent 182 m 30 n 20
+width Microsoft Sans Serif -32 plain own+3: average moves 3, extent 193 m 32 n 21
+width Microsoft Sans Serif -32 bold own: extent 172 m 28 n 19
+width Microsoft Sans Serif -32 bold own-2: average moves -1, extent 157 m 26 n 17
+width Microsoft Sans Serif -32 bold own-1: average moves 0, extent 172 m 28 n 19
+width Microsoft Sans Serif -32 bold own+0: average moves 1, extent 183 m 29 n 20
+width Microsoft Sans Serif -32 bold own+1: average moves 2, extent 192 m 31 n 21
+width Microsoft Sans Serif -32 bold own+2: average moves 3, extent 203 m 33 n 22
+width Microsoft Sans Serif -32 bold own+3: average moves 4, extent 218 m 35 n 24
+width Tahoma -11 plain own: extent 54 m 8 n 6
+width Tahoma -11 plain own-2: average moves -2, extent 35 m 6 n 4
+width Tahoma -11 plain own-1: average moves -1, extent 44 m 8 n 5
+width Tahoma -11 plain own+0: average moves 0, extent 54 m 8 n 6
+width Tahoma -11 plain own+1: average moves 1, extent 67 m 11 n 8
+width Tahoma -11 plain own+2: average moves 2, extent 78 m 13 n 9
+width Tahoma -11 plain own+3: average moves 3, extent 88 m 15 n 10
+width Tahoma -11 bold own: extent 63 m 11 n 7
+width Tahoma -11 bold own-2: average moves -2, extent 44 m 8 n 5
+width Tahoma -11 bold own-1: average moves -1, extent 55 m 9 n 6
+width Tahoma -11 bold own+0: average moves 0, extent 63 m 11 n 7
+width Tahoma -11 bold own+1: average moves 1, extent 79 m 13 n 9
+width Tahoma -11 bold own+2: average moves 2, extent 90 m 15 n 10
+width Tahoma -11 bold own+3: average moves 3, extent 99 m 17 n 11
+width Tahoma -16 plain own: extent 79 m 14 n 9
+width Tahoma -16 plain own-2: average moves -2, extent 55 m 9 n 6
+width Tahoma -16 plain own-1: average moves -1, extent 67 m 11 n 8
+width Tahoma -16 plain own+0: average moves 0, extent 79 m 14 n 9
+width Tahoma -16 plain own+1: average moves 1, extent 88 m 15 n 10
+width Tahoma -16 plain own+2: average moves 2, extent 99 m 17 n 11
+width Tahoma -16 plain own+3: average moves 3, extent 112 m 19 n 13
+width Tahoma -16 bold own: extent 91 m 15 n 10
+width Tahoma -16 bold own-2: average moves -2, extent 68 m 11 n 8
+width Tahoma -16 bold own-1: average moves -1, extent 79 m 13 n 9
+width Tahoma -16 bold own+0: average moves 0, extent 91 m 15 n 10
+width Tahoma -16 bold own+1: average moves 1, extent 99 m 17 n 11
+width Tahoma -16 bold own+2: average moves 2, extent 112 m 19 n 13
+width Tahoma -16 bold own+3: average moves 3, extent 123 m 21 n 14
+width Tahoma -32 plain own: extent 157 m 27 n 18
+width Tahoma -32 plain own-2: average moves -2, extent 132 m 23 n 15
+width Tahoma -32 plain own-1: average moves -1, extent 143 m 25 n 16
+width Tahoma -32 plain own+0: average moves 0, extent 157 m 27 n 18
+width Tahoma -32 plain own+1: average moves 1, extent 166 m 28 n 19
+width Tahoma -32 plain own+2: average moves 2, extent 178 m 30 n 20
+width Tahoma -32 plain own+3: average moves 3, extent 188 m 32 n 21
+width Tahoma -32 bold own: extent 180 m 31 n 20
+width Tahoma -32 bold own-2: average moves -2, extent 157 m 26 n 18
+width Tahoma -32 bold own-1: average moves -1, extent 168 m 28 n 19
+width Tahoma -32 bold own+0: average moves 0, extent 180 m 31 n 20
+width Tahoma -32 bold own+1: average moves 1, extent 192 m 32 n 22
+width Tahoma -32 bold own+2: average moves 2, extent 203 m 34 n 23
+width Tahoma -32 bold own+3: average moves 3, extent 212 m 36 n 24
+width Impact -11 plain own: extent 53 m 8 n 6
+width Impact -11 plain own-2: average moves -2, extent 38 m 6 n 4
+width Impact -11 plain own-1: average moves -1, extent 47 m 8 n 5
+width Impact -11 plain own+0: average moves 0, extent 53 m 8 n 6
+width Impact -11 plain own+1: average moves 1, extent 64 m 10 n 7
+width Impact -11 plain own+2: average moves 2, extent 72 m 12 n 8
+width Impact -11 plain own+3: average moves 3, extent 81 m 13 n 9
+width Impact -11 bold own: extent 63 m 9 n 7
+width Impact -11 bold own-2: average moves -1, extent 57 m 9 n 6
+width Impact -11 bold own-1: average moves 0, extent 63 m 9 n 7
+width Impact -11 bold own+0: average moves 1, extent 74 m 11 n 8
+width Impact -11 bold own+1: average moves 2, extent 82 m 13 n 9
+width Impact -11 bold own+2: average moves 3, extent 91 m 14 n 10
+width Impact -11 bold own+3: average moves 4, extent 97 m 15 n 11
+width Impact -16 plain own: extent 74 m 12 n 8
+width Impact -16 plain own-2: average moves -2, extent 64 m 10 n 7
+width Impact -16 plain own-1: average moves -1, extent 72 m 12 n 8
+width Impact -16 plain own+0: average moves 0, extent 74 m 12 n 8
+width Impact -16 plain own+1: average moves 1, extent 87 m 14 n 10
+width Impact -16 plain own+2: average moves 2, extent 96 m 16 n 11
+width Impact -16 plain own+3: average moves 3, extent 102 m 17 n 11
+width Impact -16 bold own: extent 84 m 13 n 9
+width Impact -16 bold own-2: average moves -1, extent 82 m 13 n 9
+width Impact -16 bold own-1: average moves 0, extent 84 m 13 n 9
+width Impact -16 bold own+0: average moves 1, extent 97 m 15 n 11
+width Impact -16 bold own+1: average moves 2, extent 106 m 17 n 12
+width Impact -16 bold own+2: average moves 3, extent 112 m 18 n 12
+width Impact -16 bold own+3: average moves 4, extent 120 m 19 n 13
+width Impact -32 plain own: extent 151 m 25 n 17
+width Impact -32 plain own-2: average moves -2, extent 137 m 22 n 15
+width Impact -32 plain own-1: average moves -1, extent 142 m 23 n 16
+width Impact -32 plain own+0: average moves 0, extent 151 m 25 n 17
+width Impact -32 plain own+1: average moves 1, extent 160 m 26 n 18
+width Impact -32 plain own+2: average moves 2, extent 165 m 27 n 18
+width Impact -32 plain own+3: average moves 3, extent 173 m 28 n 19
+width Impact -32 bold own: extent 161 m 26 n 18
+width Impact -32 bold own-2: average moves -1, extent 152 m 24 n 17
+width Impact -32 bold own-1: average moves 0, extent 161 m 26 n 18
+width Impact -32 bold own+0: average moves 1, extent 170 m 27 n 19
+width Impact -32 bold own+1: average moves 2, extent 175 m 28 n 19
+width Impact -32 bold own+2: average moves 3, extent 183 m 29 n 20
+width Impact -32 bold own+3: average moves 4, extent 193 m 31 n 21
+width Arial -11 plain own: extent 54 m 8 n 6
+width Arial -11 plain own-2: average moves -2, extent 36 m 6 n 4
+width Arial -11 plain own-1: average moves -1, extent 47 m 8 n 5
+width Arial -11 plain own+0: average moves 0, extent 54 m 8 n 6
+width Arial -11 plain own+1: average moves 1, extent 72 m 11 n 8
+width Arial -11 plain own+2: average moves 2, extent 81 m 13 n 9
+width Arial -11 plain own+3: average moves 3, extent 91 m 15 n 10
+width Arial -11 bold own: extent 63 m 11 n 7
+width Arial -11 bold own-2: average moves -2, extent 35 m 6 n 4
+width Arial -11 bold own-1: average moves -1, extent 46 m 7 n 5
+width Arial -11 bold own+0: average moves 0, extent 63 m 11 n 7
+width Arial -11 bold own+1: average moves 1, extent 70 m 11 n 8
+width Arial -11 bold own+2: average moves 2, extent 81 m 13 n 9
+width Arial -11 bold own+3: average moves 3, extent 91 m 15 n 10
+width Arial -16 plain own: extent 79 m 13 n 8
+width Arial -16 plain own-2: average moves -2, extent 56 m 9 n 6
+width Arial -16 plain own-1: average moves -1, extent 72 m 11 n 8
+width Arial -16 plain own+0: average moves 0, extent 79 m 13 n 8
+width Arial -16 plain own+1: average moves 1, extent 91 m 15 n 10
+width Arial -16 plain own+2: average moves 2, extent 102 m 17 n 11
+width Arial -16 plain own+3: average moves 3, extent 116 m 19 n 13
+width Arial -16 bold own: extent 89 m 14 n 10
+width Arial -16 bold own-2: average moves -2, extent 70 m 11 n 8
+width Arial -16 bold own-1: average moves -1, extent 81 m 13 n 9
+width Arial -16 bold own+0: average moves 0, extent 89 m 14 n 10
+width Arial -16 bold own+1: average moves 1, extent 100 m 17 n 11
+width Arial -16 bold own+2: average moves 2, extent 117 m 19 n 13
+width Arial -16 bold own+3: average moves 3, extent 127 m 20 n 14
+width Arial -32 plain own: extent 160 m 27 n 18
+width Arial -32 plain own-2: average moves -2, extent 138 m 23 n 15
+width Arial -32 plain own-1: average moves -1, extent 147 m 25 n 16
+width Arial -32 plain own+0: average moves 0, extent 160 m 27 n 18
+width Arial -32 plain own+1: average moves 1, extent 173 m 28 n 19
+width Arial -32 plain own+2: average moves 2, extent 182 m 30 n 20
+width Arial -32 plain own+3: average moves 3, extent 193 m 32 n 21
+width Arial -32 bold own: extent 175 m 28 n 19
+width Arial -32 bold own-2: average moves -2, extent 152 m 24 n 17
+width Arial -32 bold own-1: average moves -1, extent 161 m 26 n 18
+width Arial -32 bold own+0: average moves 0, extent 175 m 28 n 19
+width Arial -32 bold own+1: average moves 1, extent 182 m 30 n 20
+width Arial -32 bold own+2: average moves 2, extent 198 m 32 n 22
+width Arial -32 bold own+3: average moves 3, extent 207 m 33 n 23

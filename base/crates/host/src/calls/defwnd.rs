@@ -150,8 +150,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             WM_UPDATEUISTATE => {
                 self.windows.with(full, |w| w.kept.ui_state = update_ui(w.kept.ui_state, wparam as u32));
-                for child in self.windows.children(hwnd) {
-                    let _ = self.send(child, message, wparam, 0);
+                for child in self.windows.family(hwnd) {
+                    let _ = self.family_message(child, message, wparam, 0);
                 }
             }
             WM_QUERYUISTATE => return self.windows.with(full, |w| i64::from(w.kept.ui_state)).unwrap_or(0),

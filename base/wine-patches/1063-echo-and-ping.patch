@@ -1,0 +1,506 @@
+From: Keainie contributors
+Subject: [PATCH] iphlpapi, ping: 回声的坏参数照真机答，ping 的选项和退出码照真机
+
+空把手、给了长度不给料的以前会崩；关坏的把手要说参数不对。
+ping 多认 -t -a -f -i -v -S -4 -6 和斜杠开头的，一秒发一个，收到过回音退 0、一份都没收到退 1，
+Ctrl+Break 看一眼数、Ctrl+C 看完就停。答案来自真 Windows（tools/nt-answers/twenty/echo.c）。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/iphlpapi/iphlpapi_main.c
++++ b/dlls/iphlpapi/iphlpapi_main.c
+@@ -5131,7 +5131,10 @@
+     struct icmp_handle_data *data;
+ 
+     if (handle == NULL || handle == INVALID_HANDLE_VALUE)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
+         return FALSE;
++    }
+ 
+     data = (struct icmp_handle_data *)handle;
+ 
+@@ -5218,7 +5221,8 @@
+     HANDLE request_event = NULL;
+     NTSTATUS status;
+ 
+-    if (handle == INVALID_HANDLE_VALUE || !reply) return STATUS_INVALID_PARAMETER;
++    if (!handle || handle == INVALID_HANDLE_VALUE || !reply) return STATUS_INVALID_PARAMETER;
++    if (!request && request_size) return STATUS_ACCESS_VIOLATION;
+ 
+     opt_size = opts ? (opts->OptionsSize + 3) & ~3 : 0;
+     in_size = FIELD_OFFSET(struct nsiproxy_icmp_echo, data[opt_size + request_size]);
+--- a/programs/ping/ping_main.c
++++ b/programs/ping/ping_main.c
+@@ -3,6 +3,7 @@
+  *
+  * Copyright (C) 2010 Trey Hunner
+  * Copyright (C) 2018 Isira Seneviratne
++ * Copyright (C) 2027 Keainie contributors
+  *
+  * This library is free software; you can redistribute it and/or
+  * modify it under the terms of the GNU Lesser General Public
+@@ -35,188 +36,331 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(ping);
+ 
++static struct
++{
++    unsigned int count, size, timeout, family;
++    BOOL forever, names;
++    IP_OPTION_INFORMATION ip;
++    BOOL with_ip;
++    const char *source, *host;
++} opt = { 4, 32, 4000, AF_UNSPEC };
++
++static char target[INET6_ADDRSTRLEN + 12];
++static unsigned int sent, received, timed, best = UINT_MAX, worst;
++static ULONGLONG total;
++static CRITICAL_SECTION print_cs;
++static CRITICAL_SECTION_DEBUG print_cs_debug =
++{
++    0, 0, &print_cs,
++    { &print_cs_debug.ProcessLocksList, &print_cs_debug.ProcessLocksList },
++      0, 0, { (DWORD_PTR)(__FILE__ ": print_cs") }
++};
++static CRITICAL_SECTION print_cs = { &print_cs_debug, -1, 0, 0, 0, 0 };
++
+ static void usage(void)
+ {
+-    printf("Usage: ping [-n count] [-w timeout] [-l buffer_length] target_name\n\n"
++    printf("Usage: ping [-t] [-a] [-n count] [-l size] [-f] [-i TTL] [-v TOS]\n"
++           "            [-w timeout] [-S address] [-4] [-6] target_name\n\n"
+            "Options:\n"
++           "    -t  Keep sending until stopped. Ctrl+Break shows the numbers so far, Ctrl+C ends.\n"
++           "    -a  Look up the name of an address.\n"
+            "    -n  Number of echo requests to send.\n"
++           "    -l  Length of send buffer.\n"
++           "    -f  Do not let packets be split on the way (IPv4).\n"
++           "    -i  Time to live.\n"
++           "    -v  Type of service (IPv4).\n"
+            "    -w  Timeout in milliseconds to wait for each reply.\n"
+-           "    -l  Length of send buffer.\n");
++           "    -S  Address to send from.\n"
++           "    -4  Use IPv4.\n"
++           "    -6  Use IPv6.\n");
+ }
+ 
+-int __cdecl main(int argc, char** argv)
++static BOOL number(const char *name, const char *text, unsigned int low, unsigned int high, unsigned int *value)
+ {
+-    unsigned int n = 4, i, w = 4000, l = 32;
+-    int res;
+-    int rec = 0, lost = 0, min = INT_MAX, max = 0;
+-    WSADATA wsa;
+-    HANDLE icmp_file;
+-    unsigned long ipaddr;
+-    DWORD retval, reply_size;
+-    char *send_data, ip[100], *hostname = NULL, rtt[16];
+-    void *reply_buffer;
+-    struct in_addr addr;
+-    ICMP_ECHO_REPLY *reply;
+-    float avg = 0;
+-    struct hostent *remote_host;
++    char *end;
+ 
++    if (!text)
++    {
++        printf("Missing value for option %s\n", name);
++        return FALSE;
++    }
++    *value = strtoul(text, &end, 0);
++    if (end == text || *end || *text == '-' || *value < low || *value > high)
++    {
++        printf("Bad value for option %s, valid range is from %u to %u.\n", name, low, high);
++        return FALSE;
++    }
++    return TRUE;
++}
++
++/* -1 to go on, or the exit code */
++static int parse_options(int argc, char **argv)
++{
++    unsigned int value;
++    int i;
++
+     if (argc == 1)
+     {
+         usage();
+-        exit(1);
++        return 1;
+     }
+-
+     for (i = 1; i < argc; i++)
+     {
+-        if (argv[i][0] == '-' || argv[i][0] == '/')
++        const char *arg = argv[i], *next = i + 1 < argc ? argv[i + 1] : NULL;
++
++        if (arg[0] != '-' && arg[0] != '/')
+         {
+-            switch (argv[i][1])
++            if (opt.host)
+             {
+-            case 'n':
+-                if (i == argc - 1)
+-                {
+-                    printf( "Missing value for option %s\n", argv[i] );
+-                    exit(1);
+-                }
+-                n = atoi(argv[++i]);
+-                if (n == 0)
+-                {
+-                  printf("Bad value for option -n, valid range is from 1 to 4294967295.\n");
+-                  exit(1);
+-                }
+-                break;
+-            case 'w':
+-                if (i == argc - 1)
+-                {
+-                    printf( "Missing value for option %s\n", argv[i] );
+-                    exit(1);
+-                }
+-                w = atoi(argv[++i]);
+-                if (w == 0)
+-                {
+-                    printf("Bad value for option -w.\n");
+-                    exit(1);
+-                }
+-                break;
+-            case 'l':
+-                if (i == argc - 1)
+-                {
+-                    printf( "Missing value for option %s\n", argv[i] );
+-                    exit(1);
+-                }
+-                l = atoi(argv[++i]);
+-                if (l == 0)
+-                {
+-                    printf("Bad value for option -l.\n");
+-                    exit(1);
+-                }
+-                break;
+-            case '?':
+-                usage();
+-                exit(1);
+-            default:
+-                usage();
+-                WINE_FIXME( "this command currently only supports the -n, -w and -l parameters.\n" );
+-                exit(1);
++                printf("Bad argument %s\n", arg);
++                return 1;
+             }
++            opt.host = arg;
++            continue;
+         }
+-        else
++        if (!arg[1] || arg[2]) goto bad;
++        switch (arg[1])
+         {
+-            if (hostname)
++        case '?':
++            usage();
++            return 0;
++        case 't': opt.forever = TRUE; break;
++        case 'a': opt.names = TRUE; break;
++        case '4': opt.family = AF_INET; break;
++        case '6': opt.family = AF_INET6; break;
++        case 'f':
++            opt.ip.Flags |= IP_FLAG_DF;
++            opt.with_ip = TRUE;
++            break;
++        case 'n':
++            if (!number(arg, next, 1, UINT_MAX, &opt.count)) return 1;
++            i++;
++            break;
++        case 'l':
++            if (!number(arg, next, 0, 65500, &opt.size)) return 1;
++            i++;
++            break;
++        case 'w':
++            if (!number(arg, next, 0, UINT_MAX, &opt.timeout)) return 1;
++            i++;
++            break;
++        case 'i':
++            if (!number(arg, next, 1, 255, &value)) return 1;
++            opt.ip.Ttl = value;
++            opt.with_ip = TRUE;
++            i++;
++            break;
++        case 'v':
++            if (!number(arg, next, 0, 255, &value)) return 1;
++            opt.ip.Tos = value;
++            opt.with_ip = TRUE;
++            i++;
++            break;
++        case 'r': /* routes are not recorded: few routers still do it */
++        case 's':
++            if (!number(arg, next, 1, arg[1] == 'r' ? 9 : 4, &value)) return 1;
++            WARN("option %s is ignored\n", arg);
++            i++;
++            break;
++        case 'S':
++            if (!next)
+             {
+-                printf( "Bad argument %s\n", argv[i] );
+-                exit(1);
++                printf("Missing value for option %s\n", arg);
++                return 1;
+             }
+-            hostname = argv[i];
++            opt.source = next;
++            i++;
++            break;
++        default:
++        bad:
++            printf("Bad option %s.\n\n", arg);
++            usage();
++            return 1;
+         }
+     }
+-
+-    if (!hostname)
++    if (!opt.host)
+     {
+         printf("Pass a host name.\n");
+         return 1;
+     }
++    return -1;
++}
+ 
+-    res = WSAStartup(MAKEWORD(2, 2), &wsa);
+-    if (res != 0)
+-    {
+-        printf("WSAStartup failed: %d\n", res);
+-        return 1;
+-    }
+-
+-    remote_host = gethostbyname(hostname);
+-    if (remote_host == NULL)
++static void statistics(void)
++{
++    EnterCriticalSection(&print_cs);
++    printf("\nPing statistics for %s:\n", target);
++    printf("    Packets: Sent = %u, Received = %u, Lost = %u (%u%% loss),\n",
++           sent, received, sent - received, sent ? (unsigned int)((ULONGLONG)(sent - received) * 100 / sent) : 0);
++    if (timed)
+     {
+-        printf("Ping request could not find host %s. Please check the name and try again.\n",
+-               hostname);
+-        return 1;
++        printf("Approximate round trip times in milli-seconds:\n");
++        printf("    Minimum = %ums, Maximum = %ums, Average = %ums\n", best, worst, (unsigned int)(total / timed));
+     }
++    fflush(stdout);
++    LeaveCriticalSection(&print_cs);
++}
+ 
+-    addr.s_addr = *(u_long *) remote_host->h_addr_list[0];
+-    strcpy(ip, inet_ntoa(addr));
+-    ipaddr = inet_addr(ip);
+-    if (ipaddr == INADDR_NONE)
++static BOOL WINAPI on_key(DWORD event)
++{
++    if (event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT) return FALSE;
++    if (sent) statistics();
++    if (event == CTRL_BREAK_EVENT) return TRUE;
++    printf("Control-C\n");
++    fflush(stdout);
++    ExitProcess(received ? 0 : 1);
++}
++
++static BOOL resolve(const char *name, int family, int flags, struct sockaddr_storage *address, int *len)
++{
++    struct addrinfo hints = { 0 }, *info;
++
++    hints.ai_family = family;
++    hints.ai_flags = flags;
++    if (getaddrinfo(name, NULL, &hints, &info)) return FALSE;
++    *len = min(info->ai_addrlen, sizeof(*address));
++    memcpy(address, info->ai_addr, *len);
++    freeaddrinfo(info);
++    return TRUE;
++}
++
++static const char *failure(IP_STATUS status)
++{
++    switch (status)
+     {
+-        printf("Could not get IP address of host %s.", hostname);
+-        return 1;
++    case IP_DEST_NET_UNREACHABLE:  return "Destination net unreachable.";
++    case IP_DEST_HOST_UNREACHABLE: return "Destination host unreachable.";
++    case IP_DEST_PROT_UNREACHABLE: return "Destination protocol unreachable.";
++    case IP_DEST_PORT_UNREACHABLE: return "Destination port unreachable.";
++    case IP_PACKET_TOO_BIG:        return "Packet needs to be fragmented but DF set.";
++    case IP_TTL_EXPIRED_TRANSIT:   return "TTL expired in transit.";
++    case IP_TTL_EXPIRED_REASSEM:   return "TTL expired during reassembly.";
++    case IP_REQ_TIMED_OUT:         return "Request timed out.";
++    default:                       return NULL;
+     }
++}
+ 
+-    icmp_file = IcmpCreateFile();
++static void report(const char *from, IP_STATUS status, unsigned int ms, unsigned int size, int ttl)
++{
++    const char *why = failure(status);
++    char rtt[16];
+ 
+-    send_data = calloc(1, l);
+-    reply_size = sizeof(ICMP_ECHO_REPLY) + l + 8;
++    received++;
++    if (status)
++    {
++        if (why) printf("Reply from %s: %s\n", from, why);
++        else printf("Reply from %s: error %lu.\n", from, status);
++        return;
++    }
++    if (ms) sprintf(rtt, "=%u", ms);
++    else strcpy(rtt, "<1");
++    if (ttl < 0) printf("Reply from %s: time%sms\n", from, rtt);
++    else printf("Reply from %s: bytes=%u time%sms TTL=%d\n", from, size, rtt, ttl);
++    timed++;
++    total += ms;
++    best = min(best, ms);
++    worst = max(worst, ms);
++}
++
++int __cdecl main(int argc, char** argv)
++{
++    struct sockaddr_storage to = { 0 }, from = { 0 };
++    char name[NI_MAXHOST] = "", answered[INET6_ADDRSTRLEN + 12];
++    DWORD reply_size, start, spent, ret, err;
++    char *send_data;
++    void *reply;
++    int len, from_len;
++    unsigned int i;
++    WSADATA wsa;
++    HANDLE icmp;
++
++    if ((i = parse_options(argc, argv)) != -1) return i;
++
++    if ((ret = WSAStartup(MAKEWORD(2, 2), &wsa)))
++    {
++        printf("WSAStartup failed: %lu\n", ret);
++        return 1;
++    }
++    if (!resolve(opt.host, opt.family, 0, &to, &len))
++    {
++        printf("Ping request could not find host %s. Please check the name and try again.\n", opt.host);
++        return 1;
++    }
++    from.ss_family = to.ss_family;
++    if (opt.source && !resolve(opt.source, to.ss_family, AI_NUMERICHOST, &from, &from_len))
++    {
++        printf("Bad value for option -S, %s is not an address of this kind.\n", opt.source);
++        return 1;
++    }
++    getnameinfo((struct sockaddr *)&to, len, target, sizeof(target), NULL, 0, NI_NUMERICHOST);
++    if (opt.names) getnameinfo((struct sockaddr *)&to, len, name, sizeof(name), NULL, 0, NI_NAMEREQD);
++    if (!name[0] && strcmp(opt.host, target)) lstrcpynA(name, opt.host, sizeof(name));
++
++    icmp = to.ss_family == AF_INET6 ? Icmp6CreateFile() : IcmpCreateFile();
+     /* The buffer has to hold 8 more bytes of data (the size of an ICMP error message). */
+-    reply_buffer = malloc(reply_size);
+-    if (reply_buffer == NULL)
++    reply_size = sizeof(ICMPV6_ECHO_REPLY) + sizeof(ICMP_ECHO_REPLY) + opt.size + 8;
++    reply = malloc(reply_size);
++    send_data = malloc(opt.size + 1);
++    if (icmp == INVALID_HANDLE_VALUE || !reply || !send_data)
+     {
+         printf("Unable to allocate memory to reply buffer.\n");
+         return 1;
+     }
++    for (i = 0; i < opt.size; i++) send_data[i] = 'a' + i % 23;
++    if (to.ss_family == AF_INET6 && !opt.ip.Ttl) opt.ip.Ttl = 128;
++    SetConsoleCtrlHandler(on_key, TRUE);
+ 
+-    printf("Pinging %s [%s] with %d bytes of data:\n", hostname, ip, l);
+-    for (i = 0; i < n; i++)
++    printf("\nPinging %s%s%s%s", name, name[0] ? " [" : "", target, name[0] ? "] " : " ");
++    if (opt.source) printf("from %s ", opt.source);
++    printf("with %u bytes of data:\n", opt.size);
++    fflush(stdout);
++
++    for (i = 0; opt.forever || i < opt.count; i++)
+     {
++        start = GetTickCount();
+         SetLastError(0);
+-        retval = IcmpSendEcho(icmp_file, ipaddr, send_data, l,
+-            NULL, reply_buffer, reply_size, w);
+-        if (retval != 0)
++        if (to.ss_family == AF_INET6)
++            ret = Icmp6SendEcho2(icmp, NULL, NULL, NULL, (struct sockaddr_in6 *)&from, (struct sockaddr_in6 *)&to,
++                                 send_data, opt.size, &opt.ip, reply, reply_size, opt.timeout);
++        else
++            ret = IcmpSendEcho2Ex(icmp, NULL, NULL, NULL, ((struct sockaddr_in *)&from)->sin_addr.s_addr,
++                                  ((struct sockaddr_in *)&to)->sin_addr.s_addr, send_data, opt.size,
++                                  opt.with_ip ? &opt.ip : NULL, reply, reply_size, opt.timeout);
++        err = GetLastError();
++
++        EnterCriticalSection(&print_cs);
++        sent++;
++        if (!ret)
++            puts(err == IP_REQ_TIMED_OUT ? "Request timed out." : "PING: transmit failed. General failure.");
++        else if (to.ss_family == AF_INET6)
+         {
+-            reply = (ICMP_ECHO_REPLY *) reply_buffer;
+-            if (reply->RoundTripTime >= 1)
+-                sprintf(rtt, "=%ld", reply->RoundTripTime);
+-            else
+-                strcpy(rtt, "<1");
+-            printf("Reply from %s: bytes=%d time%sms TTL=%d\n", ip, l,
+-                rtt, reply->Options.Ttl);
+-            if (reply->RoundTripTime > max)
+-                max = reply->RoundTripTime;
+-            if (reply->RoundTripTime < min)
+-                min = reply->RoundTripTime;
+-            avg += reply->RoundTripTime;
+-            rec++;
++            const ICMPV6_ECHO_REPLY *reply6 = reply;
++            struct sockaddr_in6 addr = { AF_INET6 };
++
++            memcpy(&addr.sin6_addr, reply6->Address.sin6_addr, sizeof(addr.sin6_addr));
++            addr.sin6_scope_id = reply6->Address.sin6_scope_id;
++            getnameinfo((struct sockaddr *)&addr, sizeof(addr), answered, sizeof(answered), NULL, 0, NI_NUMERICHOST);
++            report(answered, reply6->Status, reply6->RoundTripTime, opt.size, -1);
+         }
+         else
+         {
+-            if (GetLastError() == IP_REQ_TIMED_OUT)
+-                puts("Request timed out.");
+-            else
+-                puts("PING: transmit failed. General failure.");
+-            lost++;
++            const ICMP_ECHO_REPLY *reply4 = reply;
++            struct in_addr addr;
++
++            addr.s_addr = reply4->Address;
++            report(inet_ntoa(addr), reply4->Status, reply4->RoundTripTime, reply4->DataSize, reply4->Options.Ttl);
+         }
+-        if (i < n - 1) Sleep(1000);
+-    }
++        fflush(stdout);
++        LeaveCriticalSection(&print_cs);
+ 
+-    printf("\nPing statistics for %s\n", ip);
+-    printf("\tPackets: Sent = %d, Received = %d, Lost = %d (%.0f%% loss)\n",
+-        n, rec, lost, (float) lost / n * 100);
+-    if (rec != 0)
+-    {
+-        avg /= rec;
+-        printf("Approximate round trip times in milli-seconds:\n");
+-        printf("\tMinimum = %dms, Maximum = %dms, Average = %.0fms\n",
+-               min, max, avg);
++        /* one in a second, those that took longer do not wait any more */
++        spent = GetTickCount() - start;
++        if ((opt.forever || i + 1 < opt.count) && spent < 1000) Sleep(1000 - spent);
+     }
+ 
+-    free(reply_buffer);
+-    return 0;
++    statistics();
++    IcmpCloseHandle(icmp);
++    free(send_data);
++    free(reply);
++    return received ? 0 : 1;
+ }

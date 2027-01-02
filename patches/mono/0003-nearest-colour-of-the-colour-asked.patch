@@ -1,0 +1,34 @@
+From: Keainie contributors
+Subject: [PATCH] drawing: ask for the nearest colour with the colour
+
+GdipGetNearestColor takes the colour in the same place it answers in.  The
+declaration said "out", so zero went in, and with a GDI+ that answers the same
+colour on a true colour surface zero came back.  The names, the headings and the
+lines of a PropertyGrid were drawn with it: nothing to see.
+
+
+--- a/mcs/class/System.Drawing/System.Drawing/Graphics.cs
++++ b/mcs/class/System.Drawing/System.Drawing/Graphics.cs
+@@ -1830,9 +1830,9 @@
+ 		
+ 		public Color GetNearestColor (Color color)
+ 		{
+-			int argb;
++			int argb = color.ToArgb ();
+ 			
+-			Status status = GDIPlus.GdipGetNearestColor (nativeObject, out argb);
++			Status status = GDIPlus.GdipGetNearestColor (nativeObject, ref argb);
+ 			GDIPlus.CheckStatus (status);
+ 
+ 			return Color.FromArgb (argb);
+--- a/mcs/class/System.Drawing/System.Drawing/gdipFunctions.cs
++++ b/mcs/class/System.Drawing/System.Drawing/gdipFunctions.cs
+@@ -725,7 +725,7 @@
+ 		internal static extern Status GdipFillPath(IntPtr graphics, IntPtr brush, IntPtr path);
+ 
+ 		[DllImport(GdiPlus)]
+-		internal static extern Status GdipGetNearestColor(IntPtr graphics, out int argb);
++		internal static extern Status GdipGetNearestColor(IntPtr graphics, ref int argb);
+ 
+ 		[DllImport(GdiPlus)]
+ 		internal static extern Status GdipIsVisiblePoint(IntPtr graphics, float x, float y, out bool result);

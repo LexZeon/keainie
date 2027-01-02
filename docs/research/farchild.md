@@ -1,5 +1,30 @@
 # 跨进程子窗口（B176，2026-12-27）
 
+## 第四轮，两个真的进程（2027-01-02）
+
+前三轮的单测用两张窗口表假装两个进程，都过了。一开真软件就露：mRemoteNG 把 PuTTY 的窗口收进自己的面板，里头那扇不贴满、
+不跟着放大、打不进字。差别在于**父窗口不是顶层**，中间隔着一层别的进程的面板，以前往上找父窗口只看得到自己进程的。
+
+三道题，各两个进程，2022、2025 和 32 位三份答案一样：
+
+| 题 | 行 | 问什么 |
+|---|---|---|
+| [embedded.c](../../tools/nt-answers/twenty/embedded.c) | 52 | 找窗口、按点找、摆、成批摆、滚、重画、打印、往下传的消息、跟着父窗口没 |
+| [embfocus.c](../../tools/nt-answers/twenty/embfocus.c) | 96 | 键盘焦点和按键交给里头那扇，来回换前台 |
+| [fgchild.c](../../tools/nt-answers/twenty/fgchild.c) | 13 | 拿子窗口去 SetForegroundWindow、SetActiveWindow、SwitchToThisWindow |
+
+真机的规矩里和以前想的不一样的：
+
+- **子窗口当不成前台**：`SetForegroundWindow(子窗口)` 一律答 0，错误码不动，什么也不变。以前换成它的顶层窗口、答 1。
+  换进别人里头的弹窗（没有 WS_CHILD）不算子窗口，它自己到前台。
+- 父子把两条线程的输入连着，所以**谁都能把焦点给对面**：外面 `SetFocus(里头那扇)`、里头自己 `SetFocus(自己)` 都成，
+  外面的窗口收 WM_KILLFOCUS，按键从这时起归里头的进程。没连着的线程照旧答错误 5。
+- 里头那扇自己要焦点，而前台在别的窗口时，外面那层顶层窗口跟着到前台。
+- 父窗口成批摆（BeginDeferWindowPos）里可以带别的进程的窗口；外层挪动时里头跟着走、不收消息。
+
+现在两种位数各 161 行，只差一行：`MoveWindow(…, TRUE)` 时真机里头先收 WM_PAINT 再收 WM_MOVE、WM_SIZE，我们反过来。没追：
+靠这个先后的程序没见过。
+
 ## 第三轮，按 136 行答案核对消息先后
 
 [64 位](../../tools/nt-answers/farchild/windows-2025.txt)和[32 位](../../tools/nt-answers/farchild/windows-2025-32.txt)的 Windows Server 2025 答案只有第 85 行不同。改前交来的两份底座输出分别对上 118、120 行。改后只跑了[双表测试](../../base/crates/host/src/calls/family.rs)和单进程计时，未跑双进程整题。下文前两轮的行号、待补问项以当时的题为准。

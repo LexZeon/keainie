@@ -3558,7 +3558,9 @@ pub fn is_console_of_mac(fd: BorrowedFd) -> bool {
     logged() || unsafe { libc::isatty(fd.as_raw_fd()) } == 1
 }
 
-/// 句柄指着控制台：终端，或者顶替它的那几个（几个进程之间认的是同一个 Mac 文件）
+/// 句柄指着控制台：终端，或者顶替它的那几个（几个进程之间认的是同一个 Mac 文件）。
+/// NUL 不是：双击开的时候 Mac 这边的标准输入就是 /dev/null，照「同一个文件」认会把程序自己开的 NUL 也认进来，
+/// 控制台窗口里 `程序 > nul` 的字照样印出来（`twenty/nulcon.c` 的 kid 段）
 pub fn is_console(file: &File<MacFile>) -> bool {
     let id = |fd: RawFd| {
         // 安全：stat 全 0 也合法，由系统来写
@@ -3566,7 +3568,9 @@ pub fn is_console(file: &File<MacFile>) -> bool {
         (unsafe { libc::fstat(fd, &mut stat) } == 0).then_some((stat.st_dev, stat.st_ino))
     };
     matches!(file.kind(), Kind::Stream(Stream::Console(_)))
-        || logged() && id(file.storage().raw()).is_some_and(|this| (0..3).any(|fd| id(fd) == Some(this)))
+        || logged()
+            && file.kind() != Kind::Stream(Stream::Null)
+            && id(file.storage().raw()).is_some_and(|this| (0..3).any(|fd| id(fd) == Some(this)))
 }
 
 /// 这个 Mac 进程自己的标准输入、输出或错误，包成 Windows 的文件，加上该给的权限。启动时就关着的是 None。

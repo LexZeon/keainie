@@ -1,0 +1,5 @@
+console: type 2, console mode 1, console write 1 error 0, file write 1
+nul: type 2, console mode 0, console write 0 error 1, file write 1
+nul for both: type 2, console mode 0, console write 0 error 1, file write 1
+pipe: type 3, console mode 0, console write 0 error 1, file write 1
+file: type 1, console mode 0, console write 0 error 6, file write 1

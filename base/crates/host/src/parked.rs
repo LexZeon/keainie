@@ -83,6 +83,11 @@ impl Parked {
         Status::SUCCESS
     }
 
+    /// 还有没有人等着 `number`
+    pub fn has(&self, number: u64) -> bool {
+        self.all().iter().any(|one| one.number == number)
+    }
+
     /// 撤掉挂着的，答撤了几个
     pub fn cancel(&self, wanted: impl Fn(&Request) -> bool) -> usize {
         let mut all = self.all();

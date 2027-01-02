@@ -136,14 +136,17 @@ int wmain(int argc, WCHAR **argv)
         L"ExecutionPolicy", L"ep", L"ex", L"InputFormat", L"inp", L"if", L"OutputFormat",
         L"o", L"of", L"WindowStyle", L"w", L"ConfigurationName", L"config", L"WorkingDirectory", L"wd", NULL
     };
-    BOOL found = installed(), prompt = TRUE;
+    /* -NoExit（文档 about_PowerShell_exe）：做完那句就留在提示符上。electerm、VS Code 的终端都带着它和一句
+       -Command 开，那句是 PowerShell 的话，做不了，提示符照给。 */
+    BOOL found = installed(), prompt = TRUE, stay = FALSE, silent = FALSE;
     for (int i = 1; i < argc; i++) {
         const WCHAR *s = argv[i];
         if (*s != '-' && *s != '/') { prompt = FALSE; break; }
         s++;
+        if (!_wcsicmp(s, L"NoExit") || !_wcsicmp(s, L"noe")) stay = TRUE;
         if (one_of(s, flags)) continue;
         if (one_of(s, values) && i + 1 < argc) { i++; continue; }
-        if (!_wcsicmp(s, L"NonInteractive") || !_wcsicmp(s, L"noni")) { prompt = FALSE; continue; }
+        if (!_wcsicmp(s, L"NonInteractive") || !_wcsicmp(s, L"noni")) { silent = TRUE; continue; }
         if (found) {
             if (!_wcsicmp(s, L"PSConsoleFile")) return error(CONSOLE_FILE);
             if (!_wcsicmp(s, L"EncodedArguments")) return error(ARGUMENTS);
@@ -155,7 +158,7 @@ int wmain(int argc, WCHAR **argv)
     }
     if (found) return run(tail());
     DWORD mode;
-    if (!prompt || !GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &mode)) {
+    if (silent || !(prompt || stay) || !GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &mode)) {
         error(MISSING);
         /* B150：还不能排除安装动作检查退出码，暂留原来的 0。 */
         return 0;

@@ -1,0 +1,35 @@
+detach-nul
+  std 0: null, type 0 error 6, console mode 0 error 6, fd -2, type 0
+  std 1: null, type 0 error 6, console mode 0 error 6, fd -2, type 0
+  std 2: null, type 0 error 6, console mode 0 error 6, fd -2, type 0
+  window 0, code page 0, CONOUT$ error 6
+detach
+  std 0: null, type 0 error 6, console mode 0 error 6, fd -2, type 0
+  std 1: null, type 0 error 6, console mode 0 error 6, fd -2, type 0
+  std 2: null, type 0 error 6, console mode 0 error 6, fd -2, type 0
+  window 0, code page 0, CONOUT$ error 6
+create-detached
+  std 0: null, type 0 error 6, console mode 0 error 6, fd -2, type 0
+  std 1: null, type 0 error 6, console mode 0 error 6, fd -2, type 0
+  std 2: null, type 0 error 6, console mode 0 error 6, fd -2, type 0
+  window 0, code page 0, CONOUT$ error 6
+create-detached-inherit
+  std 0: null, type 0 error 6, console mode 0 error 6, fd -2, type 0
+  std 1: null, type 0 error 6, console mode 0 error 6, fd -2, type 0
+  std 2: null, type 0 error 6, console mode 0 error 6, fd -2, type 0
+  window 0, code page 0, CONOUT$ error 6
+create-nowindow
+  std 0: a handle, type 2, console mode 1, fd the same, type 2
+  std 1: a handle, type 2, console mode 1, fd the same, type 2
+  std 2: a handle, type 2, console mode 1, fd the same, type 2
+  window 0, code page 437, CONOUT$ opens
+create-nowindow-inherit
+  std 0: a handle, type 2, console mode 1, fd the same, type 2
+  std 1: a handle, type 2, console mode 1, fd the same, type 2
+  std 2: a handle, type 2, console mode 1, fd the same, type 2
+  window 0, code page 437, CONOUT$ opens
+create-detached-std
+  std 0: null, type 0 error 6, console mode 0 error 6, fd -2, type 0
+  std 1: null, type 0 error 6, console mode 0 error 6, fd -2, type 0
+  std 2: null, type 0 error 6, console mode 0 error 6, fd -2, type 0
+  window 0, code page 0, CONOUT$ error 6

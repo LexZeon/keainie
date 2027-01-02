@@ -1,0 +1,15 @@
+looks Arial: status 0 | 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10
+looks Arial Black: status 0 | 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10
+looks Microsoft Sans Serif: status 0 | 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10
+looks Impact: status 0 | 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10
+looks Segoe UI: status 0 | 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10
+looks Segoe UI Light: status 0 | 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10
+looks Segoe UI Semibold: status 0 | 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10
+looks Webdings: status 0 | 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10
+looks Wingdings: status 0 | 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10
+looks Courier New: status 0 | 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10
+looks Marlett: status 0 | 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10
+looks Gabriola: status 0 | 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10
+looks Sylfaen: status 0 | 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10
+looks Consolas: status 0 | 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10
+looks Monotype Corsiva: status 14 | 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02
