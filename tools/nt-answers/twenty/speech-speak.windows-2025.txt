@@ -1,0 +1,21 @@
+text 00000000
+text: state 1 error 00000000
+   type audio/wav, at 0, read 1 write 0
+   RIFF WAVE, riff size is the rest 1, format tag 1 channels 1 rate 16000 bits 16, format chunk 18, data at 38, is the rest 1
+   markers 0 0
+   about two seconds 1
+no text 00000000
+no text: state 1 error 00000000
+   type audio/wav, at 0, read 1 write 0
+   RIFF WAVE, riff size is the rest 1, format tag 1 channels 1 rate 16000 bits 16, format chunk 18, data at 38, is the rest 1
+   markers 0 0
+spaces 00000000
+spaces: state 1 error 00000000
+   markers 0 0
+twice as fast: state 1 error 00000000
+   markers 0 0
+   about half 1
+word marks: state 1 error 00000000
+   markers 0 0
+sentence marks: state 1 error 00000000
+   markers 0 0

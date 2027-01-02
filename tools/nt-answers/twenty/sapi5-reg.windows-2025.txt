@@ -1,0 +1,36 @@
+SOFTWARE\Microsoft\Speech\Voices
+  key Tokens
+  token name starts TTS_
+    [] type 1
+    [<language number>] type 1
+    [CLSID] type 1
+    [LangDataPath] type 2
+    [VoicePath] type 2
+    key Attributes
+      [Age] type 1 Adult
+      [Gender] type 1 Male
+      [Language] type 1 409
+      [Name] type 1
+      [SharedPronunciation] type 1 
+      [SpLexicon] type 1
+      [Vendor] type 1
+      [Version] type 1
+SOFTWARE\Microsoft\Speech_OneCore\Voices
+  key Tokens
+  token name starts MSTT
+    [] type 1
+    [<language number>] type 1
+    [CLSID] type 1
+    [LangDataPath] type 2
+    [VoicePath] type 2
+    key Attributes
+      [Age] type 1 Adult
+      [DataVersion] type 1
+      [Gender] type 1 Male
+      [Language] type 1 409
+      [Name] type 1
+      [SayAsSupport] type 1
+      [SharedPronunciation] type 1 
+      [Vendor] type 1
+      [Version] type 1
+user's own 2

@@ -1,0 +1,46 @@
+category 0
+voices 0, some 1
+default token 0, a voice 1
+id in the machine's 1
+plain value 0 1
+CLSID 0 1
+attributes 0
+   Name 0 1
+   Gender 0 1
+   Age 0 1
+   Language 0 1
+   Vendor 0 1
+   Version 0 1
+   the language is a number in hex 1
+none speaks that: 0 0
+voice 0
+volume 100 rate 0
+volume 101 80070057, rate 11 00000000 now 11
+its voice 0 1
+stream 0
+output 0
+speak 0: 00000000, wrote some 1, sensible 1
+   event 1
+   event 7 at 0 long 28
+   event 5 at 0 long 5
+   event 5 at 6 long 5
+   event 5 at 13 long 4
+   event 5 at 18 long 2
+   event 5 at 21 long 1
+   event 5 at 23 long 4
+   event 2
+   status: running 1, last 00000000
+speak 1: 00000000, wrote some 1, sensible 1
+   event 1
+   event 7 at 6 long 29
+   event 5 at 6 long 3
+   event 4 7 7
+   event 5 at 31 long 3
+   event 2
+   status: running 1, last 00000000
+speak 2: 00000000, wrote some 0, sensible 0
+   event 1
+   event 2
+   status: running 1, last 00000000
+later 00000000 done 0
+purge 00000000

@@ -1,0 +1,13 @@
+second interface 0
+options 0
+word marks 0 sentence marks 0
+same options object 1
+volume and so on 0
+volume 1 rate 1 pitch 1
+put 0 00000000 0, 0.5 00000000 0.5, 0 00000000 0
+put 0.5 00000000 0.5, 6 00000000 6, 2 00000000 2
+put 1 00000000 1, 0.49 00000000 0.49, -0.1 00000000 -0.1
+put 1.01 00000000 1.01, 6.1 00000000 6.1, 2.1 00000000 2.1
+put -0.1 00000000 -0.1, 2 00000000 2, 1.5 00000000 1.5
+silence 0
+appended 0 punctuation 0

@@ -1,0 +1,22 @@
+ssml 0 00000000
+ssml 0: state 1 error 00000000
+   markers 0 0
+ssml 1 00000000
+ssml 1: state 1 error 00000000
+   markers 0 1
+      [Speech:Bookmark] [here] in time 1
+ssml 2 00000000
+ssml 2: state 1 error 00000000
+   markers 0 0
+ssml 3 00000000
+ssml 3: state 3 error 80131537
+   no stream 80131537
+ssml 4 00000000
+ssml 4: state 3 error 80131537
+   no stream 80131537
+ssml 5 00000000
+ssml 5: state 3 error 80131537
+   no stream 80131537
+ssml 6 00000000
+ssml 6: state 3 error 80131537
+   no stream 80131537

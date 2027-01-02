@@ -1,0 +1,14 @@
+installed voices 0
+all voices 0, some 1
+first: 0 0 0 0 0, name 1, id under the one core voices 1, language with a region 1, description starts with the name 1 and is longer 1, gender known 1
+past the end 8000000b 0
+default 0
+default: 0 0 0 0 0, name 1, id under the one core voices 1, language with a region 1, description starts with the name 1 and is longer 1, gender known 1
+voice of a new one 0
+voice: 0 0 0 0 0, name 1, id under the one core voices 1, language with a region 1, description starts with the name 1 and is longer 1, gender known 1
+it is the default 1, same object 0
+no voice 00000000
+last voice 0
+it is the last 1
+closable 0 close 0 then voice 80000013 0
+speak after close 80000013 0

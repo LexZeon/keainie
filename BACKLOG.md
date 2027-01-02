@@ -142,9 +142,10 @@
 | B337 | 底座：`tracert` 没有；`ping -r`、`-s` 收下不照做（[echo.md](docs/research/echo.md)） | 1 | 1 | — | 待做 |
 | B338 | 底座：VB6 的运行库 `msvbvm60.dll` 没有（不许再分发，要自己写），PhotoDemon 和一批老软件开不了 | 3 | 5 | — | 待做 |
 | B339 | 上苹果商店和网站版公证：[研究](docs/research/app-store.md)写好了。网站版等开发者账号；商店版等自己翻译 x86（M8）和借来的都换完 | 4 | 5 | — | 等账号 |
-| B340 | 底座：朗读整类没有：`Windows.Media.SpeechSynthesis` 问默认声音答成功却给空的，PDF4QT 一开就崩；SAPI 也只有架子。打算接 Mac 公开的朗读，合成到内存 | 3 | 3 | 1 | 下一版 |
 | B341 | 底座：同一段代码映射两份、从能写那份改、只靠 `cpuid` 让处理器重新看的，旧翻译不会作废（Erlang 一类：Wings 3D、RabbitMQ）。叫过刷新指令缓存的已经对了（[alias.c](tools/nt-answers/twenty/alias.c)）。要做得让「能写」和「能跑」轮流放行 | 2 | 4 | 0.5 | 先在 Mac 上试行不行 |
 | B342 | 底座：GDI+ 量字用的是整数宽，真机用不微调的小数宽，长行差几个点 | 2 | 3 | 0.7 | |
+| B343 | 底座：朗读剩下的（[speech.md](docs/research/speech.md)）：`<pron>` 真按音标念（Mac 收 `<phoneme alphabet="ipa">`）、字幕轨、`ISpeechDataKey`、`SpCustomStream`、压缩的声音格式；语音识别整类没有 | 2 | 2 | 0.5 | |
+| B344 | 底座：声音库（mmdevapi）自己的线程叫了 COM，程序没叫过也算已经在套间里；真机不算。Wine 自带的朗读测试两条 | 1 | 3 | 1 | |
 | B251 | [合树后无头验收](docs/research/verifypack.md)。四组入口已接，待在有配套 rt、SDK 的 Mac 上跑全，核对超时、真显卡和网页截图。 | — | — | — | 待外验 |
 | B252 | [底座 0.1.1 发版准备](docs/research/release011.md)。离线续装和同盘换版测试已过。v5-116 那笔的整包从头验完（App 五十项、二十五款过二十二），等用户点头公开。公开后再登记下载摘要，保留 0.1.0。 | — | — | — | 未发布 |
 | B253 | [App 和命令行失败提示](docs/research/appux.md)，[ADR 0395](docs/adr/0395-appux.md)。30 种语言的恢复提示和短诊断已接。待外验启动器弹窗、安装更新、真实故障，补后台附件通知和旧错误明细翻译。 | — | — | — | 待外验 |

@@ -118,7 +118,7 @@ CrossOver 或者公开的 Windows 实测数字（写明出处）。
 | 第九批二十款 | 2027-01-01，v5-133 | 20 / 20 | 15 / 20 | 二十款都开到主界面，十七款做成一件平常的事（v5-134）；头一次 TigerVNC 收不到鼠标、OpenTTD 一开局就崩；Betaflight 没有飞控、UAD-ng 没有手机、Kodi 没有片库，没做成事，算没过 |
 | 第十批二十款 | 2027-01-01，v5-134 | 18 / 20 | 16 / 20 | 二十款都开得到、每款做成一件平常的事（v5-135 十八款，v5-136 加 Starward、ContextMenuManager）；头一次 Simutrans 没有字、Ditto 双击没反应、ContextMenuManager 弹框的按钮空白、Starward 卡在欢迎页；PDF 补丁丁、Motrix 停在条款那一步，换了别的 |
 | 第十一批二十款 | 2027-01-01，v5-136 | 20 / 20 | 19 / 20 | 没过的是 GitHub Desktop：仓库建好了、提交也成，可一进去就弹报错框（它带的 git-lfs 一启动就问「Negotiate」安全包，我们没有；v5-137 写好以后二十款全做成）；Collapse Launcher、OpenToonz 停在条款那一步，换了别的 |
-| 第十二批二十款 | 2027-01-02，v5-137 | 16 / 20 | 13 / 20 | 十八款开得到，十八款做成一件平常的事：Pale Moon 的粗体中文、mRemoteNG 的属性表和里头的 PuTTY、electerm 的终端、Dependencies、TiddlyDesktop 都好了（TiddlyDesktop「建一个空库」会退，真 Windows 上一样，是它自己的毛病，改成加一个现成的库、写一条）；剩 PDF4QT 要朗读（B340）、Wings 3D（B341）；Money Manager Ex 停在条款、AssaultCube 要先装的 OpenAL 带条款，换了别的 |
+| 第十二批二十款 | 2027-01-02，v5-137 | 16 / 20 | 13 / 20 | 十九款开得到，十九款做成一件平常的事：Pale Moon 的粗体中文、mRemoteNG 的属性表和里头的 PuTTY、electerm 的终端、Dependencies、TiddlyDesktop 都好了（TiddlyDesktop「建一个空库」会退，真 Windows 上一样，是它自己的毛病，改成加一个现成的库、写一条）；PDF4QT 要的朗读写好了，打开了一份三页的 PDF（v5-138）；剩 Wings 3D（B341）；Money Manager Ex 停在条款、AssaultCube 要先装的 OpenAL 带条款，换了别的 |
 
 ## 测量记录
 

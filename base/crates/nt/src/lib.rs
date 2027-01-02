@@ -116,6 +116,7 @@ pub mod sink;
 pub mod smbios;
 pub mod socket;
 pub mod space;
+pub mod speech;
 pub mod standin;
 pub mod start;
 pub mod stream;
@@ -312,6 +313,7 @@ impl Status {
     pub const END_OF_FILE: Status = Status(0xC000_0011);
     pub const UNSUCCESSFUL: Status = Status(0xC000_0001);
     /// 资源不够（文档「NTSTATUS Values」）：开子进程时系统不给开进程、建通道
+    pub const DATA_ERROR: Status = Status(0xC000_003E);
     pub const INSUFFICIENT_RESOURCES: Status = Status(0xC000_009A);
     pub const INVALID_IMAGE_FORMAT: Status = Status(0xC000_007B);
     /// 文档「System Error Codes (0-499)」的 ERROR_EXE_MACHINE_TYPE_MISMATCH（216），照「NTSTATUS_FROM_WIN32」包起来，

@@ -1,0 +1,66 @@
+SAPI.SpVoice 00000000 00000000
+GetVoices 00000000 type 9
+Count 00000000 some 1
+Item 00000000
+GetDescription 00000000 text 1
+GetAttribute 00000000 text 1
+GetAttribute none 8004503a
+Id 00000000 8
+MatchesAttributes 00000000 type 11
+Item 99 80045039
+_NewEnum 00000000 type 13
+   next 00000000 1 type 9
+put Voice 00000000
+Voice 00000000 9
+Rate 00000000 type 3 value 0
+Volume 00000000 type 3 value 100
+EventInterests 00000000 type 3 value 0
+Priority 00000000 type 3 value 0
+AlertBoundary 00000000 type 3 value 32
+SynchronousSpeakTimeout 00000000 type 3 value 10000
+AllowAudioOutputFormatChangesOnNextSet 00000000 type 11 value -1
+put Rate 00000000 Volume 00000000 too loud 80070057
+Status 00000000
+   RunningState 00000000 type 3 value 1
+   CurrentStreamNumber 00000000 type 3 value 0
+   LastStreamNumberQueued 00000000 type 3 value 0
+   LastHResult 00000000 type 3 value 0
+   InputWordPosition 00000000 type 3 value 0
+   InputWordLength 00000000 type 3 value 0
+   InputSentencePosition 00000000 type 3 value 0
+   InputSentenceLength 00000000 type 3 value 0
+   LastBookmark 00000000 type 8 value 0
+   LastBookmarkId 00000000 type 3 value 0
+   PhonemeId 00000000 type 2 value 0
+   VisemeId 00000000 type 2 value 0
+SAPI.SpFileStream 00000000 00000000
+Open 00000000
+Format 00000000
+   Type 00000000 22
+   GetWaveFormatEx 00000000
+      FormatTag 00000000 type 2 value 1
+      Channels 00000000 type 2 value 1
+      SamplesPerSec 00000000 type 3 value 22050
+      AvgBytesPerSec 00000000 type 3 value 44100
+      BlockAlign 00000000 type 2 value 2
+      BitsPerSample 00000000 type 2 value 16
+put AudioOutputStream 00000000
+Speak 00000000 stream 1
+WaitUntilDone 00000000 -1
+Close 00000000
+file: RIFF WAVEfmt , riff size right 1, rate 22050 bits 16, format chunk 18, data data right 1, some sound 1
+SAPI.SpVoice 00000000 00000000
+SAPI.SpMemoryStream 00000000 00000000
+into memory 00000000
+play the file into it 00000000
+speak into it 00000000
+GetData 00000000 type 2011 some 1
+SAPI.SpAudioFormat 00000000 00000000
+Type 00000000 0
+put Type 00000000
+put Format 00000000
+SAPI.SpObjectTokenCategory 00000000 00000000
+SetId 00000000
+EnumerateTokens 00000000
+Default 00000000 8
+SAPI.SpObjectToken 00000000 00000000

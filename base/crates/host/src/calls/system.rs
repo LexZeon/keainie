@@ -130,6 +130,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if level == base_nt::images::NUMBER {
             return self.decode_image(a);
         }
+        if level == base_nt::speech::NUMBER {
+            return self.read_aloud(a);
+        }
         // 0321，底座进程内的约定，两个位数的记录同宽。PowerSetRequest 等的计数见 base_nt::power。
         if level == 0x4b505752 {
             base_nt::power::on_change(crate::power::apply);

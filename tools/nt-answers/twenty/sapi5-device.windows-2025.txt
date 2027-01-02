@@ -1,0 +1,5 @@
+no output 8004503a
+output stream 8004503a
+output token 00000001
+ours 00000000 00000000 22050 16 token 00000001
+sound out 00000000

@@ -838,6 +838,7 @@ B175　[下载和 PDF](webview-files.md)用写入句柄交付或取消，待验�
 | 能不能上苹果商店：条款、同类怎么上的、沙盒里真跑 | 能，要先改四件：借来的 Wine、靠 Rosetta、共享内存的做法、整个 Mac 当 Z 盘；网站版（签名加公证）现在就走得通 | [app-store.md](app-store.md) |
 | 集成登录（NTLM、Negotiate、没进域的 Kerberos）：程序一启动就问，以前一个都不给 | 照公开规格自己写，不靠 Samba；十四段、两种位数各 736 行对真 Windows 一行不差，GitHub Desktop 不再弹报错框 | [logon.md](logon.md) |
 | 回声（ping）：批处理拿它当「等几秒」，软件拿它看网通不通 | 以前一律失败；现在六段、两种位数各 103 行全对，不要管理员权限 | [echo.md](echo.md) |
+| 朗读：新式的 `SpeechSynthesizer` 和老的 SAPI，以前一套答成功却给空的、一套只有架子 | 两套都照真 Windows 写，嗓子用 Mac 自己的；PDF4QT 开得了，Electron 网页能朗读；另有一块不出声的假声卡专给测试用 | [speech.md](speech.md) |
 | 第十批二十款软件照出来的根：开程序的命令行、常在的登记键、字体次序、热键和前台、建窗口时显示、窗口设置、云母底、汉字同一款 | 八类；头一次 18/20 开得到、16/20 做得完一件平常的事 | [tenth-batch-roots.md](tenth-batch-roots.md) |
 | WinHTTP 的 cookie、请求头、回应、日期（一个聊天软件连不上照出来的） | 三份考题 1,393 行对真 Windows 一行不差；经代理时会崩、同名的头只发最后一行、长头截断、分块正文读成空的都修了 | [winhttp.md](winhttp.md) |
 | 透明窗口里显卡画的画面怎么和底下混（GTK 4、GLFW、SDL） | OpenGL、老式 D3D11、D3D9 都透出底下的窗口；十段满分，带边框的 58 行差 1 行 | [glass-windows.md](glass-windows.md) |

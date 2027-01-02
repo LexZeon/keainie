@@ -1,0 +1,16 @@
+info 00000000 interest 0 queued 0 count 0
+handle before 1
+event 00000000 handle 1
+speak 00000000 stream 1 signalled 258
+queue more than interest 80070057
+interest only 00000000 240000004 0
+signalled 0 stream 1
+none 00000000 0
+wait 00000001
+priority 0 boundary 5 timeout 10000
+over 00000000 boundary 00000000 timeout 00000000
+done event 1 state 0
+paused: done 258 wait 00000001 running 0 current 1 last 1 resumed 00000000 done 0 running 1 current 1 last 1
+resume too many 00000000
+skip idle 00000000 0 word 80070057
+windows 00000000 0

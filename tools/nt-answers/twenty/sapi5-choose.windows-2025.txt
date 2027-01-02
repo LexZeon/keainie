@@ -1,0 +1,33 @@
+before an id 80045001
+id 00000000 again 80045002
+it is 00000000 HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech\Voices
+required [] 00000000 all 1 some 1
+required [Language=409] 00000000 all 1 some 1
+required [language=409] 00000000 all 1 some 1
+required [Language=409;Gender=Female] 00000000 all 0 some 1
+required [Gender=Female;Gender=Male] 00000000 all 0 some 0
+required [Gender!=Female] 00000000 all 0 some 1
+required [Gender] 00000000 all 1 some 1
+required [Nothing] 00000000 all 0 some 0
+required [Nothing=1] 00000000 all 0 some 0
+required [Nothing!=1] 00000000 all 1 some 1
+required [Gender=female] 00000000 all 0 some 1
+required [Language=409;9] 00000000 all 0 some 0
+required [Language=9] 00000000 all 0 some 0
+required [Gender=Fem] 00000000 all 0 some 0
+required [;;] 00000000 all 1 some 1
+required [Gender = Female] 00000000 all 0 some 1
+optional [] 00000000 all 1
+optional [Language=409;Gender=Female] 00000000 all 1
+optional [Gender] 00000000 all 1
+optional [Nothing!=1] 00000000 all 1
+optional [Language=9] 00000000 all 1
+optional [Gender = Female] 00000000 all 1
+its category 00000000 HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech\Voices
+item 0 00000000 item 99 80045039 reset 00000000 skip 99 00000001 next 00000001 0
+clone 00000000
+no key 8004503a no value 8004503a no number 8004503a value 99 80045039 key 0 00000000 Attributes key 9 80045039
+token by id 00000000 same 1 again 80045002
+missing one 8004503a
+its windows 00000000 0
+engine 00000000 1

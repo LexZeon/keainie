@@ -1593,6 +1593,7 @@ mod paste;
 pub mod pasteboard;
 pub mod relay;
 pub(crate) mod sleep;
+pub(crate) mod speech;
 pub mod surfaces;
 pub(crate) mod tray;
 pub(crate) mod webview;

@@ -253,6 +253,7 @@ mod session;
 mod shape;
 mod sink;
 mod socket;
+mod speech;
 pub(crate) mod stage;
 mod track;
 mod trackpad;

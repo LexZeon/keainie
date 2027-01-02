@@ -26,6 +26,7 @@ fn main() {
     cocoa_part("workspace");
     cocoa_part("panels");
     cocoa_part("formats");
+    cocoa_part("speech");
     println!("cargo:rerun-if-changed=src/cocoa/pdf-dash.inc");
     println!("cargo:rerun-if-changed=src/cocoa/pdf-palette.inc");
     println!("cargo:rerun-if-changed=src/cocoa/pdf-bitmap.inc");

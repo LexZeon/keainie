@@ -1,0 +1,89 @@
+0: 00000000 something
+   event 1 type 0 stream 1
+   event 3 type 1 stream 1
+   event 7 type 0 stream 1 at 3 long 16
+   event 5 type 0 stream 1 at 3 long 5
+   event 5 type 0 stream 1 at 13 long 5
+   event 2 type 0 stream 1
+1: 00000000 something
+   event 1 type 0 stream 1
+   event 3 type 1 stream 1
+   event 7 type 0 stream 1 at 19 long 12
+   event 5 type 0 stream 1 at 19 long 5
+   event 5 type 0 stream 1 at 25 long 5
+   event 2 type 0 stream 1
+2: 00000000 something
+   event 1 type 0 stream 1
+   event 3 type 1 stream 1
+   event 7 type 0 stream 1 at 16 long 12
+   event 5 type 0 stream 1 at 16 long 5
+   event 5 type 0 stream 1 at 22 long 5
+   event 2 type 0 stream 1
+3: 80045042 nothing
+4: 00000000 something
+   event 1 type 0 stream 1
+   event 3 type 1 stream 1
+   event 7 type 0 stream 1 at 7 long 12
+   event 5 type 0 stream 1 at 7 long 5
+   event 5 type 0 stream 1 at 13 long 5
+   event 2 type 0 stream 1
+5: 00000000 something
+   event 1 type 0 stream 1
+   event 3 type 1 stream 1
+   event 7 type 0 stream 1 at 21 long 12
+   event 5 type 0 stream 1 at 21 long 5
+   event 5 type 0 stream 1 at 27 long 5
+   event 2 type 0 stream 1
+6: 00000000 something
+   event 1 type 0 stream 1
+   event 3 type 1 stream 1
+   event 7 type 0 stream 1 at 65 long 12
+   event 5 type 0 stream 1 at 65 long 5
+   event 5 type 0 stream 1 at 71 long 5
+   event 2 type 0 stream 1
+7: 00000000 something
+   event 1 type 0 stream 1
+   event 3 type 1 stream 1
+   event 7 type 0 stream 1 at 82 long 14
+   event 5 type 0 stream 1 at 82 long 5
+   event 5 type 0 stream 1 at 91 long 5
+   event 2 type 0 stream 1
+8: 80045003 nothing
+9: 00000000 something
+   event 1 type 0 stream 1
+   event 3 type 1 stream 1
+   event 7 type 0 stream 1 at 16 long 12
+   event 5 type 0 stream 1 at 16 long 5
+   event 5 type 0 stream 1 at 22 long 5
+   event 2 type 0 stream 1
+10: 00000000 something
+   event 1 type 0 stream 1
+   event 3 type 1 stream 1
+   event 7 type 0 stream 1 at 82 long 12
+   event 5 type 0 stream 1 at 82 long 5
+   event 5 type 0 stream 1 at 88 long 5
+   event 2 type 0 stream 1
+11: 80045003 nothing
+12: 00000000 something
+   event 1 type 0 stream 1
+   event 3 type 1 stream 1
+   event 7 type 0 stream 1 at 0 long 12
+   event 5 type 0 stream 1 at 0 long 5
+   event 5 type 0 stream 1 at 6 long 5
+   event 2 type 0 stream 1
+13: 80045003 nothing
+14: 80045004 nothing
+15: 00000000 something
+   event 1 type 0 stream 1
+   event 3 type 1 stream 1
+   event 7 type 0 stream 1 at 0 long 12
+   event 5 type 0 stream 1 at 0 long 5
+   event 5 type 0 stream 1 at 6 long 5
+   event 2 type 0 stream 1
+16: 00000000 something
+   event 1 type 0 stream 1
+   event 3 type 1 stream 1
+   event 7 type 0 stream 1 at 0 long 12
+   event 5 type 0 stream 1 at 0 long 5
+   event 5 type 0 stream 1 at 6 long 5
+   event 2 type 0 stream 1

@@ -2787,3 +2787,31 @@ twenty/fgchild.c	twenty/fgchild-a.windows-2025.txt	13	-luser32	a
 twenty/fgchild.c	twenty/fgchild-a.windows-2025.txt	13	-m32 -luser32	a
 twenty/synbold.cpp	twenty/synbold-width.windows-2025.txt	140	-lgdiplus -lgdi32 -luser32	width
 twenty/synbold.cpp	twenty/synbold-style.windows-2025.txt	11	-lgdiplus -lgdi32 -luser32	style
+twenty/speech.cpp	twenty/speech-winrt.windows-2025.txt	14	-lole32 -loleaut32 -lruntimeobject -lshcore -luuid -lsapi	winrt
+twenty/speech.cpp	twenty/speech-winrt.windows-2025.txt	14	-m32 -lole32 -loleaut32 -lruntimeobject -lshcore -luuid -lsapi	winrt
+twenty/speech.cpp	twenty/speech-options.windows-2025.txt	13	-lole32 -loleaut32 -lruntimeobject -lshcore -luuid -lsapi	options
+twenty/speech.cpp	twenty/speech-options.windows-2025.txt	13	-m32 -lole32 -loleaut32 -lruntimeobject -lshcore -luuid -lsapi	options
+twenty/speech.cpp	twenty/speech-speak.windows-2025.txt	21	-lole32 -loleaut32 -lruntimeobject -lshcore -luuid -lsapi	speak
+twenty/speech.cpp	twenty/speech-speak.windows-2025.txt	21	-m32 -lole32 -loleaut32 -lruntimeobject -lshcore -luuid -lsapi	speak
+twenty/speech.cpp	twenty/speech-ssml.windows-2025.txt	22	-lole32 -loleaut32 -lruntimeobject -lshcore -luuid -lsapi	ssml
+twenty/speech.cpp	twenty/speech-ssml.windows-2025.txt	22	-m32 -lole32 -loleaut32 -lruntimeobject -lshcore -luuid -lsapi	ssml
+twenty/speech.cpp	twenty/speech-sapi.windows-2025.txt	46	-lole32 -loleaut32 -lruntimeobject -lshcore -luuid -lsapi	sapi
+twenty/speech.cpp	twenty/speech-sapi.windows-2025.txt	46	-m32 -lole32 -loleaut32 -lruntimeobject -lshcore -luuid -lsapi	sapi
+twenty/sapi5.cpp	twenty/sapi5-reg.windows-2025.txt	4	-lole32 -loleaut32 -luuid -lsapi	reg
+twenty/sapi5.cpp	twenty/sapi5-reg.windows-2025.txt	4	-m32 -lole32 -loleaut32 -luuid -lsapi	reg
+twenty/sapi5.cpp	twenty/sapi5-choose.windows-2025.txt	31	-lole32 -loleaut32 -luuid -lsapi	choose
+twenty/sapi5.cpp	twenty/sapi5-choose.windows-2025.txt	31	-m32 -lole32 -loleaut32 -luuid -lsapi	choose
+twenty/sapi5.cpp	twenty/sapi5-told.windows-2025.txt	16	-lole32 -loleaut32 -luuid -lsapi	told
+twenty/sapi5.cpp	twenty/sapi5-told.windows-2025.txt	16	-m32 -lole32 -loleaut32 -luuid -lsapi	told
+twenty/sapi5.cpp	twenty/sapi5-tags.windows-2025.txt	178	-lole32 -loleaut32 -luuid -lsapi	tags
+twenty/sapi5.cpp	twenty/sapi5-tags.windows-2025.txt	178	-m32 -lole32 -loleaut32 -luuid -lsapi	tags
+twenty/sapi5.cpp	twenty/sapi5-script.windows-2025.txt	66	-lole32 -loleaut32 -luuid -lsapi	script
+twenty/sapi5.cpp	twenty/sapi5-script.windows-2025.txt	66	-m32 -lole32 -loleaut32 -luuid -lsapi	script
+twenty/sapi5.cpp	twenty/sapi5-device.windows-2025.txt	5	-lole32 -loleaut32 -luuid -lsapi	device
+twenty/sapi5.cpp	twenty/sapi5-device.windows-2025.txt	5	-m32 -lole32 -loleaut32 -luuid -lsapi	device
+twenty/sayodd.cpp	twenty/sayodd-broken.windows-2025.txt	320	-lole32 -loleaut32 -luuid -lsapi	broken
+twenty/sayodd.cpp	twenty/sayodd-broken.windows-2025.txt	320	-m32 -lole32 -loleaut32 -luuid -lsapi	broken
+twenty/sayodd.cpp	twenty/sayodd-plain.windows-2025.txt	89	-lole32 -loleaut32 -luuid -lsapi	plain
+twenty/sayodd.cpp	twenty/sayodd-plain.windows-2025.txt	89	-m32 -lole32 -loleaut32 -luuid -lsapi	plain
+twenty/sayodd.cpp	twenty/sayodd-purge.windows-2025.txt	45	-lole32 -loleaut32 -luuid -lsapi	purge
+twenty/sayodd.cpp	twenty/sayodd-purge.windows-2025.txt	45	-m32 -lole32 -loleaut32 -luuid -lsapi	purge
