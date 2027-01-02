@@ -119,6 +119,7 @@ CrossOver 或者公开的 Windows 实测数字（写明出处）。
 | 第十批二十款 | 2027-01-01，v5-134 | 18 / 20 | 16 / 20 | 二十款都开得到、每款做成一件平常的事（v5-135 十八款，v5-136 加 Starward、ContextMenuManager）；头一次 Simutrans 没有字、Ditto 双击没反应、ContextMenuManager 弹框的按钮空白、Starward 卡在欢迎页；PDF 补丁丁、Motrix 停在条款那一步，换了别的 |
 | 第十一批二十款 | 2027-01-01，v5-136 | 20 / 20 | 19 / 20 | 没过的是 GitHub Desktop：仓库建好了、提交也成，可一进去就弹报错框（它带的 git-lfs 一启动就问「Negotiate」安全包，我们没有；v5-137 写好以后二十款全做成）；Collapse Launcher、OpenToonz 停在条款那一步，换了别的 |
 | 第十二批二十款 | 2027-01-02，v5-137 | 16 / 20 | 13 / 20 | 十九款开得到，十九款做成一件平常的事：Pale Moon 的粗体中文、mRemoteNG 的属性表和里头的 PuTTY、electerm 的终端、Dependencies、TiddlyDesktop 都好了（TiddlyDesktop「建一个空库」会退，真 Windows 上一样，是它自己的毛病，改成加一个现成的库、写一条）；PDF4QT 要的朗读写好了，打开了一份三页的 PDF（v5-138）；剩 Wings 3D（B341）；Money Manager Ex 停在条款、AssaultCube 要先装的 OpenAL 带条款，换了别的 |
+| 第十三批二十款 | 2027-01-02，v5-139 | 19 / 20 | 19 / 20 | 没过的是 Praat：一开就拿 `sscanf "%td"` 自查，我们不认；整类重写以后二十款全做成（顺手照出来它的菜单条是空的：插菜单项时说的那一项不在，真 Windows 加在最后，我们没加）；GanttProject 停在条款那一步，换了 Ludusavi |
 
 ## 测量记录
 
@@ -265,6 +266,7 @@ Rio 终端打得了命令（它默认开 PowerShell，成品里没有引擎，�
 从第十批起两列都在动手修以前记好，挑的时候避开没有设备、没有账号就做不成事的。
 **按验收那把尺子数：第九批 15/20、第十批 16/20、第十一批 19/20，合起来 50/60，还差四款到九成（54）。** 
 **第十二批头一次 13/20，第十、十一、十二批合起来 48/60，离 54 差六款，没过。** 往后滚：第十一、十二、十三批最多 52，所以要第十三、十四两批都好才够。
+**第十三批头一次 19/20，第十一、十二、十三批合起来 51/60，离 54 差三款，没过。** 第十二、十三、十四批最多 52，也不够；要第十四、十五两批合起来至少 35/40。
 
 第十一批各做了什么（头一次，都在动手修以前记）：
 
@@ -315,6 +317,31 @@ Rio 终端打得了命令（它默认开 PowerShell，成品里没有引擎，�
 | Dependencies | WPF | 没开：Mono 说没有 `pa-IN` |
 | Wings 3D | Erlang、wxWidgets、OpenGL | 没开：同一段代码映射两份，改了看不见（B341） |
 | TiddlyDesktop | NW.js | 没有窗口 |
+
+第十三批各做了什么（头一次，都在动手修以前记）：
+
+| 软件 | 画界面用的 | 做了什么 |
+| --- | --- | --- |
+| RSS Guard | Qt 6 | 加一个本机的订阅，看一篇中文文章 |
+| LazPaint | Lazarus | 画一笔、存成 PNG |
+| Ludusavi | Rust iced | 加一个自定的游戏、备份存档 |
+| MyPaint | GTK 3、Python | 画一笔、存成 PNG |
+| Nushell | 控制台 | 列文件夹、算一条管道 |
+| Praat | 自己的 | 没开：`sscanf "%td"` 自查没过 |
+| NetHack | Win32 图块 | 开局走三步 |
+| Twine | Electron | 写一段、链出新的一段 |
+| Ksnip | Qt 5 | 开图、加箭头、存 |
+| Veusz | PyQt | 画一条正弦、导出 |
+| Cute Chess | Qt | 走几步棋 |
+| Mudlet | Qt、Lua | 连自己本机的小服务，发一句、收到回话 |
+| Freeciv | GTK 4 | 开一局、走一回合 |
+| KDiff3 | KDE | 比两份文件 |
+| MusicBrainz Picard | PyQt 6 | 改歌名、写进 wav |
+| MuPDF | Win32 | 开三页 PDF、翻页 |
+| Jmol | Java Swing | 看一个分子、转 |
+| Hourglass | WPF | 倒数十秒 |
+| TrenchBroom | Qt、OpenGL | 新建地图、画一块、存 |
+| Goxel | ImGui、OpenGL | 画几个体素、存 |
 
 每次一段：版本、来源、摘要核没核、哪条路、到了几档、卡在哪。
 

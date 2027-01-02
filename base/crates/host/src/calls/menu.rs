@@ -432,10 +432,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// `NtUserSetMenuDefaultItem(菜单, 哪一项, 是不是位置)`
+    /// `NtUserSetMenuDefaultItem(菜单, 哪一项, 是不是位置)`：菜单在、没有这一项的答 0，错误码不动（`twenty/menuwhere.c`）
     pub(super) fn set_menu_default_item(&self, a: &Arguments) -> Status {
         if self.icons.set_default_item(a.get(0), a.get(1) as u32, a.get(2) as u32 != 0) {
             Status(1)
+        } else if self.icons.is_menu(a.get(0)) {
+            Status(0)
         } else {
             self.missing_item(a.get(0))
         }

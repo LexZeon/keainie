@@ -2815,3 +2815,51 @@ twenty/sayodd.cpp	twenty/sayodd-plain.windows-2025.txt	89	-lole32 -loleaut32 -lu
 twenty/sayodd.cpp	twenty/sayodd-plain.windows-2025.txt	89	-m32 -lole32 -loleaut32 -luuid -lsapi	plain
 twenty/sayodd.cpp	twenty/sayodd-purge.windows-2025.txt	45	-lole32 -loleaut32 -luuid -lsapi	purge
 twenty/sayodd.cpp	twenty/sayodd-purge.windows-2025.txt	45	-m32 -lole32 -loleaut32 -luuid -lsapi	purge
+twenty/spell.cpp	twenty/spell-langs.windows-2025.txt	19	-lole32 -luuid -luser32	langs
+twenty/spell.cpp	twenty/spell-langs.windows-2025.txt	19	-m32 -lole32 -luuid -luser32	langs
+twenty/spell.cpp	twenty/spell-text.windows-2025.txt	73	-lole32 -luuid -luser32	text
+twenty/spell.cpp	twenty/spell-text.windows-2025.txt	73	-m32 -lole32 -luuid -luser32	text
+twenty/spell.cpp	twenty/spell-suggest.windows-2025.txt	11	-lole32 -luuid -luser32	suggest
+twenty/spell.cpp	twenty/spell-suggest.windows-2025.txt	11	-m32 -lole32 -luuid -luser32	suggest
+twenty/spell.cpp	twenty/spell-own.windows-2025.txt	36	-lole32 -luuid -luser32	own
+twenty/spell.cpp	twenty/spell-own.windows-2025.txt	36	-m32 -lole32 -luuid -luser32	own
+twenty/spell.cpp	twenty/spell-option.windows-2025.txt	11	-lole32 -luuid -luser32	option
+twenty/spell.cpp	twenty/spell-option.windows-2025.txt	11	-m32 -lole32 -luuid -luser32	option
+twenty/spell.cpp	twenty/spell-heard.windows-2025.txt	8	-lole32 -luuid -luser32	heard
+twenty/spell.cpp	twenty/spell-heard.windows-2025.txt	8	-m32 -lole32 -luuid -luser32	heard
+twenty/spellodd.cpp	twenty/spellodd-odd.windows-2025.txt	141	-lole32 -luuid -luser32	odd
+twenty/spellodd.cpp	twenty/spellodd-odd.windows-2025.txt	141	-m32 -lole32 -luuid -luser32	odd
+twenty/spellodd.cpp	twenty/spellodd-files.windows-2025.txt	12	-lole32 -luuid -luser32	files
+twenty/spellodd.cpp	twenty/spellodd-files.windows-2025.txt	12	-m32 -lole32 -luuid -luser32	files
+twenty/desktops.cpp	twenty/desktops-a.windows-2025.txt	16	-lole32 -luuid -luser32	a
+twenty/desktops.cpp	twenty/desktops-a.windows-2025.txt	16	-m32 -lole32 -luuid -luser32	a
+twenty/desktops.cpp	twenty/desktops-m.windows-2025.txt	16	-lole32 -luuid -luser32	m
+twenty/desktops.cpp	twenty/desktops-m.windows-2025.txt	16	-m32 -lole32 -luuid -luser32	m
+twenty/scanprint.c	twenty/scanprint-grid.windows-2025.txt	189	-luser32	grid
+twenty/scanprint.c	small32/scanprint-grid.windows-2025.txt	189	-m32 -luser32	grid
+twenty/scanprint.c	twenty/scanprint-odd.windows-2025.txt	634	-luser32	odd
+twenty/scanprint.c	small32/scanprint-odd.windows-2025.txt	634	-m32 -luser32	odd
+twenty/scanprint.c	twenty/scanprint-odder.windows-2025.txt	1194	-luser32	odder
+twenty/scanprint.c	small32/scanprint-odder.windows-2025.txt	1194	-m32 -luser32	odder
+twenty/scanprint.c	twenty/scanprint-oddest.windows-2025.txt	726	-luser32	oddest
+twenty/scanprint.c	small32/scanprint-oddest.windows-2025.txt	726	-m32 -luser32	oddest
+twenty/scanprint.c	twenty/scanprint-sizes.windows-2025.txt	217	-luser32	sizes
+twenty/scanprint.c	twenty/scanprint-sizes.windows-2025.txt	217	-m32 -luser32	sizes
+twenty/scanprint.c	twenty/scanprint-files.windows-2025.txt	234	-luser32	files
+twenty/scanprint.c	twenty/scanprint-files.windows-2025.txt	234	-m32 -luser32	files
+twenty/scanprint.c	twenty/scanprint-langs.windows-2025.txt	576	-luser32	langs
+twenty/scanprint.c	twenty/scanprint-langs.windows-2025.txt	576	-m32 -luser32	langs
+twenty/scanprint.c	twenty/scanprint-print.windows-2025.txt	135	-luser32	print
+twenty/scanprint.c	small32/scanprint-print.windows-2025.txt	135	-m32 -luser32	print
+twenty/scanprint.c	twenty/scanprint-printodd.windows-2025.txt	444	-luser32	printodd
+twenty/scanprint.c	small32/scanprint-printodd.windows-2025.txt	444	-m32 -luser32	printodd
+twenty/scanprint.c	twenty/scanprint-failed.windows-2025.txt	317	-luser32	failed
+twenty/scanprint.c	twenty/scanprint-failed.windows-2025.txt	317	-m32 -luser32	failed
+twenty/notnumber.c	twenty/notnumber-n0.windows-2025.txt	13	-luser32	n0
+twenty/notnumber.c	twenty/notnumber-n0.windows-2025.txt	13	-m32 -luser32	n0
+twenty/notnumber.c	twenty/notnumber-n8.windows-2025.txt	13	-luser32	n8
+twenty/notnumber.c	twenty/notnumber-n8.windows-2025.txt	13	-m32 -luser32	n8
+twenty/notnumber.c	twenty/notnumber-m.windows-2025.txt	13	-luser32	m
+twenty/notnumber.c	twenty/notnumber-m.windows-2025.txt	13	-m32 -luser32	m
+twenty/menuwhere.c	twenty/menuwhere-a.windows-2025.txt	80	-luser32	a
+twenty/menuwhere.c	twenty/menuwhere-a.windows-2025.txt	80	-m32 -luser32	a

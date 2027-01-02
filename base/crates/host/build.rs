@@ -27,6 +27,7 @@ fn main() {
     cocoa_part("panels");
     cocoa_part("formats");
     cocoa_part("speech");
+    cocoa_part("spelling");
     println!("cargo:rerun-if-changed=src/cocoa/pdf-dash.inc");
     println!("cargo:rerun-if-changed=src/cocoa/pdf-palette.inc");
     println!("cargo:rerun-if-changed=src/cocoa/pdf-bitmap.inc");

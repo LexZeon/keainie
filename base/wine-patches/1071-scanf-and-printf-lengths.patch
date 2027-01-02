@@ -1,0 +1,2416 @@
+From: Keainie contributors
+Subject: [PATCH] msvcrt: scanf 一族重写，printf 的长度写法照真机，新老两代各照各的
+
+以前同一份 scanf.h 反复引十六遍，长度写法只认得一部分（%td、%zd 不认），没读成时答多少、停在哪个字、过大的数、inf 和 nan
+都和真机不一样；Praat 一开就靠 sscanf "%td" 自查，起不来。
+
+- scanf.c：一个解析器管全部（字串、文件、控制台，窄的宽的，带不带大小），删掉 scanf.h。新的运行库（ucrtbase）和老的
+  （msvcrt 到 msvcr120）规矩不同，按版本分开。最常走的那条路拉直了，「%d %d %d」从 228 纳秒降到 110。
+- printf.h：长度写法、%n 默认关、%5%、%p 带长度、%a 的默认位数和补齐、nan(ind)、nan(snan)、1.#SNAN 各照各的。
+- wcs.c：打印没成时答 -1，留下已经写的；老的写满了记 ERANGE。
+- locale.c：老的运行库不收 65001。
+- 自带的测试里 9 条「还没做」的现在过了，标记拿掉。
+
+答案来自真 Windows（tools/nt-answers/twenty/{scanprint,notnumber}.c，2022、2025 和 32 位三份）。老的运行库遇到没有右括号的
+「%[」会读过结尾，那几种不照，只读到结尾为止。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/msvcrt/locale.c
++++ b/dlls/msvcrt/locale.c
+@@ -447,6 +447,11 @@
+ #endif
+     } else {
+         locale_cp = atoi(cp + 1);
++#if _MSVCR_VER < 140
++        /* only the universal runtime takes it */
++        if (locale_cp == CP_UTF8)
++            return FALSE;
++#endif
+     }
+     if (!IsValidCodePage(locale_cp))
+         return FALSE;
+--- a/dlls/msvcrt/printf.h
++++ b/dlls/msvcrt/printf.h
+@@ -269,6 +269,11 @@
+         return FUNC_NAME(pf_output_format_str)(pf_puts, puts_ctx, "(null)", 6, flags, locale);
+ #endif
+ 
++#if defined(PRINTF_WIDE) && _MSVCR_VER < 140
++    /* "hl" and "lh": the wide functions go by the h, the others by the l */
++    if(flags->IntegerLength == LEN_SHORT)
++        return FUNC_NAME(pf_output_format_str)(pf_puts, puts_ctx, str, len, flags, locale);
++#endif
+     if((flags->NaturalString && api_is_wide) || flags->WideString || flags->IntegerLength == LEN_LONG)
+         return FUNC_NAME(pf_output_format_wstr)(pf_puts, puts_ctx, str, len, flags, locale);
+     if((flags->NaturalString && !api_is_wide) || flags->IntegerLength == LEN_SHORT)
+@@ -284,24 +289,47 @@
+         double v, pf_flags *flags, _locale_t locale,
+         BOOL legacy_msvcrt_compat, BOOL three_digit_exp)
+ {
++    /* the one that a processor makes by itself has a name, and so have the signaling ones */
++    const ULONGLONG mant = *(ULONGLONG*)&v << 12 >> 12;
++    const BOOL indefinite = flags->Sign == '-' && mant == (ULONGLONG)1 << 51;
++    const BOOL signaling = !(mant >> 51);
++    /* what fills the field on the right comes behind everything */
++    const int behind = flags->LeftAlign ? flags->FieldLength : 0;
++    const APICHAR space = ' ';
+     APICHAR pfx[16], sfx[8], *p;
+     int len = 0, r, frac_len, pfx_len, sfx_len;
+ 
+     if(!legacy_msvcrt_compat) {
++        char pointed[16];
+         const char *str;
+ 
+         if(isinf(v)) {
+             if(strchr("AEFG", flags->Format)) str = "INF";
+             else str = "inf";
+         }else {
+-            if(strchr("AEFG", flags->Format)) str = (flags->Sign == '-' ? "NAN(IND)" : "NAN");
+-            else str = (flags->Sign == '-' ? "nan(ind)" : "nan");
++            const BOOL upper = strchr("AEFG", flags->Format) != NULL;
++
++            if(indefinite) str = upper ? "NAN(IND)" : "nan(ind)";
++            else if(signaling) str = upper ? "NAN(SNAN)" : "nan(snan)";
++            else str = upper ? "NAN" : "nan";
++        }
++
++        if(flags->Alternate && !flags->Precision) {
++            /* the point that was asked for lands behind the first character */
++            const int at = flags->Sign != '-';
++
++            memcpy(pointed, str, at);
++            pointed[at] = '.';
++            strcpy(pointed + at + 1, str + at);
++            str = pointed;
+         }
+ 
+         flags->Precision = -1;
+         flags->PadZero = FALSE;
+         return FUNC_NAME(pf_output_format_str)(pf_puts, puts_ctx, str, -1, flags, locale);
+     }
++    flags->LeftAlign = FALSE;
++    if(behind) flags->FieldLength = 0;
+ 
+     /* workaround a bug in native implementation */
+     if(flags->Format=='g' || flags->Format=='G')
+@@ -335,13 +363,13 @@
+         *p++ = 'N';
+         *p++ = 'F';
+         frac_len += 3;
+-    }else if(flags->Sign == '-') {
++    }else if(indefinite) {
+         *p++ = 'I';
+         *p++ = 'N';
+         *p++ = 'D';
+         frac_len += 3;
+     }else {
+-        *p++ = 'Q';
++        *p++ = signaling ? 'S' : 'Q';
+         *p++ = 'N';
+         *p++ = 'A';
+         *p++ = 'N';
+@@ -352,7 +380,7 @@
+ 
+     if(len) flags->Sign = 0;
+ 
+-    if(flags->Precision>=0 && flags->Precision<frac_len)
++    if(flags->Precision>=(flags->Alternate ? 1 : 0) && flags->Precision<frac_len)
+         p[flags->Precision - frac_len - 1]++;
+ 
+     p = sfx;
+@@ -376,14 +404,14 @@
+     else sfx_len = flags->Precision;
+ 
+     if(sfx_len == -1) {
+-        if(strchr("fFeE", flags->Format)) sfx_len = 6;
++        if(strchr("fFeE", flags->Format) || _MSVCR_VER < 140) sfx_len = 6;
+         else if(flags->Format == 'a' || flags->Format == 'A') sfx_len = 13;
+     }
+     sfx_len += p - sfx - frac_len;
+ 
+     if(sfx_len > 0) flags->FieldLength -= sfx_len;
+     if(flags->Precision >= 0) {
+-        if(!flags->Precision) flags->Precision--;
++        if(!flags->Precision && !flags->Alternate) flags->Precision--;
+         flags->Precision += pfx_len - frac_len;
+     }
+ #ifdef PRINTF_WIDE
+@@ -406,6 +434,11 @@
+     if(r < 0) return r;
+     len += r;
+ 
++    for(; len < behind; len += r) {
++        r = pf_puts(puts_ctx, 1, &space);
++        if(r < 0) return r;
++    }
++
+     return len;
+ }
+ 
+@@ -417,6 +450,9 @@
+         { '0','1','2','3','4','5','6','7','8','9','A','B','C','D','E','F' }
+     };
+ 
++    /* what fills the field on the right comes behind the exponent */
++    const int behind = flags->LeftAlign ? flags->FieldLength : 0;
++    const APICHAR space = ' ';
+     APICHAR pfx[4+MANT_BITS/4+1], sfx[8], *p;
+     ULONGLONG mant;
+     int len = 0, sfx_len = 0, r, exp;
+@@ -426,8 +462,13 @@
+     exp -= (1 << (EXP_BITS - 1)) - 1;
+     mant = (mant << EXP_BITS) >> (EXP_BITS+1);
+ 
++#if _MSVCR_VER < 140
++    if(flags->Precision == -1) flags->Precision = 6;
++#endif
++
+     p = pfx;
+-    if(flags->PadZero) {
++    /* older runtimes put the zeros in front of everything */
++    if(flags->PadZero && _MSVCR_VER >= 140) {
+         if(flags->Sign) *p++ = flags->Sign;
+         *p++ = '0';
+         *p++ = (flags->Format=='a' ? 'x' : 'X');
+@@ -515,7 +556,7 @@
+     *p = 0;
+     sfx_len += p - sfx;
+ 
+-    flags->FieldLength -= sfx_len;
++    flags->FieldLength = flags->LeftAlign ? 0 : flags->FieldLength - sfx_len;
+     flags->Precision = -1;
+ #ifdef PRINTF_WIDE
+     r = FUNC_NAME(pf_output_format_wstr)(pf_puts, puts_ctx, pfx, -1, flags, locale);
+@@ -527,6 +568,7 @@
+ 
+     flags->FieldLength = sfx_len;
+     flags->PadZero = TRUE;
++    flags->LeftAlign = FALSE;
+     flags->Sign = 0;
+ #ifdef PRINTF_WIDE
+     r = FUNC_NAME(pf_output_format_wstr)(pf_puts, puts_ctx, sfx, -1, flags, locale);
+@@ -535,6 +577,11 @@
+ #endif
+     if(r < 0) return r;
+     len += r;
++
++    for(; len < behind; len += r) {
++        r = pf_puts(puts_ctx, 1, &space);
++        if(r < 0) return r;
++    }
+ 
+     return len;
+ }
+@@ -1096,12 +1143,77 @@
+         }
+ 
+         /* parse argument size modifier */
++#if _MSVCR_VER >= 140
++        if(legacy_msvcrt_compat) {
++            while(*p == 'F' || *p == 'N') p++;
++        }
++        /* one at most; it may stand before any letter, but not every one suits an integer */
++        switch(*p) {
++        case 'h':
++            flags.IntegerLength = LEN_SHORT;
++            if(p[1] == 'h') {
++                flags.IntegerLength = LEN_CHAR;
++                p++;
++            }
++            p++;
++            break;
++        case 'l':
++            if(p[1] == 'l') {
++                flags.IntegerDouble = TRUE;
++                p++;
++            } else
++                flags.IntegerLength = LEN_LONG;
++            p++;
++            break;
++        case 'I':
++            if(p[1]=='6' && p[2]=='4') {
++                flags.IntegerDouble = TRUE;
++                p += 2;
++            } else if(p[1]=='3' && p[2]=='2')
++                p += 2;
++            else
++                flags.IntegerNative = TRUE;
++            p++;
++            break;
++        case 'z':
++        case 't':
++            flags.IntegerNative = TRUE;
++            p++;
++            break;
++        case 'j':
++            flags.IntegerDouble = TRUE;
++            p++;
++            break;
++        case 'w':
++            flags.WideString = flags.NoInteger = TRUE;
++            p++;
++            break;
++        case 'T':
++            flags.NaturalString = flags.NoInteger = TRUE;
++            p++;
++            break;
++        case 'L':
++            flags.NoInteger = TRUE;
++            p++;
++            break;
++        }
++
++        if(*p == 'n' || *p == 'N' || (flags.NoInteger && *p && strchr("diouxX", *p)) ||
++                ((flags.NoInteger || flags.IntegerLength || flags.IntegerDouble || flags.IntegerNative) &&
++                 *p && strchr("hljztwLTI", *p))) {
++            if(*p != 'n' || !n_format_enabled) {
++                MSVCRT_INVALID_PMT("unknown format specifier", EINVAL);
++                return -1;
++            }
++        }
++#else
+         while(*p) {
+             if(*p=='l' && *(p+1)=='l') {
+                 flags.IntegerDouble = TRUE;
+                 p++;
+             } else if(*p=='l') {
+-                flags.IntegerLength = LEN_LONG;
++                /* for a text this one wins, for a number the short one */
++                flags.WideString = TRUE;
+             } else if(*p == 'h') {
+                 flags.IntegerLength = LEN_SHORT;
+             } else if(*p == 'I') {
+@@ -1116,20 +1228,17 @@
+                     break;
+             } else if(*p == 'w')
+                 flags.WideString = TRUE;
+-#if _MSVCR_VER == 0 || _MSVCR_VER >= 140
++#if _MSVCR_VER == 0
+             else if((*p == 'z' || *p == 't') && p[1] && strchr("diouxX", p[1]))
+                 flags.IntegerNative = TRUE;
+             else if(*p == 'j')
+                 flags.IntegerDouble = TRUE;
+ #endif
+-#if _MSVCR_VER >= 140
+-            else if(*p == 'T')
+-                flags.NaturalString = TRUE;
+-#endif
+-            else if(*p != 'L' && ((*p != 'F' && *p != 'N') || !legacy_msvcrt_compat))
++            else if(*p != 'L' && *p != 'F' && *p != 'N')
+                 break;
+             p++;
+         }
++#endif
+ 
+         flags.Format = *p;
+ 
+@@ -1147,6 +1256,16 @@
+             flags.PadZero = TRUE;
+             i = flags.Precision;
+             flags.Precision = 2*sizeof(void*);
++#if !defined(_WIN64) && _MSVCR_VER < 140
++            /* older runtimes heed a length where it differs from a pointer */
++            if(flags.IntegerDouble) {
++                flags.Precision = 16;
++                FUNC_NAME(pf_integer_conv)(buf, &flags, pf_args(args_ctx, pos, VT_I8, valist).get_longlong);
++            } else if(flags.IntegerLength == LEN_CHAR || flags.IntegerLength == LEN_SHORT)
++                FUNC_NAME(pf_integer_conv)(buf, &flags,
++                        (unsigned short)(ULONG_PTR)pf_args(args_ctx, pos, VT_PTR, valist).get_ptr);
++            else
++#endif
+             FUNC_NAME(pf_integer_conv)(buf, &flags,
+                     (ULONG_PTR)pf_args(args_ctx, pos, VT_PTR, valist).get_ptr);
+             flags.PadZero = FALSE;
+@@ -1161,7 +1280,11 @@
+             int *used;
+ 
+             if(!n_format_enabled) {
++#if _MSVCR_VER == 0
++                *_errno() = EINVAL;
++#else
+                 MSVCRT_INVALID_PMT("\'n\' format specifier disabled", EINVAL);
++#endif
+                 return -1;
+             }
+ 
+@@ -1186,7 +1309,11 @@
+             if(flags.IntegerDouble || (flags.IntegerNative && sizeof(void*) == 8))
+                 FUNC_NAME(pf_integer_conv)(tmp, &flags, pf_args(args_ctx, pos,
+                             VT_I8, valist).get_longlong);
+-            else if(flags.Format=='d' || flags.Format=='i')
++            else if(flags.IntegerLength == LEN_CHAR) {
++                i = pf_args(args_ctx, pos, VT_INT, valist).get_int;
++                FUNC_NAME(pf_integer_conv)(tmp, &flags, flags.Format=='d' || flags.Format=='i' ?
++                        (signed char)i : (unsigned char)i);
++            } else if(flags.Format=='d' || flags.Format=='i')
+                 FUNC_NAME(pf_integer_conv)(tmp, &flags,
+                         flags.IntegerLength != LEN_SHORT ?
+                         pf_args(args_ctx, pos, VT_INT, valist).get_int :
+@@ -1221,6 +1348,8 @@
+             else
+                 i = FUNC_NAME(pf_output_fp)(pf_puts, puts_ctx, val, &flags,
+                         locale, three_digit_exp, standard_rounding);
++        } else if(flags.Format == '%') {
++            i = pf_puts(puts_ctx, 1, p);
+         } else {
+             if(invoke_invalid_param_handler) {
+                 _invalid_parameter(NULL, NULL, NULL, 0, 0);
+--- a/dlls/msvcrt/scanf.c
++++ b/dlls/msvcrt/scanf.c
+@@ -36,114 +36,1029 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(msvcrt);
+ 
+-/* helper function for *scanf.  Returns the value of character c in the
+- * given base, or -1 if the given character is not a digit of the base.
+- */
+-static int char2digit(char c, int base) {
+-    if ((c>='0') && (c<='9') && (c<='0'+base-1)) return (c-'0');
+-    if (base<=10) return -1;
+-    if ((c>='A') && (c<='Z') && (c<='A'+base-11)) return (c-'A'+10);
+-    if ((c>='a') && (c<='z') && (c<='a'+base-11)) return (c-'a'+10);
+-    return -1;
++/* One reader serves every function of the family: strings and files, narrow and wide, with sizes
++ * and without.  What each length letter means, where a field that does not fit stops and when
++ * "nothing came" is answered are what Windows does; the rules changed with the universal runtime. */
++
++#if _MSVCR_VER >= 140
++#define UNIVERSAL TRUE
++#else
++#define UNIVERSAL FALSE
++#endif
++
++struct scan
++{
++    enum { FROM_STRING, FROM_WSTRING, FROM_FILE, FROM_WFILE, FROM_CONSOLE } from;
++    BOOL wide;          /* the format and what comes in are wide */
++    BOOL secure;        /* every text is followed by its size */
++    BOOL wide_text;     /* %s and its like are wide when nothing else is said */
++    BOOL short_chars;   /* %9c is content with fewer characters */
++    const void *pos, *end;
++    FILE *file;
++    _locale_t locale;
++    pthreadlocinfo locinfo;
++    int taken;          /* for %n */
++    BOOL over;          /* there is nothing left */
++};
++
++struct field
++{
++    BOOL drop;          /* not to be stored */
++    BOOL sized;         /* it has a width */
++    unsigned int room;  /* how many more characters it may take */
++    unsigned int bytes; /* in a whole number */
++    BOOL is_double;
++    BOOL wide;          /* a text goes out wide */
++    int kind;
++};
++
++static int take_elsewhere(struct scan *s)
++{
++    int c = -1;
++
++    switch (s->from)
++    {
++    case FROM_STRING:
++        break;
++    case FROM_WSTRING:
++        if (s->pos != s->end && *(const wchar_t *)s->pos)
++        {
++            c = *(const wchar_t *)s->pos;
++            s->pos = (const wchar_t *)s->pos + 1;
++        }
++        break;
++    case FROM_FILE:
++        c = _fgetc_nolock(s->file);
++        break;
++    case FROM_WFILE:
++        c = _fgetwc_nolock(s->file);
++        if (c == WEOF) c = -1;
++        break;
++    case FROM_CONSOLE:
++        c = _getch();
++        break;
++    }
++    return c;
+ }
+ 
+-/* helper function for *wscanf.  Returns the value of character c in the
+- * given base, or -1 if the given character is not a digit of the base.
+- */
+-static int wchar2digit(wchar_t c, int base) {
+-    if ((c>='0') && (c<='9') && (c<='0'+base-1)) return (c-'0');
+-    if (base<=10) return -1;
+-    if ((c>='A') && (c<='Z') && (c<='A'+base-11)) return (c-'A'+10);
+-    if ((c>='a') && (c<='z') && (c<='a'+base-11)) return (c-'a'+10);
+-    return -1;
++/* Most of what is read stands in a string, and most of it is a few characters long: this is the
++ * part that has to be short. */
++static FORCEINLINE int take(struct scan *s)
++{
++    int c;
++
++    if (s->over) return -1;
++    if (s->from == FROM_STRING && s->pos != s->end && (c = *(const unsigned char *)s->pos))
++    {
++        s->pos = (const unsigned char *)s->pos + 1;
++        s->taken++;
++        return c;
++    }
++    if ((c = take_elsewhere(s)) == -1) s->over = TRUE;
++    else s->taken++;
++    return c;
+ }
+ 
+-/* vfscanf_l */
+-#undef WIDE_SCANF
+-#undef CONSOLE
+-#undef STRING
+-#undef SECURE
+-#include "scanf.h"
++static void put_back_elsewhere(struct scan *s, int c)
++{
++    switch (s->from)
++    {
++    case FROM_STRING: break;
++    case FROM_WSTRING: s->pos = (const wchar_t *)s->pos - 1; break;
++    case FROM_FILE: _ungetc_nolock(c, s->file); break;
++    case FROM_WFILE: _ungetwc_nolock(c, s->file); break;
++    case FROM_CONSOLE: _ungetch(c); break;
++    }
++}
+ 
+-/* vfscanf_s_l */
+-#define SECURE 1
+-#include "scanf.h"
++/* Only the last one taken can go back. */
++static FORCEINLINE void put_back(struct scan *s, int c)
++{
++    if (c == -1) return;
++    s->taken--;
++    if (s->from == FROM_STRING) s->pos = (const unsigned char *)s->pos - 1;
++    else put_back_elsewhere(s, c);
++}
+ 
+-/* vfwscanf_l */
+-#define WIDE_SCANF 1
+-#undef CONSOLE
+-#undef STRING
+-#undef SECURE
+-#include "scanf.h"
++static BOOL nothing_left(struct scan *s)
++{
++    int c = take(s);
+ 
+-/* vfwscanf_s_l */
+-#define SECURE 1
+-#include "scanf.h"
++    put_back(s, c);
++    return c == -1;
++}
+ 
+-/* vsscanf_l */
+-#undef WIDE_SCANF
+-#undef CONSOLE
+-#define STRING 1
+-#undef SECURE
+-#include "scanf.h"
++/* The next character of a field; -1 when its width is used up as well. */
++static FORCEINLINE int take_in(struct scan *s, struct field *f)
++{
++    int c;
+ 
+-/* vsscanf_s_l */
+-#define SECURE 1
+-#include "scanf.h"
++    if (!f->room) return -1;
++    if ((c = take(s)) != -1) f->room--;
++    return c;
++}
+ 
+-/* vsnscanf_l */
+-#undef SECURE
+-#define STRING_LEN 1
+-#include "scanf.h"
++static FORCEINLINE void give_back(struct scan *s, struct field *f, int c)
++{
++    if (c == -1) return;
++    f->room++;
++    put_back(s, c);
++}
+ 
+-/* vsnscanf_s_l */
+-#define SECURE
+-#include "scanf.h"
+-#undef STRING_LEN
++static FORCEINLINE BOOL is_space(struct scan *s, int c)
++{
++    if (c < 0x80) return c == ' ' || (c >= '\t' && c <= '\r');
++    return s->wide ? iswspace(c) : _isspace_l(c, s->locale);
++}
+ 
+-/* vswscanf_l */
+-#define WIDE_SCANF 1
+-#undef CONSOLE
+-#define STRING 1
+-#undef SECURE
+-#include "scanf.h"
++static void skip_spaces(struct scan *s)
++{
++    int c;
+ 
+-/* vsnwscanf_l */
+-#define STRING_LEN 1
+-#include "scanf.h"
++    while ((c = take(s)) != -1 && is_space(s, c)) /* next */;
++    put_back(s, c);
++}
+ 
+-/* vsnwscanf_s_l */
+-#define SECURE 1
+-#include "scanf.h"
+-#undef STRING_LEN
++static inline unsigned int letter(const struct scan *s, const void *format, size_t i)
++{
++    return s->wide ? ((const wchar_t *)format)[i] : ((const unsigned char *)format)[i];
++}
+ 
+-/* vswscanf_s_l */
+-#define SECURE 1
+-#include "scanf.h"
++static inline BOOL is_number_letter(unsigned int c)
++{
++    return c == 'd' || c == 'i' || c == 'o' || c == 'u' || c == 'x' || c == 'X';
++}
+ 
+-/* vcscanf_l */
+-#undef WIDE_SCANF
+-#define CONSOLE 1
+-#undef STRING
+-#undef SECURE
+-#include "scanf.h"
++static size_t read_width(const struct scan *s, const void *format, size_t i, struct field *f, ULONGLONG *width)
++{
++    for (; letter(s, format, i) >= '0' && letter(s, format, i) <= '9'; i++)
++    {
++        f->sized = TRUE;
++        *width = min(*width * 10 + letter(s, format, i) - '0', UINT_MAX);
++    }
++    return i;
++}
+ 
+-/* vcscanf_s_l */
+-#define SECURE 1
+-#include "scanf.h"
++#if _MSVCR_VER >= 140
+ 
+-/* vcwscanf_l */
+-#define WIDE_SCANF 1
+-#define CONSOLE 1
+-#undef STRING
+-#undef SECURE
+-#include "scanf.h"
++/* One length at most, and only where it means something. */
++static size_t read_field(const struct scan *s, const void *format, size_t i, struct field *f)
++{
++    enum { NONE, HH, H, L, LL, J, Z, T, I, I32, I64, W, LONG_DOUBLE, OWN } size = NONE;
++    static const unsigned char whole[] = { 4, 1, 2, 4, 8, 8, sizeof(void *), sizeof(void *), sizeof(void *), 4, 8, 4, 0, 0 };
++    ULONGLONG width = 0;
+ 
+-/* vcwscanf_s_l */
+-#define SECURE 1
+-#include "scanf.h"
++    if (letter(s, format, i) == '*')
++    {
++        f->drop = TRUE;
++        i++;
++    }
++    i = read_width(s, format, i, f, &width);
++    if (f->sized && !width) return 0;
++    if (f->sized) f->room = width;
+ 
++    switch (letter(s, format, i))
++    {
++    case 'h': size = letter(s, format, i + 1) == 'h' ? HH : H; break;
++    case 'l': size = letter(s, format, i + 1) == 'l' ? LL : L; break;
++    case 'j': size = J; break;
++    case 'z': size = Z; break;
++    case 't': size = T; break;
++    case 'w': size = W; break;
++    case 'L': size = LONG_DOUBLE; break;
++    case 'T': size = OWN; break;
++    case 'I':
++        if (letter(s, format, i + 1) == '6' && letter(s, format, i + 2) == '4') size = I64;
++        else if (letter(s, format, i + 1) == '3' && letter(s, format, i + 2) == '2') size = I32;
++        else if (is_number_letter(letter(s, format, i + 1))) size = I;
++        else
++        {
++            /* an %i by itself */
++            f->kind = 'i';
++            f->bytes = 4;
++            return i + 1;
++        }
++        break;
++    }
++    if (size != NONE) i++;
++    if (size == HH || size == LL) i++;
++    if (size == I32 || size == I64) i += 2;
+ 
++    f->kind = letter(s, format, i);
++    f->bytes = whole[size];
++    switch (f->kind)
++    {
++    case 'd': case 'i': case 'o': case 'u': case 'x': case 'X': case 'n':
++        if (!f->bytes) return 0;
++        break;
++    case 'p':
++        f->bytes = sizeof(void *);
++        break;
++    case 'a': case 'e': case 'f': case 'g': case 'A': case 'E': case 'F': case 'G':
++        if (size != NONE && size != W && size != L && size != LONG_DOUBLE) return 0;
++        f->is_double = size == L || size == LONG_DOUBLE;
++        f->kind = 'f';
++        break;
++    case '[':
++        if (size != NONE && size != L && size != W && size != OWN) return 0;
++        f->wide = size == L || size == W || (size == OWN && s->wide) || (size == NONE && s->wide_text);
++        break;
++    case 'c': case 's': case 'C': case 'S':
++    {
++        BOOL other = f->kind == 'C' || f->kind == 'S';
++
++        f->kind |= 0x20;
++        if (size == L || size == LL || size == W || size == LONG_DOUBLE) f->wide = TRUE;
++        else if (size == H) f->wide = FALSE;
++        else if (size == OWN) f->wide = s->wide != other;
++        else if (size != NONE) return 0;
++        else if (s->wide) f->wide = s->wide_text && !other;
++        else f->wide = other;
++        break;
++    }
++    default:
++        return 0;
++    }
++    return i + 1;
++}
++
++#else
++
++/* Any number of lengths, each moving the field one step; the width may stand among them. */
++static size_t read_field(const struct scan *s, const void *format, size_t i, struct field *f)
++{
++    int longer = 0, wider = 0;
++    ULONGLONG width = 0;
++    unsigned int c, big = 0;
++
++    if (letter(s, format, i) == '*')
++    {
++        f->drop = TRUE;
++        i++;
++    }
++    for (;; i++)
++    {
++        i = read_width(s, format, i, f, &width);
++        c = letter(s, format, i);
++        if (c == 'h') { longer--; wider--; }
++        else if (c == 'l' && letter(s, format, i + 1) == 'l') { big = 8; i++; }
++        else if (c == 'l') { longer++; wider++; }
++        else if (c == 'L') longer++;
++        else if (c == 'w') wider++;
++        else if (c == 'I' && letter(s, format, i + 1) == '6' && letter(s, format, i + 2) == '4') { big = 8; i += 2; }
++        else if (c == 'I' && letter(s, format, i + 1) == '3' && letter(s, format, i + 2) == '2') i += 2;
++        else if (c == 'I' && is_number_letter(letter(s, format, i + 1))) { if (sizeof(void *) == 8) big = 8; }
++#if _MSVCR_VER == 0
++        else if (c == 'j') big = 8;
++        else if (c == 'z' || c == 't')
++        {
++            if (!is_number_letter(letter(s, format, i + 1))) return 0;
++            if (sizeof(void *) == 8) big = 8;
++        }
++#endif
++        else if (c != 'F' && c != 'N') break;
++    }
++    if (f->sized && !width) return 0;
++    if (f->sized) f->room = width;
++
++    f->kind = c;
++    f->bytes = big ? big : longer == -1 ? 2 : 4;
++    f->is_double = longer != 0;
++    if (c >= 'A' && c <= 'Z') c |= 0x20;
++    switch (c)
++    {
++    case 'i':
++        if (f->kind == 'I') f->bytes = sizeof(void *);
++        /* fall through */
++    case 'd': case 'o': case 'u': case 'x': case 'n':
++        f->kind = c;
++        break;
++    case 'p':
++        f->kind = c;
++        f->bytes = big ? big : sizeof(void *);
++        break;
++    case 'e': case 'f': case 'g':
++        f->kind = 'f';
++        break;
++    case 'c': case 's': case '[':
++        f->wide = wider > 0 || (!wider && s->wide == (f->kind == c));
++        f->kind = c;
++        break;
++    case 0:
++        return 0;
++    default:
++        /* not a field: the character stands for itself */
++        f->kind = -(int)letter(s, format, i);
++        break;
++    }
++    return i + 1;
++}
++
++#endif
++
++static inline int digit_of(int c, unsigned int base)
++{
++    unsigned int value;
++
++    if (c >= '0' && c <= '9') value = c - '0';
++    else if (c >= 'a' && c <= 'z') value = c - 'a' + 10;
++    else if (c >= 'A' && c <= 'Z') value = c - 'A' + 10;
++    else return -1;
++    return value < base ? (int)value : -1;
++}
++
++static void store_whole(void *to, unsigned int bytes, ULONGLONG value)
++{
++    switch (bytes)
++    {
++    case 1: *(unsigned char *)to = value; break;
++    case 2: *(unsigned short *)to = value; break;
++    case 4: *(unsigned int *)to = value; break;
++    case 8: *(ULONGLONG *)to = value; break;
++    }
++}
++
++static BOOL read_whole(struct scan *s, struct field *f, ULONGLONG *ret)
++{
++    unsigned int base = f->kind == 'x' || f->kind == 'X' || f->kind == 'p' ? 16 : f->kind == 'o' ? 8 : f->kind == 'i' ? 0 : 10;
++    BOOL minus = FALSE, any = FALSE, too_big = FALSE;
++    ULONGLONG value = 0;
++    int c, d;
++
++    skip_spaces(s);
++    c = take_in(s, f);
++    if (c == '-' || c == '+')
++    {
++        minus = c == '-';
++        c = take_in(s, f);
++    }
++    if (c == '0' && (base == 0 || (base == 16 && (UNIVERSAL || f->kind != 'p'))))
++    {
++        any = TRUE;
++        /* older runtimes look past the width here */
++        c = UNIVERSAL ? take_in(s, f) : take(s);
++        if (c == 'x' || c == 'X')
++        {
++            base = 16;
++            any = FALSE;
++            if (UNIVERSAL) c = take_in(s, f);
++            else
++            {
++                /* they lose the character behind the prefix when the width ends there */
++                if (f->room) f->room--;
++                c = take(s);
++                if (f->room) f->room--;
++                else c = -1;
++            }
++        }
++        else
++        {
++            if (!base) base = 8;
++            if (!UNIVERSAL && c != -1)
++            {
++                if (f->room) f->room--;
++                else
++                {
++                    put_back(s, c);
++                    c = -1;
++                }
++            }
++        }
++    }
++    if (!base) base = 10;
++    for (; c != -1 && (d = digit_of(c, base)) != -1; c = take_in(s, f))
++    {
++        any = TRUE;
++        if (value > (~(ULONGLONG)0 - d) / base) too_big = TRUE;
++        value = value * base + d;
++    }
++    give_back(s, f, c);
++    if (!any) return FALSE;
++
++    if (UNIVERSAL)
++    {
++        if (f->kind == 'd' || f->kind == 'i')
++        {
++            const ULONGLONG most = ((ULONGLONG)1 << 63) - !minus;
++
++            if (too_big || value > most)
++            {
++                value = most;
++                *_errno() = ERANGE;
++            }
++        }
++        else if (too_big)
++        {
++            value = ~(ULONGLONG)0;
++            *_errno() = ERANGE;
++            minus = FALSE;
++        }
++    }
++    *ret = minus ? -value : value;
++    return TRUE;
++}
++
++/* What a fraction is made of, as text. */
++struct digits
++{
++    char own[64], *at;
++    unsigned int count, room;
++    BOOL failed;
++};
++
++static void keep_digit(struct digits *t, char c)
++{
++    if (t->count + 1 >= t->room)
++    {
++        char *more = malloc(t->room * 2);
++
++        if (!more)
++        {
++            t->failed = TRUE;
++            return;
++        }
++        memcpy(more, t->at, t->count);
++        if (t->at != t->own) free(t->at);
++        t->at = more;
++        t->room *= 2;
++    }
++    t->at[t->count++] = c;
++}
++
++static wchar_t next_digit(void *context)
++{
++    const char **p = context;
++
++    return **p ? *(*p)++ : WEOF;
++}
++
++static void last_digit(void *context)
++{
++    const char **p = context;
++
++    (*p)--;
++}
++
++/* Exactly between two floats the even one is meant; older runtimes take the one nearer zero,
++ * and do not see what is beyond the 64 bits they work with. */
++static void store_fraction(void *to, struct fpnum *fp, BOOL is_double)
++{
++    const int keep = is_double ? 53 : 24;
++    double value;
++    float single;
++
++    if (fp->mod != FP_VAL_INFINITY && fp->mod != FP_VAL_NAN && fp->m && fp->exp > -100000)
++    {
++        while (!(fp->m >> 63))
++        {
++            fp->m <<= 1;
++            fp->exp--;
++        }
++        if (!UNIVERSAL)
++        {
++            fp->mod = FP_ROUND_ZERO;
++            if ((fp->m << keep) == (ULONGLONG)1 << 63) fp->m--;
++        }
++        if (!is_double)
++        {
++            /* whatever is cut off must still tip the scales when this becomes a float */
++            if ((fp->m & 0xfff) || fp->mod != FP_ROUND_ZERO) fp->m |= 0x1000;
++            fp->m &= ~(ULONGLONG)0xfff;
++            fp->mod = FP_ROUND_ZERO;
++        }
++    }
++    fpnum_double(fp, &value);
++    if (is_double)
++    {
++        memcpy(to, &value, sizeof(value));
++        return;
++    }
++    single = value;
++    memcpy(to, &single, sizeof(single));
++}
++
++#if _MSVCR_VER >= 140
++
++static BOOL take_word(struct scan *s, struct field *f, const char *word, int *c)
++{
++    for (; *word; word++)
++    {
++        if (*c != *word && *c != *word - 0x20) return FALSE;
++        *c = take_in(s, f);
++    }
++    return TRUE;
++}
++
++/* "inf", "infinity", "nan" and "nan(something)", whole or not at all */
++static BOOL read_special(struct scan *s, struct field *f, int c, BOOL minus, void *to)
++{
++    enum { ENDLESS, QUIET, INDEFINITE, SIGNALING } what;
++    ULONGLONG bits;
++    char name[8];
++    unsigned int n = 0;
++
++    if (c == 'i' || c == 'I')
++    {
++        what = ENDLESS;
++        if (!take_word(s, f, "inf", &c) || ((c == 'i' || c == 'I') && !take_word(s, f, "inity", &c)))
++        {
++            give_back(s, f, c);
++            return FALSE;
++        }
++    }
++    else
++    {
++        what = QUIET;
++        if (!take_word(s, f, "nan", &c))
++        {
++            give_back(s, f, c);
++            return FALSE;
++        }
++        if (c == '(')
++        {
++            while ((c = take_in(s, f)) == '_' || digit_of(c, 36) != -1)
++                if (n < sizeof(name) - 1) name[n++] = c >= 'A' && c <= 'Z' ? c | 0x20 : c;
++            name[n] = 0;
++            if (c != ')')
++            {
++                give_back(s, f, c);
++                return FALSE;
++            }
++            c = -1;
++            if (!strcmp(name, "ind")) what = INDEFINITE;
++            if (!strcmp(name, "snan")) what = SIGNALING;
++        }
++    }
++    give_back(s, f, c);
++    if (!to) return TRUE;
++
++    if (f->is_double)
++    {
++        bits = (ULONGLONG)0x7ff << 52;
++        if (what == QUIET) bits |= ((ULONGLONG)1 << 52) - 1;
++        if (what == INDEFINITE) bits |= (ULONGLONG)1 << 51;
++        if (what == SIGNALING) bits |= 1;
++        if (minus || what == INDEFINITE) bits |= (ULONGLONG)1 << 63;
++    }
++    else
++    {
++        bits = 0x7f800000;
++        if (what == QUIET) bits |= 0x7fffff;
++        if (what == INDEFINITE) bits |= 0x400000;
++        if (what == SIGNALING) bits |= 1;
++        if (minus || what == INDEFINITE) bits |= 0x80000000;
++    }
++    store_whole(to, f->is_double ? 8 : 4, bits);
++    return TRUE;
++}
++
++#endif
++
++static BOOL read_fraction(struct scan *s, struct field *f, void *to)
++{
++    const int point = (unsigned char)*s->locinfo->lconv->decimal_point;
++    struct digits t = { .at = t.own, .room = sizeof(t.own) };
++#if _MSVCR_VER >= 140
++    BOOL minus = FALSE;
++#endif
++    BOOL any = FALSE, ok = TRUE;
++    unsigned int base = 10;
++    const char *text;
++    struct fpnum fp;
++    int c;
++
++    skip_spaces(s);
++    c = take_in(s, f);
++    if (c == '-' || c == '+')
++    {
++#if _MSVCR_VER >= 140
++        minus = c == '-';
++#endif
++        keep_digit(&t, c);
++        c = take_in(s, f);
++    }
++#if _MSVCR_VER >= 140
++    if (c == 'i' || c == 'I' || c == 'n' || c == 'N') return read_special(s, f, c, minus, to);
++    if (c == '0')
++    {
++        any = TRUE;
++        keep_digit(&t, c);
++        c = take_in(s, f);
++        if (c == 'x' || c == 'X')
++        {
++            any = FALSE;
++            base = 16;
++            keep_digit(&t, c);
++            c = take_in(s, f);
++        }
++    }
++#endif
++    for (; digit_of(c, base) != -1; c = take_in(s, f))
++    {
++        any = TRUE;
++        keep_digit(&t, c);
++    }
++    if (c == point)
++    {
++        keep_digit(&t, c);
++        while (digit_of(c = take_in(s, f), base) != -1)
++        {
++            any = TRUE;
++            keep_digit(&t, c);
++        }
++    }
++    if (any && (base == 16 ? c == 'p' || c == 'P' : c == 'e' || c == 'E'))
++    {
++        BOOL power = FALSE;
++        unsigned int before = t.count;
++
++        keep_digit(&t, c);
++        c = take_in(s, f);
++        if (c == '-' || c == '+')
++        {
++            keep_digit(&t, c);
++            c = take_in(s, f);
++        }
++        for (; digit_of(c, 10) != -1; c = take_in(s, f))
++        {
++            power = TRUE;
++            keep_digit(&t, c);
++        }
++        if (!power)
++        {
++            /* older runtimes lose the letter and take the number */
++            if (UNIVERSAL) any = FALSE;
++            t.count = before;
++        }
++    }
++    give_back(s, f, c);
++
++    if (any && to)
++    {
++        if (t.failed) ok = FALSE;
++        else
++        {
++            t.at[t.count] = 0;
++            text = t.at;
++            fp = fpnum_parse(next_digit, last_digit, &text, s->locinfo, FALSE);
++            store_fraction(to, &fp, f->is_double);
++        }
++    }
++    if (t.at != t.own) free(t.at);
++    return any && ok;
++}
++
++/* The characters between the brackets. */
++struct set
++{
++    unsigned char low[256 / 8];
++    BOOL others;
++    size_t from, to;
++};
++
++static size_t read_set(const struct scan *s, const void *format, size_t i, struct set *set)
++{
++    unsigned int c, a, b;
++    size_t start;
++
++    memset(set, 0, sizeof(*set));
++    if (letter(s, format, i) == '^')
++    {
++        set->others = TRUE;
++        i++;
++    }
++    start = set->from = i;
++    while ((c = letter(s, format, i)) && (c != ']' || i == start))
++    {
++        a = b = c;
++        if (letter(s, format, i + 1) == '-' && letter(s, format, i + 2) && letter(s, format, i + 2) != ']')
++        {
++            i += 2;
++            b = letter(s, format, i);
++        }
++        i++;
++        if (a > b)
++        {
++            c = a;
++            a = b;
++            b = c;
++        }
++        for (; a <= b && a < 256; a++) set->low[a / 8] |= 1 << (a % 8);
++    }
++    set->to = i;
++    if (c) return i + 1;
++    /* no end to it: not a field, or as good as ended */
++    return UNIVERSAL ? 0 : i;
++}
++
++static BOOL in_set(const struct scan *s, const void *format, const struct set *set, unsigned int c)
++{
++    BOOL found = FALSE;
++    size_t i;
++
++    if (c < 256) found = set->low[c / 8] >> (c % 8) & 1;
++    else for (i = set->from; i < set->to && !found; i++)
++    {
++        unsigned int a = letter(s, format, i), b = a;
++
++        if (i + 2 < set->to && letter(s, format, i + 1) == '-')
++        {
++            i += 2;
++            b = letter(s, format, i);
++        }
++        found = c >= min(a, b) && c <= max(a, b);
++    }
++    return found != set->others;
++}
++
++/* Where a text goes. */
++struct text
++{
++    char *to, *start;
++    size_t left;        /* in characters */
++    BOOL wide;
++};
++
++static BOOL store_text(struct text *t, const void *from, size_t count)
++{
++    const size_t size = t->wide ? sizeof(wchar_t) : 1;
++
++    if (!t->to) return TRUE;
++    if (t->left < count) return FALSE;
++    memcpy(t->to, from, count * size);
++    t->to += count * size;
++    t->left -= count;
++    return TRUE;
++}
++
++/* One character, in the width that is asked for. */
++static BOOL store_char(struct scan *s, struct field *f, struct text *t, int c)
++{
++    if (s->wide == t->wide)
++    {
++        wchar_t w = c;
++        char a = c;
++
++        return store_text(t, t->wide ? (void *)&w : (void *)&a, 1);
++    }
++    if (s->wide)
++    {
++        char out[MB_LEN_MAX];
++        int len = 0;
++
++        /* what the code page does not have is left out; without a code page a zero shows where */
++        if ((len = _wctomb_l(out, c, s->locale)) < 0)
++        {
++            if (t->to && t->left && !s->locinfo->lc_codepage) *t->to = 0;
++            return TRUE;
++        }
++        return store_text(t, out, len);
++    }
++    else
++    {
++        char in[2];
++        wchar_t w = '?';
++        int second = -1;
++
++        in[0] = c;
++        if (_isleadbyte_l(c, s->locale) || (s->locinfo->lc_codepage == CP_UTF8 && c >= 0xc2 && c <= 0xf4))
++            second = take(s);
++        in[1] = second;
++        /* the universal runtime does not convert: it widens the first byte, sign and all */
++        if (UNIVERSAL) w = (signed char)c;
++        else if (second == -1 && _isleadbyte_l(c, s->locale)) w = '?';
++        else if (_mbtowc_l(&w, in, second == -1 ? 1 : 2, s->locale) < 0) w = '?';
++        return store_text(t, &w, 1);
++    }
++}
++
++/* %c, %s and %[: FALSE when nothing fitted the field; *full when it did not fit its buffer. */
++static BOOL read_text(struct scan *s, struct field *f, const void *format, const struct set *set,
++                      void *to, size_t size, BOOL *full)
++{
++    struct text t = { .to = to, .start = to, .left = size, .wide = f->wide };
++    const BOOL ends = f->kind != 'c';
++    unsigned int asked, count = 0;
++    int c = -1;
++
++    if (!f->sized && f->kind == 'c') f->room = 1;
++    asked = f->room;
++    if (f->kind == 's') skip_spaces(s);
++
++    if (to && s->secure && !size)
++    {
++        if (!UNIVERSAL)
++        {
++            /* older runtimes look for something to store first, and then end a text that has no room */
++            if (nothing_left(s)) return FALSE;
++            if (t.wide) *(wchar_t *)to = 0;
++            else *(char *)to = 0;
++        }
++        *full = TRUE;
++        return FALSE;
++    }
++    if (ends && t.left != SIZE_MAX) t.left--;
++
++    while ((c = take_in(s, f)) != -1)
++    {
++        if ((f->kind == 's' && is_space(s, c)) || (f->kind == '[' && !in_set(s, format, set, c)))
++        {
++            give_back(s, f, c);
++            break;
++        }
++        if (!store_char(s, f, &t, c))
++        {
++            if (t.wide) *(wchar_t *)t.start = 0;
++            else *t.start = 0;
++            *full = TRUE;
++            return FALSE;
++        }
++        count++;
++    }
++    if (!count) return FALSE;
++    if (UNIVERSAL && f->kind == 'c' && count < asked && !s->short_chars) return FALSE;
++    if (!UNIVERSAL && to && t.to == t.start)
++    {
++        /* not one of them could be converted */
++        if (s->locinfo->lc_codepage) *t.to = '?';
++        return FALSE;
++    }
++    if (ends && to)
++    {
++        if (t.wide) *(wchar_t *)t.to = 0;
++        else *t.to = 0;
++    }
++    return TRUE;
++}
++
++static int scan(struct scan *s, const void *format, va_list ap)
++{
++    int stored = 0, met = 0, ret;
++    unsigned int c;
++    size_t i = 0;
++
++    while ((c = letter(s, format, i)))
++    {
++        struct field f = { .room = UINT_MAX };
++        BOOL full = FALSE, ok = FALSE;
++        int literal = 0;
++
++        if (is_space(s, c))
++        {
++            i++;
++            skip_spaces(s);
++            continue;
++        }
++        if (c != '%') literal = c;
++        else if (letter(s, format, ++i) == '%') literal = '%';
++        if (literal) i++;
++        else
++        {
++            if (!(i = read_field(s, format, i, &f))) break;
++            if (f.kind < 0) literal = -f.kind;
++        }
++        if (literal)
++        {
++            int got = take(s);
++
++            if (got == literal) continue;
++            put_back(s, got);
++            break;
++        }
++
++        switch (f.kind)
++        {
++        case 'n':
++            /* older runtimes store nothing but zeros in eight bytes */
++            if (!f.drop) store_whole(va_arg(ap, void *), f.bytes, UNIVERSAL || f.bytes != 8 ? s->taken : 0);
++            met++;
++            continue;
++        case 'f':
++            ok = read_fraction(s, &f, f.drop ? NULL : va_arg(ap, void *));
++            break;
++        case '[': case 'c': case 's':
++        {
++            size_t size = SIZE_MAX;
++            struct set set;
++            void *to = NULL;
++
++            if (f.kind == '[' && !(i = read_set(s, format, i, &set))) break;
++            if (!f.drop)
++            {
++                to = va_arg(ap, void *);
++                if (s->secure) size = va_arg(ap, unsigned int);
++            }
++            ok = read_text(s, &f, format, &set, to, size, &full);
++            if (full) *_errno() = ENOMEM;
++            break;
++        }
++        default:
++        {
++            ULONGLONG value;
++
++            if ((ok = read_whole(s, &f, &value)) && !f.drop) store_whole(va_arg(ap, void *), f.bytes, value);
++            break;
++        }
++        }
++        if (!ok)
++        {
++            if (full && !UNIVERSAL) return stored;
++            break;
++        }
++        met++;
++        if (!f.drop) stored++;
++    }
++
++    ret = stored;
++    if (c)
++    {
++        /* stopped on the way: is it that nothing came?  The system's own library does not say so of wide strings */
++        if (UNIVERSAL ? !stored && nothing_left(s) : !met && s->over && (_MSVCR_VER || s->from != FROM_WSTRING)) ret = EOF;
++    }
++    TRACE("returning %d\n", ret);
++    return ret;
++}
++
++static void scan_init(struct scan *s, _locale_t locale)
++{
++    s->locale = locale;
++    s->locinfo = locale ? locale->locinfo : get_locinfo();
++}
++
++static int scan_string(const char *str, size_t length, const char *format, _locale_t locale, va_list ap, DWORD options)
++{
++    struct scan s = { .from = FROM_STRING, .secure = options & _CRT_INTERNAL_SCANF_SECURECRT,
++                      .short_chars = !UNIVERSAL || (options & _CRT_INTERNAL_SCANF_LEGACY_MSVCRT_COMPATIBILITY),
++                      .pos = str, .end = length < INT_MAX ? str + length : NULL };
++
++    TRACE("%s %s\n", debugstr_an(str, length < INT_MAX ? min(length, 80) : -1), debugstr_a(format));
++    if (!MSVCRT_CHECK_PMT(str != NULL) || !MSVCRT_CHECK_PMT(format != NULL)) return EOF;
++    scan_init(&s, locale);
++    return scan(&s, format, ap);
++}
++
++static int scan_wstring(const wchar_t *str, size_t length, const wchar_t *format, _locale_t locale, va_list ap, DWORD options)
++{
++    struct scan s = { .from = FROM_WSTRING, .wide = TRUE, .secure = options & _CRT_INTERNAL_SCANF_SECURECRT,
++                      .wide_text = !UNIVERSAL || (options & _CRT_INTERNAL_SCANF_LEGACY_WIDE_SPECIFIERS),
++                      .short_chars = !UNIVERSAL || (options & _CRT_INTERNAL_SCANF_LEGACY_MSVCRT_COMPATIBILITY),
++                      .pos = str, .end = length < INT_MAX ? str + length : NULL };
++
++    TRACE("%s %s\n", debugstr_wn(str, length < INT_MAX ? min(length, 80) : -1), debugstr_w(format));
++    if (!MSVCRT_CHECK_PMT(str != NULL) || !MSVCRT_CHECK_PMT(format != NULL)) return EOF;
++    scan_init(&s, locale);
++    return scan(&s, format, ap);
++}
++
++static int scan_file(FILE *file, const void *format, BOOL wide, _locale_t locale, va_list ap, DWORD options)
++{
++    struct scan s = { .from = wide ? FROM_WFILE : FROM_FILE, .wide = wide, .file = file,
++                      .secure = options & _CRT_INTERNAL_SCANF_SECURECRT,
++                      .wide_text = wide && (!UNIVERSAL || (options & _CRT_INTERNAL_SCANF_LEGACY_WIDE_SPECIFIERS)),
++                      .short_chars = !UNIVERSAL || (options & _CRT_INTERNAL_SCANF_LEGACY_MSVCRT_COMPATIBILITY) };
++    int ret;
++
++    TRACE("%p %s\n", file, wide ? debugstr_w(format) : debugstr_a(format));
++    if (!MSVCRT_CHECK_PMT(file != NULL) || !MSVCRT_CHECK_PMT(format != NULL)) return EOF;
++    scan_init(&s, locale);
++    _lock_file(file);
++    ret = scan(&s, format, ap);
++    _unlock_file(file);
++    return ret;
++}
++
++static int scan_console(const void *format, BOOL wide, _locale_t locale, va_list ap, DWORD options)
++{
++    struct scan s = { .from = FROM_CONSOLE, .wide = wide, .wide_text = wide, .short_chars = TRUE,
++                      .secure = options & _CRT_INTERNAL_SCANF_SECURECRT };
++    int ret;
++
++    TRACE("%s\n", wide ? debugstr_w(format) : debugstr_a(format));
++    if (!MSVCRT_CHECK_PMT(format != NULL)) return EOF;
++    scan_init(&s, locale);
++    _lock_file(stdin);
++    ret = scan(&s, format, ap);
++    _unlock_file(stdin);
++    return ret;
++}
++
++#define vfscanf_l(file, format, locale, ap) scan_file(file, format, FALSE, locale, ap, 0)
++#define vfscanf_s_l(file, format, locale, ap) scan_file(file, format, FALSE, locale, ap, _CRT_INTERNAL_SCANF_SECURECRT)
++#define vfwscanf_l(file, format, locale, ap) scan_file(file, format, TRUE, locale, ap, 0)
++#define vfwscanf_s_l(file, format, locale, ap) scan_file(file, format, TRUE, locale, ap, _CRT_INTERNAL_SCANF_SECURECRT)
++#define vsscanf_l(str, format, locale, ap) scan_string(str, SIZE_MAX, format, locale, ap, 0)
++#define vsscanf_s_l(str, format, locale, ap) scan_string(str, SIZE_MAX, format, locale, ap, _CRT_INTERNAL_SCANF_SECURECRT)
++#define vsnscanf_l(str, length, format, locale, ap) scan_string(str, length, format, locale, ap, 0)
++#define vsnscanf_s_l(str, length, format, locale, ap) scan_string(str, length, format, locale, ap, _CRT_INTERNAL_SCANF_SECURECRT)
++#define vswscanf_l(str, format, locale, ap) scan_wstring(str, SIZE_MAX, format, locale, ap, 0)
++#define vswscanf_s_l(str, format, locale, ap) scan_wstring(str, SIZE_MAX, format, locale, ap, _CRT_INTERNAL_SCANF_SECURECRT)
++#define vsnwscanf_l(str, length, format, locale, ap) scan_wstring(str, length, format, locale, ap, 0)
++#define vsnwscanf_s_l(str, length, format, locale, ap) scan_wstring(str, length, format, locale, ap, _CRT_INTERNAL_SCANF_SECURECRT)
++#define vcscanf_l(format, locale, ap) scan_console(format, FALSE, locale, ap, 0)
++#define vcscanf_s_l(format, locale, ap) scan_console(format, FALSE, locale, ap, _CRT_INTERNAL_SCANF_SECURECRT)
++#define vcwscanf_l(format, locale, ap) scan_console(format, TRUE, locale, ap, 0)
++#define vcwscanf_s_l(format, locale, ap) scan_console(format, TRUE, locale, ap, _CRT_INTERNAL_SCANF_SECURECRT)
++
+ /*********************************************************************
+  *		fscanf (MSVCRT.@)
+  */
+@@ -670,15 +1585,9 @@
+                                        _locale_t locale,
+                                        va_list valist)
+ {
+-    /* LEGACY_WIDE_SPECIFIERS only has got an effect on the wide
+-     * scanf. LEGACY_MSVCRT_COMPATIBILITY affects parsing of nan/inf,
+-     * but parsing of those isn't implemented at all yet. */
+     if (options & ~UCRTBASE_SCANF_MASK)
+         FIXME("options %#I64x not handled\n", options);
+-    if (options & _CRT_INTERNAL_SCANF_SECURECRT)
+-        return vsnscanf_s_l(input, length, format, locale, valist);
+-    else
+-        return vsnscanf_l(input, length, format, locale, valist);
++    return scan_string(input, length, format, locale, valist, options);
+ }
+ 
+ /*********************************************************************
+@@ -690,15 +1599,9 @@
+                                         _locale_t locale,
+                                         va_list valist)
+ {
+-    /* LEGACY_WIDE_SPECIFIERS only has got an effect on the wide
+-     * scanf. LEGACY_MSVCRT_COMPATIBILITY affects parsing of nan/inf,
+-     * but parsing of those isn't implemented at all yet. */
+     if (options & ~UCRTBASE_SCANF_MASK)
+         FIXME("options %#I64x not handled\n", options);
+-    if (options & _CRT_INTERNAL_SCANF_SECURECRT)
+-        return vsnwscanf_s_l(input, length, format, locale, valist);
+-    else
+-        return vsnwscanf_l(input, length, format, locale, valist);
++    return scan_wstring(input, length, format, locale, valist, options);
+ }
+ 
+ /*********************************************************************
+@@ -710,12 +1613,9 @@
+                                        _locale_t locale,
+                                        va_list valist)
+ {
+-    if (options & ~(_CRT_INTERNAL_SCANF_SECURECRT | _CRT_INTERNAL_SCANF_LEGACY_WIDE_SPECIFIERS))
++    if (options & ~UCRTBASE_SCANF_MASK)
+         FIXME("options %#I64x not handled\n", options);
+-    if (options & _CRT_INTERNAL_SCANF_SECURECRT)
+-        return vfscanf_s_l(file, format, locale, valist);
+-    else
+-        return vfscanf_l(file, format, locale, valist);
++    return scan_file(file, format, FALSE, locale, valist, options);
+ }
+ 
+ /*********************************************************************
+@@ -727,12 +1627,9 @@
+                                         _locale_t locale,
+                                         va_list valist)
+ {
+-    if (options & ~_CRT_INTERNAL_SCANF_SECURECRT)
++    if (options & ~UCRTBASE_SCANF_MASK)
+         FIXME("options %#I64x not handled\n", options);
+-    if (options & _CRT_INTERNAL_SCANF_SECURECRT)
+-        return vfwscanf_s_l(file, format, locale, valist);
+-    else
+-        return vfwscanf_l(file, format, locale, valist);
++    return scan_file(file, format, TRUE, locale, valist, options);
+ }
+ 
+ /*********************************************************************
+--- a/dlls/msvcrt/scanf.h
++++ /dev/null
+@@ -1,746 +0,0 @@
+-/*
+- * general implementation of scanf used by scanf, sscanf, fscanf,
+- * _cscanf, wscanf, swscanf and fwscanf
+- *
+- * Copyright 1996,1998 Marcus Meissner
+- * Copyright 1996 Jukka Iivonen
+- * Copyright 1997,2000, 2003 Uwe Bonnes
+- * Copyright 2000 Jon Griffiths
+- * Copyright 2002 Daniel Gudbjartsson
+- *
+- * This library is free software; you can redistribute it and/or
+- * modify it under the terms of the GNU Lesser General Public
+- * License as published by the Free Software Foundation; either
+- * version 2.1 of the License, or (at your option) any later version.
+- *
+- * This library is distributed in the hope that it will be useful,
+- * but WITHOUT ANY WARRANTY; without even the implied warranty of
+- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+- * Lesser General Public License for more details.
+- *
+- * You should have received a copy of the GNU Lesser General Public
+- * License along with this library; if not, write to the Free Software
+- * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+- */
+-
+-#ifdef WIDE_SCANF
+-#define _CHAR_ wchar_t
+-#define _EOF_ WEOF
+-#define _EOF_RET (short)WEOF
+-#define _ISSPACE_(c) iswspace(c)
+-#define _WIDE2SUPPORTED_(c) c /* No conversion needed (wide to wide) */
+-#define _CHAR2SUPPORTED_(c) c /* FIXME: convert char to wide char */
+-#define _CHAR2DIGIT_(c, base) wchar2digit((c), (base))
+-#define _BITMAPSIZE_ 256*256
+-#else /* WIDE_SCANF */
+-#define _CHAR_ char
+-#define _EOF_ EOF
+-#define _EOF_RET EOF
+-#define _ISSPACE_(c) isspace(c)
+-#define _WIDE2SUPPORTED_(c) c /* FIXME: convert wide char to char */
+-#define _CHAR2SUPPORTED_(c) c /* No conversion needed (char to char) */
+-#define _CHAR2DIGIT_(c, base) char2digit((c), (base))
+-#define _BITMAPSIZE_ 256
+-#endif /* WIDE_SCANF */
+-
+-#ifdef CONSOLE
+-#define _GETC_FUNC_(file) _getch()
+-#define _STRTOD_NAME_(func) console_ ## func
+-#define _GETC_(file) (consumed++, _getch())
+-#define _UNGETC_(nch, file) do { _ungetch(nch); consumed--; } while(0)
+-#define _LOCK_FILE_(file) _lock_file(stdin)
+-#define _UNLOCK_FILE_(file) _unlock_file(stdin)
+-#ifdef WIDE_SCANF
+-#ifdef SECURE
+-#define _FUNCTION_ static int vcwscanf_s_l(const wchar_t *format, _locale_t locale, va_list ap)
+-#else  /* SECURE */
+-#define _FUNCTION_ static int vcwscanf_l(const wchar_t *format, _locale_t locale, va_list ap)
+-#endif /* SECURE */
+-#else  /* WIDE_SCANF */
+-#ifdef SECURE
+-#define _FUNCTION_ static int vcscanf_s_l(const char *format, _locale_t locale, va_list ap)
+-#else  /* SECURE */
+-#define _FUNCTION_ static int vcscanf_l(const char *format, _locale_t locale, va_list ap)
+-#endif /* SECURE */
+-#endif /* WIDE_SCANF */
+-#else
+-#ifdef STRING
+-#undef _EOF_
+-#define _EOF_ 0
+-#define _GETC_FUNC_(file) (*file++)
+-#ifdef WIDE_SCANF
+-#define _STRTOD_NAME_(func) wstr_ ## func
+-#else
+-#define _STRTOD_NAME_(func) str_ ## func
+-#endif
+-#ifdef STRING_LEN
+-#ifdef WIDE_SCANF
+-#define _GETC_(file) (consumed++, consumed>length ? '\0' : *file++)
+-#else /* WIDE_SCANF */
+-#define _GETC_(file) (consumed++, consumed>length ? '\0' : (unsigned char)*file++)
+-#endif /* WIDE_SCANF */
+-#define _UNGETC_(nch, file) do { file--; consumed--; } while(0)
+-#define _LOCK_FILE_(file) do {} while(0)
+-#define _UNLOCK_FILE_(file) do {} while(0)
+-#ifdef WIDE_SCANF
+-#ifdef SECURE
+-#define _FUNCTION_ static int vsnwscanf_s_l(const wchar_t *file, size_t length, const wchar_t *format, _locale_t locale, va_list ap)
+-#else  /* SECURE */
+-#define _FUNCTION_ static int vsnwscanf_l(const wchar_t *file, size_t length, const wchar_t *format, _locale_t locale, va_list ap)
+-#endif /* SECURE */
+-#else /* WIDE_SCANF */
+-#ifdef SECURE
+-#define _FUNCTION_ static int vsnscanf_s_l(const char *file, size_t length, const char *format, _locale_t locale, va_list ap)
+-#else  /* SECURE */
+-#define _FUNCTION_ static int vsnscanf_l(const char *file, size_t length, const char *format, _locale_t locale, va_list ap)
+-#endif /* SECURE */
+-#endif /* WIDE_SCANF */
+-#else /* STRING_LEN */
+-#ifdef WIDE_SCANF
+-#define _GETC_(file) (consumed++, *file++)
+-#else /* WIDE_SCANF */
+-#define _GETC_(file) (consumed++, (unsigned char)*file++)
+-#endif /* WIDE_SCANF */
+-#define _UNGETC_(nch, file) do { file--; consumed--; } while(0)
+-#define _LOCK_FILE_(file) do {} while(0)
+-#define _UNLOCK_FILE_(file) do {} while(0)
+-#ifdef WIDE_SCANF
+-#ifdef SECURE
+-#define _FUNCTION_ static int vswscanf_s_l(const wchar_t *file, const wchar_t *format, _locale_t locale, va_list ap)
+-#else  /* SECURE */
+-#define _FUNCTION_ static int vswscanf_l(const wchar_t *file, const wchar_t *format, _locale_t locale, va_list ap)
+-#endif /* SECURE */
+-#else /* WIDE_SCANF */
+-#ifdef SECURE
+-#define _FUNCTION_ static int vsscanf_s_l(const char *file, const char *format, _locale_t locale, va_list ap)
+-#else  /* SECURE */
+-#define _FUNCTION_ static int vsscanf_l(const char *file, const char *format, _locale_t locale, va_list ap)
+-#endif /* SECURE */
+-#endif /* WIDE_SCANF */
+-#endif /* STRING_LEN */
+-#else /* STRING */
+-#ifdef WIDE_SCANF
+-#define _GETC_FUNC_(file) fgetwc(file)
+-#define _STRTOD_NAME_(func) filew_ ## func
+-#define _GETC_(file) (consumed++, fgetwc(file))
+-#define _UNGETC_(nch, file) do { ungetwc(nch, file); consumed--; } while(0)
+-#define _LOCK_FILE_(file) _lock_file(file)
+-#define _UNLOCK_FILE_(file) _unlock_file(file)
+-#ifdef SECURE
+-#define _FUNCTION_ static int vfwscanf_s_l(FILE* file, const wchar_t *format, _locale_t locale, va_list ap)
+-#else  /* SECURE */
+-#define _FUNCTION_ static int vfwscanf_l(FILE* file, const wchar_t *format, _locale_t locale, va_list ap)
+-#endif /* SECURE */
+-#else /* WIDE_SCANF */
+-#define _GETC_FUNC_(file) fgetc(file)
+-#define _STRTOD_NAME_(func) file_ ## func
+-#define _GETC_(file) (consumed++, fgetc(file))
+-#define _UNGETC_(nch, file) do { ungetc(nch, file); consumed--; } while(0)
+-#define _LOCK_FILE_(file) _lock_file(file)
+-#define _UNLOCK_FILE_(file) _unlock_file(file)
+-#ifdef SECURE
+-#define _FUNCTION_ static int vfscanf_s_l(FILE* file, const char *format, _locale_t locale, va_list ap)
+-#else  /* SECURE */
+-#define _FUNCTION_ static int vfscanf_l(FILE* file, const char *format, _locale_t locale, va_list ap)
+-#endif /* SECURE */
+-#endif /* WIDE_SCANF */
+-#endif /* STRING */
+-#endif /* CONSOLE */
+-
+-#if (!defined(SECURE) && !defined(STRING_LEN) && (!defined(CONSOLE) || !defined(WIDE_SCANF)))
+-struct _STRTOD_NAME_(strtod_scanf_ctx) {
+-    pthreadlocinfo locinfo;
+-#ifdef STRING
+-    const _CHAR_ *file;
+-#else
+-    FILE *file;
+-#endif
+-    int length;
+-    int read;
+-    int cur;
+-    int unget;
+-    BOOL err;
+-};
+-
+-static wchar_t _STRTOD_NAME_(strtod_scanf_get)(void *ctx)
+-{
+-    struct _STRTOD_NAME_(strtod_scanf_ctx) *context = ctx;
+-
+-    context->cur = _EOF_;
+-    if (!context->length) return WEOF;
+-    if (context->unget != _EOF_) {
+-        context->cur = context->unget;
+-        context->unget = _EOF_;
+-    } else {
+-        context->cur = _GETC_FUNC_(context->file);
+-        if (context->cur == _EOF_) return WEOF;
+-    }
+-
+-    if (context->length > 0) context->length--;
+-    context->read++;
+-    return context->cur;
+-}
+-
+-static void _STRTOD_NAME_(strtod_scanf_unget)(void *ctx)
+-{
+-    struct _STRTOD_NAME_(strtod_scanf_ctx) *context = ctx;
+-
+-    if (context->length >= 0) context->length++;
+-    context->read--;
+-    if (context->unget != _EOF_ || context->cur == _EOF_) {
+-        context->err = TRUE;
+-        return;
+-    }
+-    context->unget = context->cur;
+-}
+-#endif
+-
+-_FUNCTION_ {
+-    pthreadlocinfo locinfo;
+-    int rd = 0, consumed = 0;
+-    int nch;
+-    if (!*format) return 0;
+-#ifndef WIDE_SCANF
+-#ifdef CONSOLE
+-    TRACE("(%s):\n", debugstr_a(format));
+-#else /* CONSOLE */
+-#ifdef STRING
+-    TRACE("%s (%s)\n", debugstr_a(file), debugstr_a(format));
+-#else /* STRING */
+-    TRACE("%p (%s)\n", file, debugstr_a(format));
+-#endif /* STRING */
+-#endif /* CONSOLE */
+-#endif /* WIDE_SCANF */
+-    _LOCK_FILE_(file);
+-
+-    nch = _GETC_(file);
+-    if (nch == _EOF_) {
+-        _UNLOCK_FILE_(file);
+-        return _EOF_RET;
+-    }
+-
+-    if(!locale)
+-        locinfo = get_locinfo();
+-    else
+-        locinfo = locale->locinfo;
+-
+-    while (*format) {
+-	/* a whitespace character in the format string causes scanf to read,
+-	 * but not store, all consecutive white-space characters in the input
+-	 * up to the next non-white-space character.  One white space character
+-	 * in the input matches any number (including zero) and combination of
+-	 * white-space characters in the input. */
+-	if (_ISSPACE_(*format)) {
+-            /* skip whitespace */
+-            while ((nch!=_EOF_) && _ISSPACE_(nch))
+-                nch = _GETC_(file);
+-        }
+-	/* a format specification causes scanf to read and convert characters
+-	 * in the input into values of a specified type.  The value is assigned
+-	 * to an argument in the argument list.  Format specifications have
+-	 * the form %[*][width][{h | l | I64 | L}]type */
+-        else if (*format == '%') {
+-            int st = 0; int suppress = 0; int width = 0;
+-	    int base;
+-	    int h_prefix = 0;
+-	    int l_prefix = 0;
+-	    int L_prefix = 0;
+-	    int w_prefix = 0;
+-	    int prefix_finished = 0;
+-	    int I64_prefix = 0;
+-            format++;
+-	    /* look for leading asterisk, which means 'suppress assignment of
+-	     * this field'. */
+-	    if (*format=='*') {
+-		format++;
+-		suppress=1;
+-	    }
+-	    /* read prefix (if any) */
+-	    while (!prefix_finished) {
+-                /* look for width specification */
+-                while (*format >= '0' && *format <= '9') {
+-                    width *= 10;
+-                    width += *format++ - '0';
+-                }
+-
+-		switch(*format) {
+-		case 'h': h_prefix++; break;
+-		case 'l':
+-                    if(*(format+1) == 'l') {
+-                        I64_prefix = 1;
+-                        format++;
+-                    }
+-                    l_prefix = 1;
+-                    break;
+-		case 'j':
+-		    I64_prefix = 1;
+-		    break;
+-		case 'w': w_prefix = 1; break;
+-		case 'L': L_prefix = 1; break;
+-		case 'I':
+-		    if (*(format + 1) == '6' &&
+-			*(format + 2) == '4') {
+-			I64_prefix = 1;
+-			format += 2;
+-			break;
+-		    }
+-		    else if (*(format + 1) == '3' &&
+-			     *(format + 2) == '2') {
+-			format += 2;
+-			break;
+-		    }
+-		    /* fall through */
+-#if _MSVCR_VER == 0 || _MSVCR_VER >= 140
+-                case 'z':
+-#endif
+-                    if (sizeof(void *) == sizeof(LONGLONG)) I64_prefix = 1;
+-                    break;
+-		default:
+-		    prefix_finished = 1;
+-		}
+-		if (!prefix_finished) format++;
+-	    }
+-	    if (width==0) width=-1; /* no width spec seen */
+-	    /* read type */
+-            switch(*format) {
+-	    case 'p':
+-	    case 'P': /* pointer. */
+-                if (sizeof(void *) == sizeof(LONGLONG)) I64_prefix = 1;
+-                /* fall through */
+-	    case 'x':
+-	    case 'X': /* hexadecimal integer. */
+-		base = 16;
+-		goto number;
+-	    case 'o': /* octal integer */
+-		base = 8;
+-		goto number;
+-	    case 'u': /* unsigned decimal integer */
+-		base = 10;
+-		goto number;
+-	    case 'd': /* signed decimal integer */
+-		base = 10;
+-		goto number;
+-	    case 'i': /* generic integer */
+-		base = 0;
+-	    number: {
+-		    /* read an integer */
+-		    ULONGLONG cur = 0;
+-		    int negative = 0;
+-		    int seendigit=0;
+-                    /* skip initial whitespace */
+-                    while ((nch!=_EOF_) && _ISSPACE_(nch))
+-                        nch = _GETC_(file);
+-                    /* get sign */
+-                    if (nch == '-' || nch == '+') {
+-			negative = (nch=='-');
+-                        nch = _GETC_(file);
+-			if (width>0) width--;
+-                    }
+-		    /* look for leading indication of base */
+-		    if (width!=0 && nch == '0' && *format != 'p' && *format != 'P') {
+-                        nch = _GETC_(file);
+-			if (width>0) width--;
+-			seendigit=1;
+-			if (width!=0 && (nch=='x' || nch=='X')) {
+-			    if (base==0)
+-				base=16;
+-			    if (base==16) {
+-				nch = _GETC_(file);
+-				if (width>0) width--;
+-				seendigit=0;
+-			    }
+-			} else if (base==0)
+-			    base = 8;
+-		    }
+-		    /* format %i without indication of base */
+-		    if (base==0)
+-			base = 10;
+-		    /* throw away leading zeros */
+-		    while (width!=0 && nch=='0') {
+-                        nch = _GETC_(file);
+-			if (width>0) width--;
+-			seendigit=1;
+-		    }
+-		    if (width!=0 && _CHAR2DIGIT_(nch, base)!=-1) {
+-			cur = _CHAR2DIGIT_(nch, base);
+-			nch = _GETC_(file);
+-			if (width>0) width--;
+-			seendigit=1;
+-		    }
+-                    /* read until no more digits */
+-                    while (width!=0 && (nch!=_EOF_) && _CHAR2DIGIT_(nch, base)!=-1) {
+-                        cur = cur*base + _CHAR2DIGIT_(nch, base);
+-                        nch = _GETC_(file);
+-			if (width>0) width--;
+-			seendigit=1;
+-                    }
+-		    /* okay, done! */
+-		    if (!seendigit) break; /* not a valid number */
+-                    st = 1;
+-                    if (!suppress) {
+-#define _SET_NUMBER_(type) *va_arg(ap, type*) = negative ? -cur : cur
+-			if (I64_prefix) _SET_NUMBER_(LONGLONG);
+-			else if (l_prefix) _SET_NUMBER_(LONG);
+-			else if (h_prefix == 1) _SET_NUMBER_(short int);
+-#if _MSVCR_VER >= 140
+-                        else if (h_prefix == 2) _SET_NUMBER_(char);
+-#endif
+-			else _SET_NUMBER_(int);
+-		    }
+-                }
+-                break;
+-            case 'e':
+-            case 'E':
+-            case 'f':
+-            case 'g':
+-            case 'G': { /* read a float */
+-#ifdef CONSOLE
+-                    struct _STRTOD_NAME_(strtod_scanf_ctx) ctx = {locinfo, 0, width};
+-#else
+-                    struct _STRTOD_NAME_(strtod_scanf_ctx) ctx = {locinfo, file, width};
+-#endif
+-                    int negative = 0;
+-                    struct fpnum fp;
+-                    double cur;
+-
+-                    /* skip initial whitespace */
+-                    while ((nch!=_EOF_) && _ISSPACE_(nch))
+-                        nch = _GETC_(file);
+-                    if (nch == _EOF_)
+-                        break;
+-                    ctx.unget = nch;
+-#ifdef STRING
+-                    ctx.file = file;
+-#endif
+-#ifdef STRING_LEN
+-                    if(ctx.length > length-consumed+1) ctx.length = length-consumed+1;
+-#endif
+-
+-                    fp = fpnum_parse(_STRTOD_NAME_(strtod_scanf_get),
+-                            _STRTOD_NAME_(strtod_scanf_unget), &ctx, locinfo, FALSE);
+-                    fpnum_double(&fp, &cur);
+-                    if(!rd && ctx.err) {
+-                        _UNLOCK_FILE_(file);
+-                        return _EOF_RET;
+-                    }
+-                    if(ctx.err || !ctx.read)
+-                        break;
+-                    consumed += ctx.read;
+-#ifdef STRING
+-                    file = ctx.file;
+-#endif
+-                    nch = ctx.cur;
+-
+-                    st = 1;
+-                    if (!suppress) {
+-                        if (L_prefix || l_prefix) _SET_NUMBER_(double);
+-                        else _SET_NUMBER_(float);
+-                    }
+-                }
+-                break;
+-		/* According to msdn,
+-		 * 's' reads a character string in a call to fscanf
+-		 * and 'S' a wide character string and vice versa in a
+-		 * call to fwscanf. The 'h', 'w' and 'l' prefixes override
+-		 * this behaviour. 'h' forces reading char * but 'l' and 'w'
+-		 * force reading WCHAR. */
+-	    case 's':
+-		    if (w_prefix || l_prefix) goto widecharstring;
+-		    else if (h_prefix) goto charstring;
+-#ifdef WIDE_SCANF
+-		    else goto widecharstring;
+-#else /* WIDE_SCANF */
+-		    else goto charstring;
+-#endif /* WIDE_SCANF */
+-	    case 'S':
+-		    if (w_prefix || l_prefix) goto widecharstring;
+-		    else if (h_prefix) goto charstring;
+-#ifdef WIDE_SCANF
+-		    else goto charstring;
+-#else /* WIDE_SCANF */
+-		    else goto widecharstring;
+-#endif /* WIDE_SCANF */
+-	    charstring: { /* read a word into a char */
+-		    char *sptr = suppress ? NULL : va_arg(ap, char*);
+-                    char *sptr_beg = sptr;
+-#ifdef SECURE
+-                    unsigned size = suppress ? UINT_MAX : va_arg(ap, unsigned);
+-#else
+-                    unsigned size = UINT_MAX;
+-#endif
+-                    /* skip initial whitespace */
+-                    while ((nch!=_EOF_) && _ISSPACE_(nch))
+-                        nch = _GETC_(file);
+-                    /* read until whitespace */
+-                    while (width!=0 && (nch!=_EOF_) && !_ISSPACE_(nch)) {
+-                        if (!suppress) {
+-                            *sptr++ = _CHAR2SUPPORTED_(nch);
+-                            if(size>1) size--;
+-                            else {
+-                                _UNLOCK_FILE_(file);
+-                                *sptr_beg = 0;
+-                                return rd;
+-                            }
+-                        }
+-			st++;
+-                        nch = _GETC_(file);
+-			if (width>0) width--;
+-                    }
+-                    /* if we have reached the EOF and output nothing then report EOF */
+-                    if (nch==_EOF_ && rd==0 && st==0) {
+-                        _UNLOCK_FILE_(file);
+-                        return _EOF_RET;
+-                    }
+-                    /* terminate */
+-                    if (st && !suppress) *sptr = 0;
+-                }
+-                break;
+-	    widecharstring: { /* read a word into a wchar_t* */
+-		    wchar_t *sptr = suppress ? NULL : va_arg(ap, wchar_t*);
+-                    wchar_t *sptr_beg = sptr;
+-#ifdef SECURE
+-                    unsigned size = suppress ? UINT_MAX : va_arg(ap, unsigned);
+-#else
+-                    unsigned size = UINT_MAX;
+-#endif
+-                    /* skip initial whitespace */
+-                    while ((nch!=_EOF_) && _ISSPACE_(nch))
+-                        nch = _GETC_(file);
+-                    /* read until whitespace */
+-                    while (width!=0 && (nch!=_EOF_) && !_ISSPACE_(nch)) {
+-                        if (!suppress) {
+-                            *sptr++ = _WIDE2SUPPORTED_(nch);
+-                            if(size>1) size--;
+-                            else {
+-                                _UNLOCK_FILE_(file);
+-                                *sptr_beg = 0;
+-                                return rd;
+-                            }
+-                        }
+-			st++;
+-                        nch = _GETC_(file);
+-			if (width>0) width--;
+-                    }
+-#if _MSVCR_VER >= 80
+-                    /* if we have reached the EOF and output nothing then report EOF */
+-                    if (nch==_EOF_ && rd==0 && st==0) {
+-                        _UNLOCK_FILE_(file);
+-                        return _EOF_RET;
+-                    }
+-#endif
+-                    /* terminate */
+-                    if (st && !suppress) *sptr = 0;
+-                }
+-                break;
+-            /* 'c' and 'C work analogously to 's' and 'S' as described
+-	     * above */
+-	    case 'c':
+-		    if (w_prefix || l_prefix) goto widecharacter;
+-		    else if (h_prefix) goto character;
+-#ifdef WIDE_SCANF
+-		    else goto widecharacter;
+-#else /* WIDE_SCANF */
+-		    else goto character;
+-#endif /* WIDE_SCANF */
+-	    case 'C':
+-		    if (w_prefix || l_prefix) goto widecharacter;
+-		    else if (h_prefix) goto character;
+-#ifdef WIDE_SCANF
+-		    else goto character;
+-#else /* WIDE_SCANF */
+-		    else goto widecharacter;
+-#endif /* WIDE_SCANF */
+-	  character: { /* read single character into char */
+-                    char *str = suppress ? NULL : va_arg(ap, char*);
+-                    char *pstr = str;
+-#ifdef SECURE
+-                    unsigned size = suppress ? UINT_MAX : va_arg(ap, unsigned);
+-#else
+-                    unsigned size = UINT_MAX;
+-#endif
+-                    if (width == -1) width = 1;
+-                    while (width && (nch != _EOF_))
+-                    {
+-                        if (!suppress) {
+-                            if(size) size--;
+-                            else {
+-                                _UNLOCK_FILE_(file);
+-                                *pstr = 0;
+-                                return rd;
+-                            }
+-                            *str++ = _CHAR2SUPPORTED_(nch);
+-                        }
+-                        st++;
+-                        width--;
+-                        nch = _GETC_(file);
+-                    }
+-                }
+-		break;
+-	  widecharacter: { /* read single character into a wchar_t */
+-                    wchar_t *str = suppress ? NULL : va_arg(ap, wchar_t*);
+-                    wchar_t *pstr = str;
+-#ifdef SECURE
+-                    unsigned size = suppress ? UINT_MAX : va_arg(ap, unsigned);
+-#else
+-                    unsigned size = UINT_MAX;
+-#endif
+-                    if (width == -1) width = 1;
+-                    while (width && (nch != _EOF_))
+-                    {
+-                        if (!suppress) {
+-                            if(size) size--;
+-                            else {
+-                                _UNLOCK_FILE_(file);
+-                                *pstr = 0;
+-                                return rd;
+-                            }
+-                            *str++ = _WIDE2SUPPORTED_(nch);
+-                        }
+-                        st++;
+-                        width--;
+-                        nch = _GETC_(file);
+-                    }
+-	        }
+-		break;
+-	    case 'n': {
+- 		    if (!suppress) {
+-			int*n = va_arg(ap, int*);
+-			*n = consumed - 1;
+-		    }
+-		    /* This is an odd one: according to the standard,
+-		     * "Execution of a %n directive does not increment the
+-		     * assignment count returned at the completion of
+-		     * execution" even if it wasn't suppressed with the
+-		     * '*' flag.  The Corrigendum to the standard seems
+-		     * to contradict this (comment out the assignment to
+-		     * suppress below if you want to implement these
+-		     * alternate semantics) but the windows program I'm
+-		     * looking at expects the behavior I've coded here
+-		     * (which happens to be what glibc does as well).
+-		     */
+-		    suppress = 1;
+-		    st = 1;
+-	        }
+-		break;
+-	    case '[': {
+-                    _CHAR_ *str = suppress ? NULL : va_arg(ap, _CHAR_*);
+-                    _CHAR_ *sptr = str;
+-		    RTL_BITMAP bitMask;
+-                    ULONG *Mask;
+-		    int invert = 0; /* Set if we are NOT to find the chars */
+-#ifdef SECURE
+-                    unsigned size = suppress ? UINT_MAX : va_arg(ap, unsigned);
+-#else
+-                    unsigned size = UINT_MAX;
+-#endif
+-
+-		    /* Init our bitmap */
+-		    Mask = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, _BITMAPSIZE_/8);
+-		    RtlInitializeBitMap(&bitMask, Mask, _BITMAPSIZE_);
+-
+-		    /* Read the format */
+-		    format++;
+-		    if(*format == '^') {
+-			invert = 1;
+-			format++;
+-		    }
+-		    if(*format == ']') {
+-			RtlSetBits(&bitMask, ']', 1);
+-			format++;
+-		    }
+-                    while(*format && (*format != ']')) {
+-			/* According to msdn:
+-			 * "Note that %[a-z] and %[z-a] are interpreted as equivalent to %[abcde...z]." */
+-                        if(format[1] == '-' && format[2] && format[2] != ']') {
+-                            if (format[0] < format[2])
+-                                RtlSetBits(&bitMask, format[0], format[2] - format[0] + 1);
+-                            else
+-                                RtlSetBits(&bitMask, format[2], format[0] - format[2] + 1);
+-			    format += 2;
+-			} else
+-			    RtlSetBits(&bitMask, *format, 1);
+-			format++;
+-		    }
+-                    /* read until char is not suitable */
+-                    while ((width != 0) && (nch != _EOF_)) {
+-			if(!invert) {
+-			    if(RtlAreBitsSet(&bitMask, nch, 1)) {
+-				if (!suppress) *sptr++ = _CHAR2SUPPORTED_(nch);
+-			    } else
+-				break;
+-			} else {
+-			    if(RtlAreBitsClear(&bitMask, nch, 1)) {
+-				if (!suppress) *sptr++ = _CHAR2SUPPORTED_(nch);
+-			    } else
+-				break;
+-			}
+-                        st++;
+-                        nch = _GETC_(file);
+-                        if (width>0) width--;
+-                        if(size>1) size--;
+-                        else {
+-                            _UNLOCK_FILE_(file);
+-                            *str = 0;
+-                            HeapFree(GetProcessHeap(), 0, Mask);
+-                            return rd;
+-                        }
+-                    }
+-                    /* terminate */
+-                    if (!suppress) *sptr = 0;
+-		    HeapFree(GetProcessHeap(), 0, Mask);
+-                }
+-                break;
+-            default:
+-		/* From spec: "if a percent sign is followed by a character
+-		 * that has no meaning as a format-control character, that
+-		 * character and the following characters are treated as
+-		 * an ordinary sequence of characters, that is, a sequence
+-		 * of characters that must match the input.  For example,
+-		 * to specify that a percent-sign character is to be input,
+-		 * use %%." */
+-                while ((nch!=_EOF_) && _ISSPACE_(nch))
+-                    nch = _GETC_(file);
+-                if ((_CHAR_)nch == *format) {
+-                    suppress = 1; /* whoops no field to be read */
+-                    st = 1; /* but we got what we expected */
+-                    nch = _GETC_(file);
+-                }
+-                break;
+-            }
+-            if (st && !suppress) rd++;
+-            else if (!st) break;
+-        }
+-	/* a non-white-space character causes scanf to read, but not store,
+-	 * a matching non-white-space character. */
+-        else {
+-            /* check for character match */
+-            if ((_CHAR_)nch == *format) {
+-		nch = _GETC_(file);
+-            } else break;
+-        }
+-        format++;
+-    }
+-    if (nch!=_EOF_) {
+-	_UNGETC_(nch, file);
+-    }
+-
+-    TRACE("returning %d\n", rd);
+-    _UNLOCK_FILE_(file);
+-    return rd;
+-}
+-
+-#undef _CHAR_
+-#undef _EOF_
+-#undef _EOF_RET
+-#undef _ISSPACE_
+-#undef _CHAR2SUPPORTED_
+-#undef _WIDE2SUPPORTED_
+-#undef _CHAR2DIGIT_
+-#undef _GETC_FUNC_
+-#undef _STRTOD_NAME_
+-#undef _GETC_
+-#undef _UNGETC_
+-#undef _LOCK_FILE_
+-#undef _UNLOCK_FILE_
+-#undef _FUNCTION_
+-#undef _BITMAPSIZE_
+--- a/dlls/msvcrt/wcs.c
++++ b/dlls/msvcrt/wcs.c
+@@ -35,14 +35,15 @@
+ 
+ typedef struct
+ {
+-    enum { LEN_DEFAULT, LEN_SHORT, LEN_LONG } IntegerLength;
++    enum { LEN_DEFAULT, LEN_CHAR, LEN_SHORT, LEN_LONG } IntegerLength;
+     BOOLEAN IntegerDouble, IntegerNative, LeftAlign, Alternate, PadZero;
+-    BOOLEAN WideString, NaturalString;
++    BOOLEAN WideString, NaturalString, NoInteger;
+     int FieldLength, Precision;
+     char Sign, Format;
+ } pf_flags;
+ 
+-static BOOL n_format_enabled = TRUE;
++/* %n writes to memory; it has to be asked for since 8.0, and the system's own library never had the switch */
++static BOOL n_format_enabled = _MSVCR_VER >= 70 && _MSVCR_VER < 80;
+ 
+ #include "printf.h"
+ #define PRINTF_WIDE
+@@ -926,6 +927,7 @@
+ 
+     ret = pf_printf_a(puts_clbk_str_a, &ctx, format, NULL, 0,
+             arg_clbk_valist, NULL, &valist);
++    if(len && !ctx.len) *_errno() = ERANGE;
+     puts_clbk_str_a(&ctx, 1, &nullbyte);
+     return ret;
+ }
+@@ -966,9 +968,13 @@
+         FIXME("options %#I64x not handled\n", options);
+     ret = pf_printf_a(puts_clbk_str_c99_a,
+             &ctx, format, (_locale_t)locale, options & UCRTBASE_PRINTF_MASK, arg_clbk_valist, NULL, &valist);
++    if(ret<0 && (options & _CRT_INTERNAL_PRINTF_STANDARD_SNPRINTF_BEHAVIOR)) {
++        if(str && len) str[0] = 0;
++        return -1;
++    }
+     puts_clbk_str_a(&ctx, 1, &nullbyte);
+ 
+-    if(!str)
++    if(!str || ret<0)
+         return ret;
+     if(options & _CRT_INTERNAL_PRINTF_LEGACY_VSPRINTF_NULL_TERMINATION)
+         return ret>len ? -1 : ret;
+@@ -995,6 +1001,7 @@
+ 
+     ret = pf_printf_a(puts_clbk_str_a, &ctx, format, locale, 0,
+             arg_clbk_valist, NULL, &valist);
++    if(len && !ctx.len) *_errno() = ERANGE;
+     puts_clbk_str_a(&ctx, 1, &nullbyte);
+     return ret;
+ }
+@@ -1410,6 +1417,7 @@
+ 
+     ret = pf_printf_w(puts_clbk_str_w, &ctx, format, NULL, 0,
+             arg_clbk_valist, NULL, &valist);
++    if(len && !ctx.len) *_errno() = ERANGE;
+     puts_clbk_str_w(&ctx, 1, L"");
+     return ret;
+ }
+@@ -1425,6 +1433,7 @@
+ 
+     ret = pf_printf_w(puts_clbk_str_w, &ctx, format, locale, 0,
+             arg_clbk_valist, NULL, &valist);
++    if(len && !ctx.len) *_errno() = ERANGE;
+     puts_clbk_str_w(&ctx, 1, L"");
+     return ret;
+ }
+@@ -1618,9 +1627,13 @@
+         FIXME("options %#I64x not handled\n", options);
+     ret = pf_printf_w(puts_clbk_str_c99_w,
+             &ctx, format, locale, options & UCRTBASE_PRINTF_MASK, arg_clbk_valist, NULL, &valist);
++    if(ret<0 && (options & _CRT_INTERNAL_PRINTF_STANDARD_SNPRINTF_BEHAVIOR)) {
++        if(str && len) str[0] = 0;
++        return -1;
++    }
+     puts_clbk_str_w(&ctx, 1, L"");
+ 
+-    if(!str)
++    if(!str || ret<0)
+         return ret;
+     if(options & _CRT_INTERNAL_PRINTF_LEGACY_VSPRINTF_NULL_TERMINATION)
+         return ret>len ? -1 : ret;
+--- a/dlls/msvcrt/tests/scanf.c
++++ b/dlls/msvcrt/tests/scanf.c
+@@ -420,9 +420,8 @@
+        so it should be sign-extended */
+     buffer[0] = 0;
+     ret = swscanf(buffer, L"%d", &result);
+-    /* msvcrt returns 0 but should return -1 (later versions do) */
+-    ok( ret == (short)WEOF || broken(ret == 0),
+-        "swscanf returns %x instead of %x\n", ret, WEOF );
++    /* msvcrt returns 0, later versions return -1 */
++    ok( !ret, "swscanf returns %x\n", ret );
+ 
+     ret = swscanf(L" \t\n\n", L"%s", results);
+     /* sscanf returns EOF under this case, but swscanf does not return WEOF */
+--- a/dlls/ucrtbase/tests/scanf.c
++++ b/dlls/ucrtbase/tests/scanf.c
+@@ -77,7 +77,7 @@
+ 
+         ret = vsscanf_wrapper(tests[i], "0x46F173", -1, "%p", &ptr);
+         ok(ret == 1, "sscanf returned %d for flags %#x\n", ret, tests[i]);
+-        todo_wine ok(ptr == (void *)0x46f173, "sscanf reads %p for flags %#x\n", ptr, tests[i]);
++        ok(ptr == (void *)0x46f173, "sscanf reads %p for flags %#x\n", ptr, tests[i]);
+ 
+         ret = vsscanf_wrapper(tests[i], "-46F174", -1, "%p", &ptr);
+         ok(ret == 1, "sscanf returned %d for flags %#x\n", ret, tests[i]);
+@@ -92,7 +92,7 @@
+         ok(ptr == (void *)0x1233, "sscanf reads %p for flags %#x\n", ptr, tests[i]);
+ 
+         ret = vsscanf_wrapper(tests[i], "1234", -1, "%P", &ptr);
+-        todo_wine ok(ret == 0, "sscanf returned %d for flags %#x\n", ret, tests[i]);
++        ok(ret == 0, "sscanf returned %d for flags %#x\n", ret, tests[i]);
+ 
+         ret = vsscanf_wrapper(tests[i], "0x519", -1, "%x", &result);
+         ok(ret == 1, "sscanf returned %d for flags %#x\n", ret, tests[i]);
+@@ -112,7 +112,7 @@
+         ok(result == -1, "sscanf reads %#x for flags %#x\n", result, tests[i]);
+ 
+         ret = vsscanf_wrapper(tests[i], "\"%12@", -1, "%\"%%%d%@", &result);
+-        todo_wine ok(ret == 0, "sscanf returned %d for flags %#x\n", ret, tests[i]);
++        ok(ret == 0, "sscanf returned %d for flags %#x\n", ret, tests[i]);
+ 
+         sprintf(buffer, "%f %f", float1, float2);
+         ret = vsscanf_wrapper(tests[i], buffer, -1, "%f%f", &ret_float1, &ret_float2);

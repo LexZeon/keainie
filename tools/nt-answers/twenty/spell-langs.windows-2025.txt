@@ -1,0 +1,20 @@
+factory 00000000
+checker 00000000
+languages 00000000 some 1 en-US there 1
+nowhere 800706f4
+en-US: supported 00000000 1 create 00000000 1
+  tag en-US
+EN-us: supported 00000000 1 create 00000000 1
+  tag EN-us
+en: supported 00000000 1 create 00000000 1
+  tag en-US
+en-GB: supported 00000000 1 create 00000000 1
+  tag en-US
+xx-XX: supported 00000000 0 create 80070057 0
+not a language: supported 00000000 0 create 80070057 0
+: supported 80070057 0 create 80070057 0
+(null): supported 800706f4 0 create 800706f4 0
+tag 00000000 en-US
+id 00000000 1
+name 00000000 1
+the same one again 0

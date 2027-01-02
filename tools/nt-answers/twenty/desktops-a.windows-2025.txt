@@ -1,0 +1,16 @@
+manager 00000000
+shown: here 00000000 1 which 00000000 one move 00000000
+hidden: here 00000000 1 which 8002802b none move 00000000
+child: here 00000000 1 which 8002802b none move 00000000
+tool: here 00000000 1 which 8002802b none move 00000000
+owned: here 00000000 1 which 00000000 none move 00000000
+message only: here 00000000 1 which 8002802b none move 00000000
+desktop: here 00000000 1 which 8002802b none move 80070005
+nothing: here 80070057 1 which 80070057 none move 80070057
+no window: here 00000000 1 which 8002802b none move 80070005
+minimized: here 00000000 1 which 00000000 the first move 00000000
+shown later: here 00000000 1 which 00000000 the first move 00000000
+gone: here 00000000 1 which 8002802b none move 80070005
+to none 8002802b
+to one there is not 8002802b
+first is one

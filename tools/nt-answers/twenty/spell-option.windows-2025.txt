@@ -1,0 +1,11 @@
+factory 00000000
+checker 00000000
+options 00000000 some 0
+value 80070057 0
+no name 800706f4
+about 80070057 0
+dictionaries 00000000
+not here 80070057
+not known 00000001
+marshal 00000000
+agile 80004002

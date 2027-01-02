@@ -1,0 +1,11 @@
+factory 00000000
+checker 00000000
+0: 00000000 given 1 some 1 wanted one there 1
+1: 00000000 given 1 some 1 wanted one there 1
+2: 00000000 given 1 some 1 wanted one there 1
+3: 00000000 given 1 some 1 wanted one there 0
+4: 00000000 given 1 some 0 wanted one there 0
+5: 80070057 given 0 some 0 wanted one there 0
+6: 800706f4 given 0 some 0 wanted one there 0
+7: 00000000 given 1 some 1 wanted one there 0
+8: 00000000 given 1 some 1 wanted one there 1

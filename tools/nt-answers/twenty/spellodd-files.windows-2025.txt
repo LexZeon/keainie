@@ -1,0 +1,14 @@
+factory 00000000
+checker 00000000
+add 00000000
+pair 00000000
+remove 00000000
+0
+  check 00000000 6+5 do 1 with 00000000 ; 12+5 do 1 with 00000000 ; 18+5 do 1 with 00000000 ; end 00000001 0
+  whole 00000000 6+5 do 1 with 00000000 ; 12+5 do 1 with 00000000 ; 18+5 do 1 with 00000000 ; end 00000001 0
+0
+  check 00000000 6+5 do 1 with 00000000 ; 12+5 do 2 with 00000000 quite; end 00000001 0
+  whole 00000000 6+5 do 1 with 00000000 ; 12+5 do 2 with 00000000 quite; end 00000001 0
+default.dic there 0:
+default.exc there 1:<feff>zqwva<d><a>
+default.acl there 1:<feff>zqwvb|quite<d><a>

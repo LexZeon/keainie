@@ -146,6 +146,9 @@
 | B342 | 底座：GDI+ 量字用的是整数宽，真机用不微调的小数宽，长行差几个点 | 2 | 3 | 0.7 | |
 | B343 | 底座：朗读剩下的（[speech.md](docs/research/speech.md)）：`<pron>` 真按音标念（Mac 收 `<phoneme alphabet="ipa">`）、字幕轨、`ISpeechDataKey`、`SpCustomStream`、压缩的声音格式；语音识别整类没有 | 2 | 2 | 0.5 | |
 | B344 | 底座：声音库（mmdevapi）自己的线程叫了 COM，程序没叫过也算已经在套间里；真机不算。Wine 自带的朗读测试两条 | 1 | 3 | 1 | |
+| B345 | 底座：第十一到十三批的日志里好多软件都碰、现在还是空壳的一批小接口：`GetTempPath2W`、`ReplaceFileW` 的第 2 号旗标、`\\?\` 长路径的 `GetLongPathNameW`、`ChangeWindowMessageFilterEx`、`SetProcessShutdownParameters`、`PowerRegisterSuspendResumeNotification`、`GetUserObjectSecurity`；没有一款因此做不成，按「多少软件问」一批批照真机写 | 2 | 2 | 1 | |
+| B346 | 底座：通知（`ToastNotificationManager`）没有类，AppFlowy、Pixelorama、Playnite、TiddlyDesktop 都问；写的时候接 Mac 的通知中心，头一次要用户点允许 | 3 | 3 | 0.8 | |
+| B347 | 底座：`sscanf` 读小数还走大数那条路（三个小数 622 纳秒，整数 110），位数少的可以一次除出来；载入文本格式的三维模型会用到 | 1 | 1 | 0.9 | |
 | B251 | [合树后无头验收](docs/research/verifypack.md)。四组入口已接，待在有配套 rt、SDK 的 Mac 上跑全，核对超时、真显卡和网页截图。 | — | — | — | 待外验 |
 | B252 | [底座 0.1.1 发版准备](docs/research/release011.md)。离线续装和同盘换版测试已过。v5-116 那笔的整包从头验完（App 五十项、二十五款过二十二），等用户点头公开。公开后再登记下载摘要，保留 0.1.0。 | — | — | — | 未发布 |
 | B253 | [App 和命令行失败提示](docs/research/appux.md)，[ADR 0395](docs/adr/0395-appux.md)。30 种语言的恢复提示和短诊断已接。待外验启动器弹窗、安装更新、真实故障，补后台附件通知和旧错误明细翻译。 | — | — | — | 待外验 |

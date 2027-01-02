@@ -57,15 +57,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Vec::new()
             }
         };
-        let fits = answer.len() + 4 <= room;
-        let mut given = (answer.len() as u32).to_le_bytes().to_vec();
-        if fits {
-            given.extend(answer);
-        }
-        match self.memory.write(out, &given) {
-            true if fits => Status::SUCCESS,
-            true => Status::BUFFER_OVERFLOW,
-            false => Status::ACCESS_VIOLATION,
-        }
+        self.give_counted(out, room, answer)
     }
 }

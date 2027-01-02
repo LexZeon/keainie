@@ -117,6 +117,7 @@ pub mod smbios;
 pub mod socket;
 pub mod space;
 pub mod speech;
+pub mod spelling;
 pub mod standin;
 pub mod start;
 pub mod stream;

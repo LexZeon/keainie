@@ -1,0 +1,36 @@
+factory 00000000
+checker 00000000
+add 00000000
+ignore 00000000
+replace 00000000
+0
+  check 00000000 end 00000001 0
+  whole 00000000 end 00000001 0
+1
+  check 00000000 end 00000001 0
+  whole 00000000 end 00000001 0
+2
+  check 00000000 12+5 do 3 with 00000000 ; end 00000001 0
+  whole 00000000 12+5 do 3 with 00000000 ; end 00000001 0
+3
+  check 00000000 6+5 do 2 with 00000000 quite; end 00000001 0
+  whole 00000000 6+5 do 2 with 00000000 quite; end 00000001 0
+4
+  check 00000000 6+5 do 1 with 00000000 ; end 00000001 0
+  whole 00000000 6+5 do 1 with 00000000 ; end 00000001 0
+add nothing 800706f4
+add empty 80070057
+add two 00000000
+ignore empty 80070057
+ignore nothing 800706f4
+replace empty 80070057
+replace with nothing 800706f4
+replace with empty 80070057
+replace with itself 00000000
+another
+  check 00000000 6+5 do 1 with 00000000 ; 12+5 do 2 with 00000000 quite; end 00000001 0
+second face 00000000
+remove 00000000
+again 00000000
+never there 00000000
+nothing 800706f4

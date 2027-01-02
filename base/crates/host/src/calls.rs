@@ -254,6 +254,7 @@ mod shape;
 mod sink;
 mod socket;
 mod speech;
+mod spelling;
 pub(crate) mod stage;
 mod track;
 mod trackpad;

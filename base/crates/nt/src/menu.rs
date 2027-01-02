@@ -847,17 +847,14 @@ impl Icons {
         Some(count << 8 | (bits | MF_POPUP) & 0xff)
     }
 
-    /// 插一项：按位置的插在那一项前面，超了加在最后；按命令的插在那一项前面（它所在的菜单里），没有就不插
+    /// 插一项：插在按位置或按命令说的那一项前面（按命令的插在它所在的那份菜单里）；没有那一项就加在最后（`twenty/menuwhere.c`）
     pub fn insert(&self, handle: u64, which: u32, flags: u32, change: &Change) -> bool {
         let mut slots = self.slots();
-        let (at, i) = if flags & MF_BYPOSITION != 0 {
-            let Some(at) = menu_at(&slots, handle) else { return false };
-            (at, (which as usize).min(menu(&slots, at).items.len()))
-        } else {
-            match locate(&slots, handle, which, flags) {
-                Some(found) => found,
-                None => return false,
-            }
+        let Some(whole) = menu_at(&slots, handle) else { return false };
+        let end = menu(&slots, whole).items.len();
+        let (at, i) = match flags & MF_BYPOSITION {
+            0 => locate(&slots, handle, which, flags).unwrap_or((whole, end)),
+            _ => (whole, (which as usize).min(end)),
         };
         let mut item = Item::default();
         item.apply(change);

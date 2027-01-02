@@ -1,0 +1,8 @@
+factory 00000000
+checker 00000000
+listen 00000000 some 1 held 1
+told of a word ignored 1
+told of a word added 1
+stop 00000000 held 0
+again 80070057
+nobody 80070057

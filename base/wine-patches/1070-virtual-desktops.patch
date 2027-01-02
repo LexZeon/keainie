@@ -1,0 +1,206 @@
+From: Keainie contributors
+Subject: [PATCH] explorerframe: 虚拟桌面（IVirtualDesktopManager）照真机答
+
+软件问「这扇窗口在不在眼前这张桌面上」「在哪一张」，以前连这个类都没有。现在只有一张桌面：自己的顶层窗口都在它上面，
+答同一个固定的号；别的进程的、子窗口、没有的窗口、空的出参各答各的错误码。
+
+答案来自真 Windows（tools/nt-answers/twenty/desktops.cpp，2022、2025 和 32 位三份）。
+
+License: LGPL-2.1-or-later
+---
+--- a/include/shobjidl.idl
++++ b/include/shobjidl.idl
+@@ -2285,6 +2285,21 @@
+ }
+ 
+ /*****************************************************************************
++ * IVirtualDesktopManager interface
++ */
++[
++    object,
++    uuid(a5cd92ff-29be-454c-8d04-d82879fb3f1b),
++    pointer_default(unique)
++]
++interface IVirtualDesktopManager : IUnknown
++{
++    HRESULT IsWindowOnCurrentVirtualDesktop([in] HWND window, [out, retval] BOOL *on);
++    HRESULT GetWindowDesktopId([in] HWND window, [out, retval] GUID *id);
++    HRESULT MoveWindowToDesktop([in] HWND window, [in] REFGUID id);
++}
++
++/*****************************************************************************
+  *    IAutoCompleteDropDown interface
+  */
+ [
+@@ -3983,6 +3998,14 @@
+     }
+ 
+     [
++        uuid(aa509086-5ca9-4c25-8f95-589d3c07b48a)
++    ]
++    coclass VirtualDesktopManager
++    {
++        interface IVirtualDesktopManager;
++    }
++
++    [
+         uuid(77f10cf0-3db5-4966-b520-b7c54fd35ed6)
+     ]
+     coclass DestinationList {
+--- a/dlls/explorerframe/Makefile.in
++++ b/dlls/explorerframe/Makefile.in
+@@ -2,6 +2,7 @@
+ IMPORTS   = uuid ole32 comctl32 shell32 user32
+ 
+ SOURCES = \
++	desktops.c \
+ 	explorerframe.idl \
+ 	explorerframe_main.c \
+ 	nstc.c \
+--- /dev/null
++++ b/dlls/explorerframe/desktops.c
+@@ -0,0 +1,103 @@
++/*
++ * IVirtualDesktopManager, of the one desktop there is
++ *
++ *
++ * Copyright 2027 Keainie contributors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "explorerframe_main.h"
++
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(explorerframe);
++
++/* the desktop that every window is on; programs keep it to put their windows back there */
++static const GUID the_desktop = { 0x6b65616e, 0x6965, 0x4b56, { 0x8d, 0x44, 0x65, 0x73, 0x6b, 0x74, 0x6f, 0x70 } };
++
++static HRESULT WINAPI manager_QueryInterface( IVirtualDesktopManager *iface, REFIID iid, void **out )
++{
++    *out = IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IVirtualDesktopManager ) ? iface : NULL;
++    if (!*out) return E_NOINTERFACE;
++    IVirtualDesktopManager_AddRef( iface );
++    return S_OK;
++}
++
++static ULONG WINAPI manager_AddRef( IVirtualDesktopManager *iface )
++{
++    EFRAME_LockModule();
++    return 2;
++}
++
++static ULONG WINAPI manager_Release( IVirtualDesktopManager *iface )
++{
++    EFRAME_UnlockModule();
++    return 1;
++}
++
++static HRESULT WINAPI manager_IsWindowOnCurrentVirtualDesktop( IVirtualDesktopManager *iface, HWND window, BOOL *on )
++{
++    TRACE( "%p, %p.\n", window, on );
++
++    if (!on) return E_POINTER;
++    *on = TRUE;
++    return window ? S_OK : E_INVALIDARG;
++}
++
++static HRESULT WINAPI manager_GetWindowDesktopId( IVirtualDesktopManager *iface, HWND window, GUID *id )
++{
++    TRACE( "%p, %p.\n", window, id );
++
++    if (!id) return E_POINTER;
++    *id = GUID_NULL;
++    if (!window) return E_INVALIDARG;
++    /* only those that the taskbar would show are on a desktop */
++    if (!IsWindowVisible( window ) || GetAncestor( window, GA_ROOT ) != window || window == GetDesktopWindow()
++        || GetWindowLongW( window, GWL_EXSTYLE ) & WS_EX_TOOLWINDOW)
++        return TYPE_E_ELEMENTNOTFOUND;
++    if (!GetWindow( window, GW_OWNER )) *id = the_desktop;
++    return S_OK;
++}
++
++static HRESULT WINAPI manager_MoveWindowToDesktop( IVirtualDesktopManager *iface, HWND window, REFGUID id )
++{
++    DWORD process = 0;
++
++    TRACE( "%p, %s.\n", window, debugstr_guid(id) );
++
++    if (!window) return E_INVALIDARG;
++    GetWindowThreadProcessId( window, &process );
++    if (process != GetCurrentProcessId()) return E_ACCESSDENIED;
++    return IsEqualGUID( id, &the_desktop ) ? S_OK : TYPE_E_ELEMENTNOTFOUND;
++}
++
++static const IVirtualDesktopManagerVtbl manager_vtbl =
++{
++    manager_QueryInterface,
++    manager_AddRef,
++    manager_Release,
++    manager_IsWindowOnCurrentVirtualDesktop,
++    manager_GetWindowDesktopId,
++    manager_MoveWindowToDesktop,
++};
++
++HRESULT VirtualDesktopManager_Constructor( IUnknown *outer, REFIID iid, void **out )
++{
++    static IVirtualDesktopManager manager = { &manager_vtbl };
++
++    *out = NULL;
++    return outer ? CLASS_E_NOAGGREGATION : IVirtualDesktopManager_QueryInterface( &manager, iid, out );
++}
+--- a/dlls/explorerframe/explorerframe.idl
++++ b/dlls/explorerframe/explorerframe.idl
+@@ -33,3 +33,10 @@
+     uuid(56fdf344-fd6d-11d0-958a-006097c9a090)
+ ]
+ coclass TaskbarList { interface ITaskbarList; }
++
++[
++    helpstring("Virtual Desktop Manager"),
++    threading(both),
++    uuid(aa509086-5ca9-4c25-8f95-589d3c07b48a)
++]
++coclass VirtualDesktopManager { interface IVirtualDesktopManager; }
+--- a/dlls/explorerframe/explorerframe_main.c
++++ b/dlls/explorerframe/explorerframe_main.c
+@@ -165,6 +165,7 @@
+ {
+     static IClassFactoryImpl NSTCClassFactory = {{&EFCF_Vtbl}, NamespaceTreeControl_Constructor};
+     static IClassFactoryImpl TaskbarListFactory = {{&EFCF_Vtbl}, TaskbarList_Constructor};
++    static IClassFactoryImpl VirtualDesktopManagerFactory = {{&EFCF_Vtbl}, VirtualDesktopManager_Constructor};
+ 
+     TRACE("%s, %s, %p\n", debugstr_guid(rclsid), debugstr_guid(riid), ppv);
+ 
+@@ -174,5 +175,8 @@
+     if(IsEqualGUID(&CLSID_TaskbarList, rclsid))
+         return IClassFactory_QueryInterface(&TaskbarListFactory.IClassFactory_iface, riid, ppv);
+ 
++    if(IsEqualGUID(&CLSID_VirtualDesktopManager, rclsid))
++        return IClassFactory_QueryInterface(&VirtualDesktopManagerFactory.IClassFactory_iface, riid, ppv);
++
+     return CLASS_E_CLASSNOTAVAILABLE;
+ }
+--- a/dlls/explorerframe/explorerframe_main.h
++++ b/dlls/explorerframe/explorerframe_main.h
+@@ -33,5 +33,6 @@
+ 
+ HRESULT NamespaceTreeControl_Constructor(IUnknown *pUnkOuter, REFIID riid, void **ppv);
+ HRESULT TaskbarList_Constructor(IUnknown*,REFIID,void**);
++HRESULT VirtualDesktopManager_Constructor(IUnknown*,REFIID,void**);
+ 
+ #endif /* __WINE_EXPLORERFRAME_H */
